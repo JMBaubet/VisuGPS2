@@ -544,18 +544,21 @@ export function buildMarkerFeatures(
       climb.endKm * 1000,
     )
     const selected = climb.id === selectedClimbId
+    // Une montée validée est gelée : ses bornes ne se déplacent qu'après
+    // invalidation — la carte porte cette règle par la propriété `draggable`.
+    const draggable = selected && !climb.valide
 
     if (valley) {
       features.push({
         type: 'Feature',
-        properties: { role: 'valley', climbId: climb.id, selected },
+        properties: { role: 'valley', climbId: climb.id, selected, draggable },
         geometry: { type: 'Point', coordinates: valley },
       })
     }
     if (summit) {
       features.push({
         type: 'Feature',
-        properties: { role: 'summit', climbId: climb.id, selected },
+        properties: { role: 'summit', climbId: climb.id, selected, draggable },
         geometry: { type: 'Point', coordinates: summit },
       })
     }
@@ -653,6 +656,9 @@ export function buildTunnelEndpointFeatures(
 
   for (const group of groupTunnels(tunnels)) {
     const isSelected = group.tunnels.some(tunnel => selected.has(tunnel.id))
+    // Un groupe fusionné s'édite par son **enveloppe** — le premier tronçon
+    // commence, le dernier finit. Le gel, lui, porte sur le groupe entier.
+    const locked = group.tunnels.every(tunnel => tunnel.valide)
     const endpoints: Array<{
       role: 'entry' | 'exit'
       km: number
@@ -681,7 +687,7 @@ export function buildTunnelEndpointFeatures(
           groupId: group.groupId,
           tunnelId: endpoint.tunnelId,
           selected: isSelected,
-          draggable: !group.merged,
+          draggable: !locked,
         },
         geometry: { type: 'Point', coordinates },
       })

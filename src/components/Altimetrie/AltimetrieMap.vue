@@ -72,6 +72,12 @@ import type { Tunnel } from '../../stores/tunnels'
 import { useSettingsStore } from '../../stores/settings'
 import { MIN_CLIMB_LENGTH_KM } from '../../utils/altimetrieClimbs'
 import {
+  kmToPosition,
+  snapOnTrace,
+  snapToPoint,
+  type TraceMeasurePoint,
+} from '../../algorithms/segmentBounds'
+import {
   pickTraceCandidates,
   type TracePickCandidate,
 } from '../../utils/altimetrieMapPick'
@@ -168,7 +174,9 @@ const candidatePoint = ref<{ x: number; y: number } | null>(null)
 
 /** Glissement en cours d'une borne sélectionnée. */
 let dragState: DragTarget | null = null
-let dragStartX = 0
+/** Profil projeté et ses distances cumulées, figés pour la durée du glissement. */
+let dragMeasures: TraceMeasurePoint[] = []
+let dragProjected: mapboxgl.Point[] = []
 let dragMoved = false
 let dragLastKm = 0
 /** Le curseur survole-t-il une borne déplaçable ? */
@@ -473,17 +481,37 @@ function resetCreation(): void {
   render(false)
 }
 
-/** Longueur totale de la trace, en kilomètres. */
-function totalKm(): number {
-  return (props.file?.trace.totalDistanceM ?? 0) / 1000
+/** Point du canvas correspondant à un événement souris. */
+function canvasPoint(event: MouseEvent): mapboxgl.Point | null {
+  const canvas = map.value?.getCanvas()
+  if (!canvas) return null
+  const rect = canvas.getBoundingClientRect()
+  return new mapboxgl.Point(event.clientX - rect.left, event.clientY - rect.top)
 }
 
-/** Pas de déplacement horizontal, borné aux valeurs du paramètre. */
-function dragStepM(): number {
-  const value = Number(
-    getParam('Altimetrie.Visualisation.pasDeplacementBornes') ?? 5,
+/**
+ * Projette le profil à l'écran et retient ses distances cumulées.
+ *
+ * La carte ne bouge pas pendant un glissement (panoramique coupé) : projeter une
+ * fois évite une reprojection à chaque mouvement — et l'accrochage travaille sur
+ * la **même base kilométrique** que le fichier, celle du profil.
+ */
+function captureDragGeometry(): void {
+  const instance = map.value
+  const profile = props.file?.profile ?? []
+  if (!instance || profile.length === 0) {
+    dragMeasures = []
+    dragProjected = []
+    return
+  }
+  dragMeasures = profile.map(point => ({
+    lat: point.lat,
+    lon: point.lon,
+    distance_m: point.d,
+  }))
+  dragProjected = dragMeasures.map(point =>
+    instance.project([point.lon, point.lat]),
   )
-  return Number.isFinite(value) ? Math.min(25, Math.max(1, value)) : 5
 }
 
 /** Borne sélectionnée sous le point, ou null. */
@@ -499,7 +527,8 @@ function dragTargetAt(point: mapboxgl.Point): DragTarget | null {
       ],
     })
     for (const feature of features) {
-      if (feature.properties?.selected !== true) continue
+      // `draggable` porte à la fois la sélection et le gel d'une montée validée.
+      if (feature.properties?.draggable !== true) continue
       const role = String(feature.properties?.role ?? '')
       if (role !== 'valley' && role !== 'summit') continue
       const climbId = Number(feature.properties?.climbId)
@@ -560,11 +589,8 @@ function onCanvasMouseDown(event: MouseEvent): void {
   const canvas = instance?.getCanvas()
   if (!instance || !canvas) return
 
-  const rect = canvas.getBoundingClientRect()
-  const point = new mapboxgl.Point(
-    event.clientX - rect.left,
-    event.clientY - rect.top,
-  )
+  const point = canvasPoint(event)
+  if (!point) return
   const target = dragTargetAt(point)
   if (!target) return
 
@@ -572,10 +598,10 @@ function onCanvasMouseDown(event: MouseEvent): void {
   event.stopPropagation()
 
   dragState = target
-  dragStartX = event.clientX
   dragLastKm = target.startKm
   dragMoved = false
   hoverDraggable = false
+  captureDragGeometry()
 
   instance.dragPan.disable()
   window.addEventListener('mousemove', onDragMove)
@@ -584,37 +610,53 @@ function onCanvasMouseDown(event: MouseEvent): void {
   updateCursor()
 }
 
-/** Applique le delta horizontal au brouillon, sans écriture. */
+/**
+ * Accroche la borne au tracé sous le curseur, sans écriture.
+ *
+ * Montées : au **point** du profil le plus proche. Tunnels : **sur la trace**,
+ * entre deux échantillons. La borne d'origine départage les tronçons
+ * superposés — la trace peut repasser sur elle-même.
+ */
 function onDragMove(event: MouseEvent): void {
   const target = dragState
-  if (!target) return
+  if (!target || dragProjected.length === 0) return
 
-  const deltaX = event.clientX - dragStartX
-  if (Math.abs(deltaX) >= 1) dragMoved = true
-
-  // Option B : tirer à droite allonge toujours. L'entrée se rapproche du
-  // km 0, la sortie s'en éloigne.
-  const direction =
-    target.handle === 'valley' || target.handle === 'entrance' ? -1 : 1
-  const rawKm =
-    target.startKm + (deltaX * dragStepM() * direction) / 1000
-  const total = totalKm()
-  const km = total > 0 ? Math.max(0, Math.min(total, rawKm)) : rawKm
-  dragLastKm = km
+  const point = canvasPoint(event)
+  if (!point) return
+  // Position de la borne d'origine : elle départage les superpositions.
+  const current = kmToPosition(dragMeasures, target.startKm)
 
   if (target.kind === 'climb') {
+    const index = snapToPoint(dragProjected, point, {
+      currentIndex: current.index,
+    })
+    if (index === null) return
+    dragMoved = true
+    dragLastKm = dragMeasures[index].distance_m / 1000
     emit('draft-bounds', {
       climbId: target.climbId,
       handle: target.handle,
-      km,
+      km: dragLastKm,
     })
-  } else {
-    emit('draft-tunnel-bounds', {
-      tunnelId: target.tunnelId,
-      handle: target.handle,
-      km,
-    })
+    return
   }
+
+  const position = snapOnTrace(dragProjected, point, {
+    currentIndex: current.index,
+  })
+  if (position === null) return
+  const from = dragMeasures[position.index]
+  const to = dragMeasures[position.index + 1] ?? from
+  dragMoved = true
+  dragLastKm =
+    (from.distance_m +
+      position.fraction * (to.distance_m - from.distance_m)) /
+    1000
+  emit('draft-tunnel-bounds', {
+    tunnelId: target.tunnelId,
+    handle: target.handle,
+    km: dragLastKm,
+  })
 }
 
 /** Termine le glissement et valide la borne si la souris a bougé. */
@@ -644,6 +686,8 @@ function onDragEnd(): void {
 function cleanupDrag(): void {
   dragState = null
   dragMoved = false
+  dragMeasures = []
+  dragProjected = []
   map.value?.dragPan.enable()
   window.removeEventListener('mousemove', onDragMove)
   window.removeEventListener('mouseup', onDragEnd)
