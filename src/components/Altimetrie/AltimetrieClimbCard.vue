@@ -52,6 +52,18 @@
 
       <v-spacer />
       <v-btn
+        :icon="climb.valide ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+        size="x-small"
+        variant="text"
+        :color="climb.valide ? 'success' : undefined"
+        :title="
+          climb.valide
+            ? 'Montée validée — cliquer pour invalider et dégeler ses bornes'
+            : 'Valider cette montée (examinée : ses bornes seront figées)'
+        "
+        @click.stop="emit('validate')"
+      />
+      <v-btn
         icon="mdi-delete-outline"
         size="x-small"
         variant="text"
@@ -169,6 +181,8 @@ const emit = defineEmits<{
   delete: []
   split: []
   merge: []
+  /** Bascule le marqueur d'examen (et le gel des bornes). */
+  validate: []
 }>()
 
 /** Distance totale du profil, jamais nulle (protection du ratio). */

@@ -28,6 +28,19 @@
     </v-app-bar-title>
 
     <template #append>
+      <!-- Avancement de l'examen par élément : validés sur le total. La
+           validation globale (bouton) reste une décision distincte. -->
+      <v-chip
+        v-if="totalCount > 0"
+        size="small"
+        variant="tonal"
+        :color="validatedCount === totalCount ? 'success' : undefined"
+        class="mr-2"
+        :title="progressTitle"
+      >
+        {{ validatedCount }}/{{ totalCount }}
+      </v-chip>
+
       <v-btn
         v-if="paramsOutdated"
         color="warning"
@@ -114,6 +127,10 @@ const props = defineProps<{
   settingsCauses: string[]
   /** Le fichier a été généré avec d'autres paramètres. */
   paramsOutdated: boolean
+  /** Éléments examinés (marqueur de validation individuelle). */
+  validatedCount: number
+  /** Éléments de l'onglet actif (montées ou groupes de tunnels). */
+  totalCount: number
 }>()
 
 const emit = defineEmits<{
@@ -145,6 +162,15 @@ const saveTitle = computed(() =>
       : 'Enregistrer les modifications de montées'
     : 'Aucune modification à enregistrer',
 )
+
+/** Info-bulle du compteur d'avancement de l'examen. */
+const progressTitle = computed(() => {
+  const noun = props.mode === 'tunnels' ? 'tunnel(s)' : 'montée(s)'
+  if (props.validatedCount === props.totalCount) {
+    return `Tous les éléments sont examinés (${props.totalCount} ${noun}) — la validation globale reste une décision distincte`
+  }
+  return `${props.validatedCount} élément(s) examiné(s) sur ${props.totalCount} ${noun} — valider une montée ou un tunnel fige ses bornes`
+})
 
 const causesText = computed(() => {
   if (props.settingsCauses.length === 0) return 'Paramètres cohérents'

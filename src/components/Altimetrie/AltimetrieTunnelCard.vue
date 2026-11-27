@@ -44,6 +44,18 @@
 
       <v-spacer />
       <v-btn
+        :icon="validated ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+        size="x-small"
+        variant="text"
+        :color="validated ? 'success' : undefined"
+        :title="
+          validated
+            ? 'Tunnel validé — cliquer pour invalider et dégeler ses bornes'
+            : 'Valider ce tunnel (examiné : ses bornes seront figées)'
+        "
+        @click.stop="emit('validate')"
+      />
+      <v-btn
         icon="mdi-delete-outline"
         size="x-small"
         variant="text"
@@ -161,9 +173,16 @@ const emit = defineEmits<{
   delete: []
   merge: []
   split: []
+  /** Bascule le marqueur d'examen du groupe (et le gel des bornes). */
+  validate: []
 }>()
 
 const name = computed(() => props.group.tunnels[0]?.name ?? null)
+
+/** Le groupe est validé quand **tous** ses tronçons le sont. */
+const validated = computed(() =>
+  props.group.tunnels.every(tunnel => tunnel.valide),
+)
 
 const mergeTitle = computed(
   () =>

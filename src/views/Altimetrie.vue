@@ -11,6 +11,8 @@
         :settings-status="toolbarSettingsStatus"
         :settings-causes="toolbarSettingsCauses"
         :params-outdated="toolbarParamsOutdated"
+        :validated-count="toolbarValidatedCount"
+        :total-count="toolbarTotalCount"
         @back="onBackClicked"
         @save="onSaveClicked"
         @recalculate="onRecalculateClicked"
@@ -42,11 +44,13 @@
         @delete="onDeleteClimb"
         @split="onSplitClimb"
         @merge="onMergeClimb"
+        @validate="onValidateClimb"
         @create="onCreateRequested"
         @select-tunnel="onSelectTunnelFromList"
         @delete-tunnel="onDeleteTunnel"
         @merge-tunnel="onMergeTunnel"
         @split-tunnel="onSplitTunnel"
+        @validate-tunnel="onValidateTunnel"
         @create-tunnel="onCreateTunnelRequested"
         @relaunch-tunnels="onRelaunchTunnels"
       />
@@ -398,6 +402,17 @@ const toolbarSettingsCauses = computed(() =>
 )
 const toolbarParamsOutdated = computed(
   () => activeTab.value === 'climbs' && paramsOutdated.value,
+)
+/** Avancement de l'examen, par onglet : éléments validés sur le total. */
+const toolbarValidatedCount = computed(() =>
+  activeTab.value === 'tunnels'
+    ? tunnelsStore.validatedGroupCount
+    : altimetrieStore.validatedClimbCount,
+)
+const toolbarTotalCount = computed(() =>
+  activeTab.value === 'tunnels'
+    ? tunnelCount.value
+    : altimetrieStore.climbs.length,
 )
 
 const totalDistanceM = computed(() => {
@@ -893,6 +908,22 @@ async function onSplitClimb(id: number): Promise<void> {
       typeof error === 'string' ? error : 'Séparation de la montée impossible.'
     ui.showError(message)
   }
+}
+
+/**
+ * Bascule le marqueur d'examen d'une montée.
+ *
+ * Aucun appel IPC : le marqueur est une modification en attente, comme un
+ * déplacement de borne — il part avec le fichier au prochain enregistrement, et
+ * il fige les bornes tant qu'il est posé.
+ */
+function onValidateClimb(id: number): void {
+  altimetrieStore.toggleClimbValidated(id)
+}
+
+/** Bascule le marqueur d'examen d'un groupe de tunnels (tous ses tronçons). */
+function onValidateTunnel(id: string): void {
+  tunnelsStore.toggleGroupValidated(id)
 }
 
 async function onMergeClimb(id: number): Promise<void> {

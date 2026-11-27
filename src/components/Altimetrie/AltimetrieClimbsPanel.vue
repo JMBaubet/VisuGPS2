@@ -41,6 +41,7 @@
               @delete="emit('delete', climb.id)"
               @split="emit('split', climb.id)"
               @merge="emit('merge', climb.id)"
+              @validate="emit('validate', climb.id)"
             />
           </template>
 
@@ -86,6 +87,7 @@
               @delete="emit('delete-tunnel', group.id)"
               @merge="emit('merge-tunnel', group.id)"
               @split="emit('split-tunnel', group.id)"
+              @validate="emit('validate-tunnel', group.id)"
             />
           </template>
 
@@ -214,11 +216,15 @@ const emit = defineEmits<{
   delete: [id: number]
   split: [id: number]
   merge: [id: number]
+  /** Bascule le marqueur d'examen d'une montée. */
+  validate: [id: number]
   create: []
   'select-tunnel': [id: string]
   'delete-tunnel': [id: string]
   'merge-tunnel': [id: string]
   'split-tunnel': [id: string]
+  /** Bascule le marqueur d'examen d'un groupe de tunnels. */
+  'validate-tunnel': [id: string]
   'create-tunnel': []
   'relaunch-tunnels': []
 }>()
