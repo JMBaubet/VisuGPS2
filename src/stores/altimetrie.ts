@@ -5,6 +5,8 @@ import {
   applyClimbBounds,
   climbToEdit,
   constrainClimbBound,
+  nearestProfileKm,
+  withClimbEnvelope,
   type ClimbHandle,
 } from '../utils/altimetrieClimbs'
 
@@ -198,6 +200,10 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   const selectedClimb = computed(
     () => climbs.value.find(climb => climb.id === selectedClimbId.value) ?? null,
   )
+  /** Montées examinées, pour le compteur d'avancement de la barre. */
+  const validatedClimbCount = computed(
+    () => climbs.value.filter(climb => climb.valide).length,
+  )
 
   // ─── Actions ───────────────────────────────────────────────────────
   /**
@@ -299,16 +305,26 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       boundsDraft.value = null
       return
     }
+    // Une montée validée est **gelée** : ses bornes ne bougent qu'après
+    // invalidation. Les poignées sont d'ailleurs masquées — c'est la défense en
+    // profondeur, au cas où le geste viendrait d'ailleurs.
+    if (climb.valide) {
+      boundsDraft.value = null
+      return
+    }
 
     const lastProfilePoint = current.profile[current.profile.length - 1]
     const totalKm = lastProfilePoint
       ? lastProfilePoint.d / 1000
       : current.trace.totalDistanceM / 1000
+    // Accrochage au point du profil, puis contraintes de voisinage : la borne
+    // retenue est un échantillon dès que les contraintes le permettent.
+    const snapped = nearestProfileKm(current.profile, km)
     const constrained = constrainClimbBound(
       current.climbs,
       climbId,
       handle,
-      km,
+      snapped,
       totalKm,
     )
     const original = handle === 'valley' ? climb.startKm : climb.endKm
@@ -317,13 +333,13 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       return
     }
 
+    const startKm = handle === 'valley' ? constrained : climb.startKm
+    const endKm = handle === 'summit' ? constrained : climb.endKm
     const edits = current.climbs.map(entry => {
-      const edit = climbToEdit(entry)
-      if (entry.id === climbId) {
-        if (handle === 'valley') edit.startKm = constrained
-        else edit.endKm = constrained
-      }
-      return edit
+      if (entry.id !== climbId) return climbToEdit(entry)
+      // L'enveloppe d'une montée fusionnée entraîne sa première et sa dernière
+      // sous-montée : sans cela, le fichier enregistrerait un état contradictoire.
+      return climbToEdit(withClimbEnvelope(entry, startKm, endKm))
     })
 
     await preview(traceId, edits)
@@ -345,17 +361,18 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     if (!current) return
 
     const climb = current.climbs.find(entry => entry.id === climbId)
-    if (!climb) return
+    if (!climb || climb.valide) return
 
     const lastPoint = current.profile[current.profile.length - 1]
     const totalKm = lastPoint
       ? lastPoint.d / 1000
       : current.trace.totalDistanceM / 1000
+    const snapped = nearestProfileKm(current.profile, km)
     const constrained = constrainClimbBound(
       current.climbs,
       climbId,
       handle,
-      km,
+      snapped,
       totalKm,
     )
 
@@ -435,6 +452,8 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
           sibling.isSeparated = false
         }
       }
+      // La composition du groupe a changé : ses membres redeviennent à examiner.
+      for (const sibling of siblings) sibling.valide = false
     }
 
     await preview(traceId, remaining)
@@ -570,6 +589,28 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     selectedClimbId.value = id
   }
 
+  /**
+   * Bascule le marqueur d'examen d'une montée.
+   *
+   * C'est une **modification en attente**, comme un déplacement de borne : elle
+   * marque l'état modifié et part avec le fichier au prochain enregistrement.
+   * Une montée validée voit ses bornes gelées jusqu'à son invalidation.
+   */
+  function toggleClimbValidated(climbId: number): void {
+    const current = file.value
+    if (!current) return
+    const climb = current.climbs.find(entry => entry.id === climbId)
+    if (!climb) return
+
+    file.value = {
+      ...current,
+      climbs: current.climbs.map(entry =>
+        entry.id === climbId ? { ...entry, valide: !entry.valide } : entry,
+      ),
+    }
+    dirty.value = true
+  }
+
   /** Réinitialise l'état à la sortie de la vue. */
   function reset(): void {
     file.value = null
@@ -593,6 +634,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     displayFile,
     climbs,
     selectedClimb,
+    validatedClimbCount,
     // Actions
     loadOrDetect,
     detect,
@@ -606,6 +648,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     mergeClimb,
     createClimb,
     selectClimb,
+    toggleClimbValidated,
     reset,
   }
 })

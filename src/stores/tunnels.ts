@@ -296,6 +296,29 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     () => selectedGroup.value?.tunnels.map(tunnel => tunnel.id) ?? [],
   )
 
+  /** Groupes examinés — tous leurs tronçons validés, pour le compteur de la barre. */
+  const validatedGroupCount = computed(
+    () =>
+      groups.value.filter(group =>
+        group.tunnels.every(tunnel => tunnel.valide),
+      ).length,
+  )
+
+  /**
+   * Le tunnel — ou son groupe — est validé : ses bornes sont **gelées** jusqu'à
+   * invalidation. Un groupe l'est quand **tous** ses tronçons le sont, état que
+   * la bascule écrit d'un seul geste.
+   */
+  function isBoundLocked(tunnel: Tunnel): boolean {
+    const current = file.value
+    if (!tunnel.groupId) return tunnel.valide
+    return (
+      current?.tunnels
+        .filter(entry => entry.groupId === tunnel.groupId)
+        .every(entry => entry.valide) ?? false
+    )
+  }
+
   function isPending(traceId: string): boolean {
     return currentTraceId.value === traceId || queue.value.includes(traceId)
   }
@@ -432,7 +455,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     const current = file.value
     if (!current) return
     const tunnel = current.tunnels.find(candidate => candidate.id === tunnelId)
-    if (!tunnel || tunnel.groupId) return
+    if (!tunnel || isBoundLocked(tunnel)) return
     const bounds = constrainTunnelBound(
       tunnel,
       handle,
@@ -456,7 +479,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     const current = file.value
     if (!current) return
     const tunnel = current.tunnels.find(candidate => candidate.id === tunnelId)
-    if (!tunnel || tunnel.groupId) return
+    if (!tunnel || isBoundLocked(tunnel)) return
 
     const bounds = constrainTunnelBound(
       tunnel,
@@ -519,7 +542,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     file.value = {
       ...current,
       tunnels: current.tunnels.map(tunnel =>
-        ids.has(tunnel.id) ? { ...tunnel, groupId: targetGroupId } : tunnel,
+        ids.has(tunnel.id) ? { ...tunnel, groupId: targetGroupId, valide: false } : tunnel,
       ),
     }
     selectedTunnelId.value = previous.tunnels[0].id
@@ -536,12 +559,43 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     file.value = {
       ...current,
       tunnels: current.tunnels.map(tunnel =>
-        ids.has(tunnel.id) ? { ...tunnel, groupId: null } : tunnel,
+        ids.has(tunnel.id) ? { ...tunnel, groupId: null, valide: false } : tunnel,
       ),
     }
     selectedTunnelId.value = group.tunnels[0].id
     dirty.value = true
     return true
+  }
+
+  /**
+   * Bascule le marqueur d'examen d'un groupe — ou d'un tunnel isolé.
+   *
+   * Le geste porte sur **tous** les tronçons du groupe : la liste ne montre
+   * qu'une entrée, et un groupe est un élément. C'est une modification en
+   * attente, comme un déplacement de borne : elle part avec le fichier au
+   * prochain enregistrement.
+   */
+  function toggleGroupValidated(tunnelId: string): void {
+    const current = file.value
+    if (!current) return
+    const target = current.tunnels.find(tunnel => tunnel.id === tunnelId)
+    if (!target) return
+
+    const members = current.tunnels.filter(tunnel =>
+      target.groupId
+        ? tunnel.groupId === target.groupId
+        : tunnel.id === target.id,
+    )
+    const next = !members.every(tunnel => tunnel.valide)
+    const ids = new Set(members.map(tunnel => tunnel.id))
+
+    file.value = {
+      ...current,
+      tunnels: current.tunnels.map(tunnel =>
+        ids.has(tunnel.id) ? { ...tunnel, valide: next } : tunnel,
+      ),
+    }
+    dirty.value = true
   }
 
   async function save(traceId: string): Promise<TunnelFile> {
@@ -838,6 +892,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     tunnels,
     groups,
     tunnelCount,
+    validatedGroupCount,
     selectedGroup,
     selectedTunnelIds,
     isPending,
@@ -854,6 +909,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     draftTunnelBound,
     clearTunnelDraft,
     updateTunnelBound,
+    toggleGroupValidated,
     deleteGroup,
     mergeWithPrevious,
     splitGroup,
