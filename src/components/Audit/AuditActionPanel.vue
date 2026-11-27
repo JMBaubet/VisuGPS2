@@ -21,6 +21,11 @@ import { ref, computed, watch, onUnmounted } from 'vue'
 import { useAuditStore, type Finding, type LatLon } from '../../stores/audit'
 import { useUiStore } from '../../stores/ui'
 import { useAuditOrs, type OrsProfile } from '../../composables/useAuditOrs'
+import {
+  clampCorrectionRange,
+  correctionDomain,
+  type CorrectionKind,
+} from '../../utils/auditRanges'
 
 const props = defineProps<{
   finding: Finding
@@ -49,10 +54,14 @@ const currentView = ref<PanelView>('main')
 const AUDIT_KEEP = '#8fc1ff'
 const AUDIT_DROP_RED = '#dd3327'
 
-/** Bornes du réglage de suppression, domaine de l'emprise de l'anomalie. */
-const delRange = ref<[number, number]>([0, 0])
-/** Bornes de la vue de routage : les ancres conservées. */
-const routeRange = ref<[number, number]>([0, 0])
+/**
+ * Bornes de la vue de routage : les ancres conservées. Comme la plage de
+ * suppression, la source est le store — le panneau et la carte partagent la
+ * même plage.
+ */
+const routeRange = computed<[number, number]>(
+  () => auditStore.routeRange ?? [zoneStart.value, zoneEnd.value],
+)
 /** Domaine des curseurs de routage (IHM §7.1). */
 const routeDomain = ref<{ startMin: number; startMax: number; endMin: number; endMax: number }>({
   startMin: 0,
@@ -63,9 +72,38 @@ const routeDomain = ref<{ startMin: number; startMax: number; endMin: number; en
 /** Profil retenu dans la vue de choix (défaut : voiture). */
 const selectedProfile = ref<OrsProfile>('driving-car')
 
-/** Domaine des curseurs : l'emprise de l'anomalie (IHM §8.1, §9.1). */
+/** Emprise détectée de l'anomalie — le point de départ du réglage. */
 const zoneStart = computed(() => props.finding.parts[0]?.s ?? 0)
 const zoneEnd = computed(() => props.finding.parts[0]?.e ?? 0)
+
+/**
+ * Domaine des deux corrections : l'écart entre les anomalies voisines non
+ * corrigées. La plage peut ainsi **déborder l'emprise** détectée ; la règle est
+ * partagée avec la carte par `utils/auditRanges`.
+ */
+const correctionBounds = computed(() =>
+  correctionDomain(props.finding, auditStore.findings, auditStore.working.length),
+)
+
+/** Nature du réglage de suppression : AR (plage) ou RP (curseurs épargnants). */
+const deleteKind = computed<CorrectionKind>(() =>
+  props.finding.kind === 'rp' ? 'rp' : 'ar',
+)
+
+/**
+ * Bornes de la plage de suppression.
+ *
+ * La source est le store, partagée avec la carte : les curseurs du panneau et
+ * les poignées de la carte désignent la même plage.
+ */
+const delRange = computed<[number, number]>(
+  () => auditStore.deleteRange ?? [zoneStart.value, zoneEnd.value],
+)
+
+/** Suppression impossible : une boucle sans point supprimable entre les curseurs. */
+const deleteBlocked = computed(
+  () => deleteKind.value === 'rp' && delRange.value[1] - delRange.value[0] < 2,
+)
 
 /** Titre : « label · pts s → e » (à traiter) ou label seul (corrigée). */
 const title = computed(() => {
@@ -85,8 +123,8 @@ const preview = computed(() =>
 /** Note d'aide de la vue de suppression, selon le modèle AR ou RP. */
 const deleteNote = computed(() =>
   props.finding.kind === 'rp'
-    ? "Aperçu : les curseurs épargnent — les points bleus seront conservés, les points gris seront supprimés, et le trait rouge montre la plage réellement supprimée. À l'ouverture, tout l'intérieur de l'emprise est supprimé."
-    : 'Aperçu : les points grisés seront supprimés, les points bleus seront conservés ; la ligne bleue montre le raccord direct entre les points conservés. Un point isolé est possible en amenant Début sur Fin.',
+    ? "Aperçu : les curseurs épargnent — les points bleus seront conservés, les points gris seront supprimés, et le trait rouge montre la plage réellement supprimée. La plage peut déborder l'emprise de l'anomalie, jusqu'aux anomalies voisines sans les mordre."
+    : "Aperçu : les points grisés seront supprimés, les points bleus seront conservés ; la ligne bleue montre le raccord direct entre les points conservés. Un point isolé est possible en amenant Début sur Fin. La plage peut déborder l'emprise de l'anomalie, jusqu'aux anomalies voisines.",
 )
 
 /**
@@ -143,9 +181,12 @@ watch(() => [props.finding.id, props.finding.status], syncView, {
   immediate: true,
 })
 
-// Toute sortie de la vue de suppression abandonne l'aperçu (delClose).
+// Toute sortie de la vue de suppression abandonne l'aperçu et la plage (delClose).
 watch(currentView, (view) => {
-  if (view !== 'delSel') auditStore.clearDeletePreview()
+  if (view !== 'delSel') {
+    auditStore.clearDeletePreview()
+    auditStore.setDeleteRange(null)
+  }
 })
 
 /** Abandonne tous les aperçus en cours (suppression et routage). */
@@ -153,6 +194,7 @@ function clearPreviews(): void {
   auditStore.clearDeletePreview()
   auditStore.clearRoutePreview()
   auditStore.setRouteRange(null)
+  auditStore.setDeleteRange(null)
 }
 
 onUnmounted(() => {
@@ -169,48 +211,77 @@ async function openDeleteSel(): Promise<void> {
     ui.showError('Emprise trop courte pour une suppression de points.')
     return
   }
-  delRange.value = [zoneStart.value, zoneEnd.value]
+  auditStore.setDeleteRange(
+    clampCorrectionRange(
+      deleteKind.value,
+      [zoneStart.value, zoneEnd.value],
+      correctionBounds.value,
+    ),
+  )
   currentView.value = 'delSel'
   await refreshPreview()
 }
 
-/** Curseur Début déplacé : l'aperçu est recalculé avec la nouvelle borne. */
+/** Curseur Début déplacé : la plage est bornée au domaine, puis l'aperçu suit. */
 async function onStartMoved(value: number): Promise<void> {
-  delRange.value = [value, delRange.value[1]]
+  const [, end] = delRange.value
+  auditStore.setDeleteRange(
+    clampCorrectionRange(deleteKind.value, [value, end], correctionBounds.value),
+  )
   await refreshPreview()
 }
 
 /** Curseur Fin déplacé. */
 async function onEndMoved(value: number): Promise<void> {
-  delRange.value = [delRange.value[0], value]
+  const [start] = delRange.value
+  auditStore.setDeleteRange(
+    clampCorrectionRange(deleteKind.value, [start, value], correctionBounds.value),
+  )
   await refreshPreview()
 }
 
 /**
- * Recalcule l'aperçu puis réécrit les bornes effectives dans les curseurs.
+ * Recalcule l'aperçu puis réécrit les bornes effectives dans le store.
  *
- * Le clampage (curseurs qui ne se croisent pas, plage dans l'emprise) est fait
- * côté Rust, comme `updateDeleteSelUI` le fait sur les `<input>`.
+ * Le clampage final (traversée, bords de trace) est fait côté Rust ; la plage
+ * réglée peut déborder l'emprise, seule la garde d'imbrication du backend
+ * protège les anomalies voisines en attente.
  */
 async function refreshPreview(): Promise<void> {
+  const [start, end] = delRange.value
   try {
-    await auditStore.previewDelete(delRange.value[0], delRange.value[1])
+    await auditStore.previewDelete(start, end)
     const applied = auditStore.deletePreview
-    if (applied) delRange.value = [applied.start, applied.end]
+    if (applied) {
+      const current = auditStore.deleteRange
+      if (
+        !current ||
+        current[0] !== applied.start ||
+        current[1] !== applied.end
+      ) {
+        auditStore.setDeleteRange([applied.start, applied.end])
+      }
+    }
   } catch (error) {
     const msg = typeof error === 'string' ? error : "Aperçu impossible."
     ui.showError(msg)
   }
 }
 
-/** Validation : applique la suppression et ferme le panneau. */
+/**
+ * Validation : applique la suppression et ferme le panneau.
+ *
+ * Les curseurs d'une boucle **épargnent** : la plage envoyée au backend est
+ * celle réellement supprimée, l'intérieur (`début+1 … fin−1`). Sans quoi
+ * l'aperçu et le résultat différeraient de deux points.
+ */
 async function doDelete(): Promise<void> {
+  const f = props.finding
+  const [start, end] = delRange.value
+  const ds = f.kind === 'rp' ? start + 1 : start
+  const de = f.kind === 'rp' ? end - 1 : end
   try {
-    await auditStore.applyDelete(
-      props.finding.id,
-      delRange.value[0],
-      delRange.value[1],
-    )
+    await auditStore.applyDelete(f.id, ds, de)
     emit('close')
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Suppression refusée.'
@@ -220,6 +291,7 @@ async function doDelete(): Promise<void> {
 
 function cancelDelSel(): void {
   auditStore.clearDeletePreview()
+  auditStore.setDeleteRange(null)
   currentView.value = 'main'
 }
 
@@ -260,7 +332,7 @@ async function undo(): Promise<void> {
 
 /** Note d'aide de la vue de sélection des ancres. */
 const ROUTE_NOTE =
-  'La zone sélectionnée sera remplacée par le tracé routier entre les points Début et Fin (conservés). Points proposés par défaut : les ancres de l\'anomalie. Extension possible de ±3 points, sans mordre sur les anomalies voisines. Une zone plus courte donne une réponse plus rapide.'
+  "La zone sélectionnée sera remplacée par le tracé routier entre les points Début et Fin (conservés). Points proposés par défaut : les ancres de l'anomalie. La plage peut déborder l'emprise, jusqu'aux anomalies voisines sans les mordre. Une zone plus courte donne une réponse plus rapide."
 
 /** Aperçu de routage courant, s'il porte sur l'anomalie affichée. */
 const routePreview = computed(() =>
@@ -284,20 +356,9 @@ function openRouteSel(): void {
   const f = props.finding
   if (f.status !== 'pending') return
 
-  const total = auditStore.working.length
-  let lo = 0
-  let hi = total - 1
-  for (const other of auditStore.findings) {
-    if (other.id === f.id || other.status === 'corrected') continue
-    const part = other.parts[0]
-    const mine = f.parts[0]
-    if (!part || !mine) continue
-    if (part.e < mine.s) lo = Math.max(lo, part.e + 1)
-    if (part.s > mine.e) hi = Math.min(hi, part.s - 1)
-  }
-
-  let u = f.parts[0]?.s ?? 0
-  let v = f.parts[0]?.e ?? 0
+  const domain = correctionBounds.value
+  let u = f.parts[0]?.s ?? domain.startMin
+  let v = f.parts[0]?.e ?? domain.endMax
   if (f.kind === 'rp') {
     const anchors = auditStore.overlayOf(f.id)?.anchors
     if (anchors) {
@@ -309,38 +370,31 @@ function openRouteSel(): void {
     v = f.ctx.dn ?? v
   }
 
-  routeDomain.value = {
-    startMin: Math.max(0, lo, u - 3),
-    startMax: Math.min(v - 1, hi),
-    endMin: Math.max(0, lo, u - 3) + 1,
-    endMax: Math.min(total - 1, hi, v + 3),
-  }
-  routeRange.value = [u, v]
-  clampRouteRange()
-  auditStore.setRouteRange([routeRange.value[0], routeRange.value[1]])
+  routeDomain.value = domain
+  auditStore.setRouteRange(clampCorrectionRange('route', [u, v], domain))
   currentView.value = 'routeSel'
 }
 
-/** Clamp en direct : les ancres ne se croisent jamais (§7.1). */
-function clampRouteRange(): void {
-  let [start, end] = routeRange.value
-  const d = routeDomain.value
-  start = Math.min(Math.max(start, d.startMin), d.startMax)
-  end = Math.min(Math.max(end, d.endMin), d.endMax)
-  if (start > end - 1) start = end - 1
-  if (end < start + 1) end = start + 1
-  routeRange.value = [start, end]
-  auditStore.setRouteRange([start, end])
-}
-
+/** Curseur Début des ancres : borné au domaine, jamais croisé (§7.1). */
 function onRouteStartMoved(value: number): void {
-  routeRange.value = [value, routeRange.value[1]]
-  clampRouteRange()
+  auditStore.setRouteRange(
+    clampCorrectionRange(
+      'route',
+      [value, routeRange.value[1]],
+      routeDomain.value,
+    ),
+  )
 }
 
+/** Curseur Fin des ancres. */
 function onRouteEndMoved(value: number): void {
-  routeRange.value = [routeRange.value[0], value]
-  clampRouteRange()
+  auditStore.setRouteRange(
+    clampCorrectionRange(
+      'route',
+      [routeRange.value[0], value],
+      routeDomain.value,
+    ),
+  )
 }
 
 /** Coordonnée d'ancrage : la trace de travail, jamais un point snapé (§18.2). */
@@ -580,8 +634,8 @@ async function applyRoute(): Promise<void> {
       <div class="text-caption mb-1">Début — {{ countStart }}</div>
       <v-slider
         :model-value="delRange[0]"
-        :min="zoneStart"
-        :max="zoneEnd"
+        :min="correctionBounds.startMin"
+        :max="correctionBounds.startMax"
         :step="1"
         :track-color="startTrack.track"
         :track-fill-color="startTrack.fill"
@@ -593,8 +647,8 @@ async function applyRoute(): Promise<void> {
       <div class="text-caption mb-1 mt-4">Fin — {{ countEnd }}</div>
       <v-slider
         :model-value="delRange[1]"
-        :min="zoneStart"
-        :max="zoneEnd"
+        :min="correctionBounds.endMin"
+        :max="correctionBounds.endMax"
         :step="1"
         :track-color="endTrack.track"
         :track-fill-color="endTrack.fill"
@@ -605,7 +659,9 @@ async function applyRoute(): Promise<void> {
 
       <v-row class="mt-3">
         <v-col>
-          <v-btn block color="error" @click="doDelete">Supprimer</v-btn>
+          <v-btn block color="error" :disabled="deleteBlocked" @click="doDelete">
+            Supprimer
+          </v-btn>
         </v-col>
         <v-col>
           <v-btn block variant="text" @click="cancelDelSel">Annuler</v-btn>
