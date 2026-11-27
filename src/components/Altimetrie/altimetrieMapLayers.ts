@@ -31,6 +31,7 @@ import type { Tunnel } from '../../stores/tunnels'
 import { groupTunnels } from '../../utils/altimetrieTunnels'
 import { colorForCategoryId } from '../../utils/altimetrieCategories'
 import { haversineMeters } from '../../utils/geo'
+import { PIN_COLORS, createPinImage } from '../../utils/mapPins'
 
 export const ALTIMETRIE_MAP_STYLE = 'mapbox://styles/mapbox/standard-satellite'
 export const ALTIMETRIE_TERRAIN_SOURCE = 'altimetrie-terrain'
@@ -66,46 +67,10 @@ export function emptyFC(): GeoJSON.FeatureCollection {
   return { type: 'FeatureCollection', features: [] }
 }
 
-/**
- * Dessine un pin dans un canvas et le retourne en `ImageData`.
- *
- * Le canvas est produit en 2× pour rester net sur les écrans Retina ; les
- * couleurs sont celles de Material Design, avec un liseré blanc pour tenir sur
- * le fond satellite.
- */
-function createPinImage(color: string): ImageData | null {
-  const canvas = document.createElement('canvas')
-  canvas.width = 48
-  canvas.height = 60
-  const context = canvas.getContext('2d')
-  if (!context) return null
-
-  context.clearRect(0, 0, canvas.width, canvas.height)
-  context.beginPath()
-  context.moveTo(24, 58)
-  context.bezierCurveTo(20, 50, 6, 38, 6, 22)
-  context.bezierCurveTo(6, 12, 14, 4, 24, 4)
-  context.bezierCurveTo(34, 4, 42, 12, 42, 22)
-  context.bezierCurveTo(42, 38, 28, 50, 24, 58)
-  context.closePath()
-  context.fillStyle = color
-  context.fill()
-  context.lineWidth = 4
-  context.strokeStyle = '#FFFFFF'
-  context.stroke()
-
-  context.beginPath()
-  context.arc(24, 22, 7, 0, Math.PI * 2)
-  context.fillStyle = '#FFFFFF'
-  context.fill()
-
-  return context.getImageData(0, 0, canvas.width, canvas.height)
-}
-
 /** Ajoute les images des pins d'entrée et de sortie, une seule fois. */
 function addPinImages(map: Map): void {
-  const entry = createPinImage('#4CAF50')
-  const exit = createPinImage('#F44336')
+  const entry = createPinImage(PIN_COLORS.start)
+  const exit = createPinImage(PIN_COLORS.end)
 
   if (entry && !map.hasImage(GREEN_PIN_IMAGE)) {
     map.addImage(GREEN_PIN_IMAGE, entry, { pixelRatio: 2 })
