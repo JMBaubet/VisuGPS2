@@ -28,7 +28,6 @@ import {
   type DeletePreview,
   type Finding,
   type LabelItem,
-  type PreviewCursor,
 } from '../../stores/audit'
 import { useSettingsStore } from '../../stores/settings'
 import {
@@ -45,6 +44,14 @@ import {
   publishLabelLeaders,
 } from './auditMapLayers'
 import { buildFindingRender } from './auditMapFeatures'
+import { snapToPoint } from '../../algorithms/segmentBounds'
+import {
+  clampCorrectionRange,
+  correctionDomain,
+  type CorrectionDomain,
+  type CorrectionKind,
+} from '../../utils/auditRanges'
+import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
 
 const auditStore = useAuditStore()
 const settingsStore = useSettingsStore()
@@ -82,10 +89,22 @@ let labelMarkers: LabelMarker[] = []
 let labelLeaderFeatures: GeoJSON.Feature[] = []
 /** Croix Kåsa des boucles (marqueurs HTML). */
 let crossMarkers: mapboxgl.Marker[] = []
-/** Marqueurs des curseurs de sliders (aperçu de suppression). */
-let sliderMarkers: mapboxgl.Marker[] = []
-/** Marqueurs des curseurs de la vue de routage (jaune / orange). */
-let routeSliderMarkers: mapboxgl.Marker[] = []
+/**
+ * Poignées de l'aperçu de suppression (début, fin) et de la vue de routage
+ * (ancres amont/aval). Elles sont **persistantes** : un rendu d'aperçu met leur
+ * position à jour, il ne les recrée pas — sinon le glissement serait perdu.
+ */
+let deleteHandles: mapboxgl.Marker[] = []
+let routeHandles: mapboxgl.Marker[] = []
+/** Glissement de poignée en cours (nature et borne). */
+let handleDrag: { kind: 'delete' | 'route'; role: 0 | 1 } | null = null
+/** Points de la trace projetés, figés pour la durée du glissement. */
+let handleProjected: mapboxgl.Point[] = []
+/** Domaine de correction et nature du réglage, figés au début du glissement. */
+let handleDomain: CorrectionDomain | null = null
+let handleKind: CorrectionKind = 'ar'
+/** Dernière plage envoyée à l'aperçu : un pas de curseur, pas un pixel. */
+let lastPreviewRange: [number, number] | null = null
 /**
  * Features brutes des points, par anomalie. L'aperçu de suppression en dérive
  * des copies restylées : la sortie de vue restaure l'état sans re-détection.
@@ -187,8 +206,11 @@ function destroyMap(): void {
   labelLeaderFeatures = []
   for (const m of crossMarkers) m.remove()
   crossMarkers = []
-  clearSliderMarkers()
-  clearRouteSliderMarkers()
+  clearDeleteHandles()
+  clearRouteHandles()
+  handleDrag = null
+  handleProjected = []
+  handleDomain = null
   detachRegistries(regs)
   if (map.value) {
     try {
@@ -210,16 +232,25 @@ function fcLine(
   width: number,
   opacity: number,
 ): GeoJSON.FeatureCollection {
-  if (coords.length < 2) return emptyFC()
+  return fcLines([coords], color, width, opacity)
+}
+
+/** Collection de plusieurs polylignes, dans le même style. */
+function fcLines(
+  lines: [number, number][][],
+  color: string,
+  width: number,
+  opacity: number,
+): GeoJSON.FeatureCollection {
   return {
     type: 'FeatureCollection',
-    features: [
-      {
-        type: 'Feature',
+    features: lines
+      .filter((coords) => coords.length >= 2)
+      .map((coords) => ({
+        type: 'Feature' as const,
         properties: { color, width, opacity },
-        geometry: { type: 'LineString', coordinates: coords },
-      },
-    ],
+        geometry: { type: 'LineString' as const, coordinates: coords },
+      })),
   }
 }
 
@@ -276,13 +307,14 @@ function renderBaseTrace(fit = false): void {
 function clearAnalysis(): void {
   for (const m of crossMarkers) m.remove()
   crossMarkers = []
-  clearSliderMarkers()
+  clearDeleteHandles()
   if (map.value) {
     regs.anomaly.update(LAYER_IDS.anomalyLines, emptyFC())
     regs.anomaly.update(LAYER_IDS.anomalyPoints, emptyFC())
   }
   regs.del.update(LAYER_IDS.delJoin, emptyFC())
-  regs.del.update(LAYER_IDS.delRed, emptyFC())
+  regs.del.update(LAYER_IDS.delRemoved, emptyFC())
+  regs.del.update(LAYER_IDS.delVector, emptyFC())
   if (currentPopup) {
     currentPopup.remove()
     currentPopup = null
@@ -393,6 +425,37 @@ function publishAnomalyPoints(): void {
     }
   }
 
+  // La plage réglée peut déborder l'emprise : les points hors emprise n'ont pas
+  // de feature de base, on les ajoute pour qu'ils se lisent eux aussi.
+  if (preview && finding && selectedId === finding.id) {
+    const covered = new Set<number>()
+    for (const feature of basePointsByFinding.get(finding.id) ?? []) {
+      const idx = feature.properties?._idx
+      if (typeof idx === 'number') covered.add(idx)
+    }
+    for (const style of preview.points) {
+      if (covered.has(style.index)) continue
+      const p = auditStore.working[style.index]
+      if (!p) continue
+      features.push({
+        type: 'Feature',
+        properties: {
+          _idx: style.index,
+          radius: 2.5,
+          fill: style.kept ? AUDIT_COLORS.delKeep : AUDIT_COLORS.delDrop,
+          stroke: '#ffffff',
+          strokeWidth: 1,
+          popupHtml:
+            `<div><strong>${finding.label}</strong></div>` +
+            `<div>pt <strong>${style.index + 1}</strong> · ${
+              style.kept ? 'conservé' : 'à supprimer'
+            }</div>`,
+        },
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+      })
+    }
+  }
+
   regs.anomaly.update(LAYER_IDS.anomalyPoints, {
     type: 'FeatureCollection',
     features,
@@ -428,73 +491,259 @@ function applyPreviewStyle(
   return { ...feature, properties }
 }
 
-/** Retire les marqueurs des curseurs de sliders. */
-function clearSliderMarkers(): void {
-  for (const m of sliderMarkers) m.remove()
-  sliderMarkers = []
+/** Retire une liste de poignées. */
+function removeHandleMarkers(handles: mapboxgl.Marker[]): void {
+  for (const marker of handles) marker.remove()
 }
 
-/** Pose un curseur de la vue de suppression (marqueur bleu). */
-function createSliderMarker(cursor: PreviewCursor): void {
-  const marker = circleMarker(
-    cursor.lat,
-    cursor.lon,
-    AUDIT_COLORS.delKeep,
-    `${cursor.title} · pt ${cursor.index + 1}`,
-  )
-  if (marker) sliderMarkers.push(marker)
+/** Retire les poignées de l'aperçu de suppression. */
+function clearDeleteHandles(): void {
+  removeHandleMarkers(deleteHandles)
+  deleteHandles = []
 }
 
-/** Retire les marqueurs des curseurs de la vue de routage. */
-function clearRouteSliderMarkers(): void {
-  for (const m of routeSliderMarkers) m.remove()
-  routeSliderMarkers = []
+/** Retire les poignées de la vue de routage. */
+function clearRouteHandles(): void {
+  removeHandleMarkers(routeHandles)
+  routeHandles = []
 }
 
-/** Marqueur circulaire coloré (curseur de slider sur la carte). */
-function circleMarker(
+/**
+ * Crée une poignée draggable, accrochée aux points de la trace.
+ *
+ * Même repère que les bornes de la vue Altimétrie : un pin vert pour le début,
+ * rouge pour la fin, pointe sur le point. Le glissement est celui de la carte :
+ * `dragstart` fige les projections et le domaine, `drag` accroche au point de
+ * trace le plus proche, `dragend` rend le panoramique.
+ */
+function createHandle(
+  kind: 'delete' | 'route',
+  role: 0 | 1,
   lat: number,
   lon: number,
   color: string,
   title: string,
 ): mapboxgl.Marker | null {
-  const m = map.value
-  if (!m) return null
-  const el = document.createElement('div')
-  el.style.width = '14px'
-  el.style.height = '14px'
-  el.style.borderRadius = '50%'
-  el.style.background = color
-  el.style.border = '2px solid #ffffff'
-  el.style.boxShadow = '0 0 0 1px rgba(0,0,0,.35), 0 2px 6px rgba(0,0,0,.4)'
-  el.style.pointerEvents = 'auto'
-  el.title = title
-  return new mapboxgl.Marker({ element: el, anchor: 'center' })
+  const instance = map.value
+  if (!instance) return null
+
+  const el = createPinElement(color, title)
+  if (!el) return null
+  // Au-dessus des étiquettes : ce sont elles qu'on doit saisir, pas le point.
+  el.style.zIndex = '2400'
+
+  const marker = new mapboxgl.Marker({
+    element: el,
+    anchor: 'bottom',
+    draggable: true,
+  })
     .setLngLat([lon, lat])
-    .addTo(m)
+    .addTo(instance)
+
+  // Le panoramique de la carte écouterait le même geste : on le coupe dès
+  // l'appui, et on le rétablit au relâcher — même sans glissement.
+  el.addEventListener('mousedown', () => {
+    instance.dragPan.disable()
+    window.addEventListener(
+      'mouseup',
+      () => {
+        if (map.value === instance) instance.dragPan.enable()
+      },
+      { once: true },
+    )
+  })
+
+  marker.on('dragstart', () => beginHandleDrag(kind, role))
+  marker.on('drag', () => onHandleDrag(kind, role, marker))
+  marker.on('dragend', () => endHandleDrag(kind))
+  return marker
+}
+
+/** Début de glissement : projections et domaine figés, panoramique coupé. */
+function beginHandleDrag(kind: 'delete' | 'route', role: 0 | 1): void {
+  const instance = map.value
+  const finding = auditStore.selectedFinding
+  if (!instance || !finding) return
+  handleDrag = { kind, role }
+  handleKind = finding.kind === 'rp' ? 'rp' : 'ar'
+  handleDomain = correctionDomain(
+    finding,
+    auditStore.findings,
+    auditStore.working.length,
+  )
+  // La carte ne bouge pas pendant le geste : projeter une fois suffit.
+  handleProjected = auditStore.working.map(p =>
+    instance.project([p.lon, p.lat]),
+  )
+  lastPreviewRange = null
+  instance.dragPan.disable()
+}
+
+/** Accroche la poignée au point de trace le plus proche, borne la plage. */
+function onHandleDrag(
+  kind: 'delete' | 'route',
+  role: 0 | 1,
+  marker: mapboxgl.Marker,
+): void {
+  const instance = map.value
+  const domain = handleDomain
+  if (!instance || !handleDrag || !domain) return
+
+  const range =
+    kind === 'delete' ? auditStore.deleteRange : auditStore.routeRange
+  if (!range) return
+
+  const target = instance.project(marker.getLngLat())
+  const index = snapToPoint(handleProjected, target, {
+    currentIndex: range[role],
+  })
+  if (index === null) return
+
+  const next: [number, number] =
+    role === 0 ? [index, range[1]] : [range[0], index]
+  const clamped = clampCorrectionRange(
+    kind === 'delete' ? handleKind : 'route',
+    next,
+    domain,
+  )
+
+  if (kind === 'delete') {
+    auditStore.setDeleteRange(clamped)
+    positionDeleteHandles(clamped)
+    // L'aperçu est recalculé au **pas de point**, pas à chaque pixel.
+    if (
+      !lastPreviewRange ||
+      lastPreviewRange[0] !== clamped[0] ||
+      lastPreviewRange[1] !== clamped[1]
+    ) {
+      lastPreviewRange = [clamped[0], clamped[1]]
+      void refreshDeletePreview(clamped)
+    }
+  } else {
+    auditStore.setRouteRange(clamped)
+    positionRouteHandles(clamped)
+  }
+}
+
+/** Relâchement : panoramique rendu, aperçu final. */
+function endHandleDrag(kind: 'delete' | 'route'): void {
+  map.value?.dragPan.enable()
+  handleDrag = null
+  handleProjected = []
+  handleDomain = null
+  if (kind === 'delete') {
+    const range = auditStore.deleteRange
+    if (range) {
+      lastPreviewRange = [range[0], range[1]]
+      void refreshDeletePreview(range)
+    }
+  }
+}
+
+/** Recalcule l'aperçu de suppression et réécrit les bornes effectives. */
+async function refreshDeletePreview(range: [number, number]): Promise<void> {
+  try {
+    await auditStore.previewDelete(range[0], range[1])
+    const applied = auditStore.deletePreview
+    if (applied) auditStore.setDeleteRange([applied.start, applied.end])
+  } catch (error) {
+    console.warn('[Audit] aperçu de suppression impossible :', error)
+  }
 }
 
 /**
- * Pose les curseurs Début/Fin de la vue de routage (IHM §6).
+ * Positionne les poignées de suppression sur les bornes.
+ *
+ * Les deux sont replacées, y compris celle qui glisse : la plage retenue peut
+ * différer de la position du curseur (bornage du domaine, écart minimal), et la
+ * poignée doit montrer la borne réelle. Mapbox recalcule la position depuis le
+ * pointeur à chaque mouvement : replacer pendant le glissement est sans effet
+ * cumulé.
+ */
+function positionDeleteHandles(range: [number, number]): void {
+  const specs: Array<[0 | 1, number]> = [
+    [0, range[0]],
+    [1, range[1]],
+  ]
+  for (const [role, index] of specs) {
+    const marker = deleteHandles[role]
+    if (!marker) continue
+    const p = auditStore.working[index]
+    if (p) marker.setLngLat([p.lon, p.lat])
+  }
+}
+
+/** Positionne les poignées de routage sur les ancres (même règle). */
+function positionRouteHandles(range: [number, number]): void {
+  const specs: Array<[0 | 1, number]> = [
+    [0, range[0]],
+    [1, range[1]],
+  ]
+  for (const [role, index] of specs) {
+    const marker = routeHandles[role]
+    if (!marker) continue
+    const p = auditStore.working[index]
+    if (p) marker.setLngLat([p.lon, p.lat])
+  }
+}
+
+/**
+ * (Re)pose les deux poignées de la plage de suppression : **verte** pour le
+ * début, **rouge** pour la fin, comme les autres vues.
+ *
+ * Elles sont créées dès que la plage est publiée (ouverture de la vue), sans
+ * attendre l'aperçu : l'opérateur voit immédiatement ce qu'il peut déplacer.
+ */
+function ensureDeleteHandles(range: [number, number]): void {
+  const specs: Array<[0 | 1, number, string, string]> = [
+    [0, range[0], PIN_COLORS.start, 'Début'],
+    [1, range[1], PIN_COLORS.end, 'Fin'],
+  ]
+  for (const [role, index, color, label] of specs) {
+    const p = auditStore.working[index]
+    if (!p) continue
+    const title = `${label} · pt ${index + 1}`
+    const existing = deleteHandles[role]
+    if (!existing) {
+      const created = createHandle('delete', role, p.lat, p.lon, color, title)
+      if (created) deleteHandles[role] = created
+      continue
+    }
+    existing.getElement().title = title
+  }
+  positionDeleteHandles(range)
+}
+
+/**
+ * (Re)pose les poignées Début/Fin de la vue de routage (IHM §6).
  *
  * Jaune pour l'ancre amont, orange pour l'ancre aval — les deux points
  * **mobiles** de la zone remplacée par le tracé routier.
  */
 function renderRouteSliders(): void {
-  clearRouteSliderMarkers()
   const range = auditStore.routeRange
-  if (!range) return
+  if (!range) {
+    clearRouteHandles()
+    return
+  }
 
-  const specs: Array<[number, string, string]> = [
-    [range[0], AUDIT_COLORS.selA, 'Début'],
-    [range[1], AUDIT_COLORS.selB, 'Fin'],
+  const specs: Array<[0 | 1, number, string, string]> = [
+    [0, range[0], PIN_COLORS.start, 'Début'],
+    [1, range[1], PIN_COLORS.end, 'Fin'],
   ]
-  for (const [index, color, label] of specs) {
+  for (const [role, index, color, label] of specs) {
     const p = auditStore.working[index]
     if (!p) continue
-    const marker = circleMarker(p.lat, p.lon, color, `${label} · pt ${index + 1}`)
-    if (marker) routeSliderMarkers.push(marker)
+    const title = `${label} · pt ${index + 1}`
+    const existing = routeHandles[role]
+    if (!existing) {
+      const created = createHandle('route', role, p.lat, p.lon, color, title)
+      if (created) routeHandles[role] = created
+      continue
+    }
+    existing.getElement().title = title
   }
+  positionRouteHandles(range)
 }
 
 /** Vide les quatre couches d'aperçu de routage. */
@@ -606,28 +855,41 @@ function fcPoints(
 }
 
 /**
- * Publie l'aperçu de suppression : chemin bleu des points conservés, trait rouge
- * de la plage supprimée (RP) et curseurs de sliders (IHM §8.2, §9.2).
+ * Publie l'aperçu de suppression : pièces bleues des points conservés, tracé
+ * gris de la partie supprimée et vecteur jaune du substituant (IHM §8.2, §9.2).
  */
 function renderDeletePreview(): void {
   whenMapReady(() => {
-    clearSliderMarkers()
     const preview = auditStore.deletePreview
     if (!preview) {
+      clearDeleteHandles()
       regs.del.update(LAYER_IDS.delJoin, emptyFC())
-      regs.del.update(LAYER_IDS.delRed, emptyFC())
+      regs.del.update(LAYER_IDS.delRemoved, emptyFC())
+      regs.del.update(LAYER_IDS.delVector, emptyFC())
       return
     }
 
-    const join = preview.join.map((p) => [p.lon, p.lat] as [number, number])
-    const red = preview.red.map((p) => [p.lon, p.lat] as [number, number])
+    const toXY = (p: { lon: number; lat: number }) =>
+      [p.lon, p.lat] as [number, number]
+    const join = preview.join.map((seg) => seg.map(toXY))
+    const removed = preview.removed.map(toXY)
+    const vector = preview.vector.map(toXY)
+
     regs.del.update(
       LAYER_IDS.delJoin,
-      fcLine(join, AUDIT_COLORS.delJoin, 4, 0.95),
+      fcLines(join, AUDIT_COLORS.delJoin, 4, 0.95),
     )
-    regs.del.update(LAYER_IDS.delRed, fcLine(red, AUDIT_COLORS.warn, 5, 0.95))
+    regs.del.update(
+      LAYER_IDS.delRemoved,
+      fcLine(removed, AUDIT_COLORS.delRemoved, 5, 0.95),
+    )
+    regs.del.update(
+      LAYER_IDS.delVector,
+      fcLine(vector, AUDIT_COLORS.delVector, 3, 0.95),
+    )
 
-    for (const cursor of preview.cursors) createSliderMarker(cursor)
+    const range = auditStore.deleteRange ?? ([preview.start, preview.end] as [number, number])
+    ensureDeleteHandles(range)
   })
 }
 
@@ -853,9 +1115,13 @@ function createLabel(item: LabelItem): void {
   labelLeaderFeatures.push(lineRef)
 
   const wrap = document.createElement('div')
-  wrap.style.pointerEvents = 'auto'
+  // Le marqueur mesure la taille de l'étiquette et la centre sur le point : sa
+  // boîte recouvrirait la poignée posée au même endroit. Seul le libellé visible
+  // (décalé par `applyLabelOffset`) doit rester saisissable.
+  wrap.style.pointerEvents = 'none'
   const span = document.createElement('span')
   span.textContent = String(item.no)
+  span.style.pointerEvents = 'auto'
   applyLabelStyle(span, item.cls)
   wrap.appendChild(span)
 
@@ -949,6 +1215,18 @@ watch(
   () => auditStore.routeRange,
   () => {
     renderRouteSliders()
+  },
+)
+
+// Plage de suppression publiée : les poignées apparaissent immédiatement, sans
+// attendre l'aperçu (elles disparaissent avec la plage).
+watch(
+  () => auditStore.deleteRange,
+  range => {
+    whenMapReady(() => {
+      if (!range) clearDeleteHandles()
+      else ensureDeleteHandles(range)
+    })
   },
 )
 

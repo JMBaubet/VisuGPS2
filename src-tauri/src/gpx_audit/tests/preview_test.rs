@@ -122,21 +122,24 @@ fn kept_count(p: &DeletePreview) -> usize {
 
 #[test]
 fn test_ar_preview_open_state_keeps_nothing_inside() {
-    // Sliders aux extrémités : toute l'emprise est supprimée, le chemin bleu
-    // relie les deux points de contexte.
+    // Sliders aux extrémités : toute l'emprise est supprimée ; le vecteur jaune
+    // et le tracé gris couvrent la plage supprimée.
     let points = line_points(30);
     let finding = ar_finding(10, 16, 13);
 
     let p = delete_preview(&points, &finding, 10, 16, 15.0).expect("aperçu AR");
     assert_eq!(p.points.len(), 7);
     assert_eq!(kept_count(&p), 0, "aucun point conservé dans la plage");
-    assert!(p.red.is_empty(), "l'aperçu AR n'a pas de trait rouge");
     assert!(p.labels.is_empty(), "les étiquettes AR sont gérées par la carte");
 
-    // Contexte amont (9) puis contexte aval (17).
-    assert_eq!(p.join.len(), 2);
-    assert!((p.join[0].lon - points[9].lon).abs() < 1e-12);
-    assert!((p.join[1].lon - points[17].lon).abs() < 1e-12);
+    // Aucun tronçon conservé dans l'emprise : rien à souligner en bleu.
+    assert!(p.join.is_empty(), "aucune pièce conservée");
+    assert_eq!(p.removed.len(), 7);
+    assert!((p.removed[0].lon - points[10].lon).abs() < 1e-12);
+    assert!((p.removed[6].lon - points[16].lon).abs() < 1e-12);
+    assert_eq!(p.vector.len(), 2);
+    assert!((p.vector[0].lon - points[10].lon).abs() < 1e-12);
+    assert!((p.vector[1].lon - points[16].lon).abs() < 1e-12);
 
     assert_eq!(p.count_start, "pt 11");
     assert_eq!(p.count_end, "pt 17");
@@ -161,16 +164,24 @@ fn test_ar_preview_keeps_points_outside_range() {
 }
 
 #[test]
-fn test_ar_preview_join_is_the_chord_between_kept_neighbours() {
+fn test_ar_preview_join_are_the_kept_pieces_and_vector_the_removed_span() {
     let points = line_points(30);
     let finding = ar_finding(10, 16, 13);
 
-    // Plage [12..=13] : le raccord relie le dernier conservé amont (11) au
-    // premier conservé aval (14).
+    // Plage [12..=13] : deux pièces conservées (10–11 et 14–16), sans corde
+    // entre elles ; le vecteur jaune va du premier au dernier point supprimé.
     let p = delete_preview(&points, &finding, 12, 13, 15.0).expect("aperçu AR");
     assert_eq!(p.join.len(), 2);
-    assert!((p.join[0].lon - points[11].lon).abs() < 1e-12);
-    assert!((p.join[1].lon - points[14].lon).abs() < 1e-12);
+    assert_eq!(p.join[0].len(), 2);
+    assert!((p.join[0][0].lon - points[10].lon).abs() < 1e-12);
+    assert!((p.join[0][1].lon - points[11].lon).abs() < 1e-12);
+    assert_eq!(p.join[1].len(), 3);
+    assert!((p.join[1][0].lon - points[14].lon).abs() < 1e-12);
+    assert!((p.join[1][2].lon - points[16].lon).abs() < 1e-12);
+    assert_eq!(p.removed.len(), 2);
+    assert_eq!(p.vector.len(), 2);
+    assert!((p.vector[0].lon - points[12].lon).abs() < 1e-12);
+    assert!((p.vector[1].lon - points[13].lon).abs() < 1e-12);
 }
 
 #[test]
@@ -250,10 +261,14 @@ fn test_rp_preview_open_state_keeps_only_the_bounds() {
         .collect();
     assert_eq!(kept, vec![5, 50]);
     // Plage supprimée = [début+1 .. fin-1] = 6..49.
-    assert_eq!(p.red.len(), 44);
-    assert_eq!(p.red[0].lon, points[6].lon);
-    // Chemin bleu : bornes + corde directe entre les deux curseurs.
-    assert_eq!(p.join.len(), 2);
+    assert_eq!(p.removed.len(), 44);
+    assert_eq!(p.removed[0].lon, points[6].lon);
+    // Vecteur jaune : du premier au dernier point supprimé.
+    assert_eq!(p.vector.len(), 2);
+    assert_eq!(p.vector[0].lon, points[6].lon);
+    assert_eq!(p.vector[1].lon, points[49].lon);
+    // Aucune pièce conservée dans l'emprise : rien à souligner en bleu.
+    assert!(p.join.is_empty());
     // Étiquettes des conservés, classe `keep`.
     assert_eq!(p.labels.len(), 2);
     assert!(p.labels.iter().all(|l| l.cls == "keep"));
@@ -262,7 +277,7 @@ fn test_rp_preview_open_state_keeps_only_the_bounds() {
 }
 
 #[test]
-fn test_rp_preview_sparing_points_shrinks_the_red_range() {
+fn test_rp_preview_sparing_points_shrinks_the_removed_range() {
     let points = circle_points(60, 40.0);
     let finding = rp_finding(5, 50, 10, 45);
 
@@ -275,9 +290,13 @@ fn test_rp_preview_sparing_points_shrinks_the_red_range() {
         .map(|s| s.index)
         .collect();
     assert_eq!(kept, vec![5, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
-    // Le rouge s'est contracté à [6..29].
-    assert_eq!(p.red.len(), 24);
-    assert_eq!(p.labels.len(), kept.len());
+    // Le tracé gris s'est contracté à [6..29] et le vecteur jaune le suit.
+    assert_eq!(p.removed.len(), 24);
+    assert!((p.vector[0].lon - points[6].lon).abs() < 1e-12);
+    assert!((p.vector[1].lon - points[29].lon).abs() < 1e-12);
+    // Une seule pièce conservée dans l'emprise : la queue, après le curseur Fin.
+    assert_eq!(p.join.len(), 1);
+    assert!(p.labels.len() == kept.len());
 }
 
 #[test]
@@ -305,26 +324,30 @@ fn test_rp_preview_clamp_never_crosses_cursors() {
     // Curseur Fin < début + 1 : reculé pour laisser au moins un point supprimé.
     let p = delete_preview(&points, &finding, 20, 20, 15.0).expect("aperçu RP clampé");
     assert!(p.end >= p.start + 1, "fin {} début {}", p.end, p.start);
-    // La plage supprimée contient au moins un point.
-    assert!(!p.red.is_empty() || p.red.len() < 2);
+    // Curseurs collés : aucun point supprimé, donc ni tracé gris ni vecteur.
+    assert!(p.removed.is_empty());
+    assert!(p.vector.is_empty());
 
     // Curseurs échangés : jamais croisés, la trace fait seule borne.
     let p2 = delete_preview(&points, &finding, 50, 5, 15.0).expect("aperçu RP inversé");
     assert!(p2.start <= p2.end);
     assert_eq!(p2.start, 4);
     assert_eq!(p2.end, 5);
-    assert!(p2.red.is_empty(), "aucun point supprimable entre deux curseurs collés");
+    assert!(p2.removed.is_empty(), "aucun point supprimable entre deux curseurs collés");
+    assert!(p2.vector.is_empty());
 }
 
 #[test]
-fn test_rp_preview_empty_red_range_when_nothing_to_delete() {
+fn test_rp_preview_empty_removed_range_when_nothing_to_delete() {
     let points = circle_points(60, 40.0);
     let finding = rp_finding(5, 50, 10, 45);
 
     // fin = début + 1 : plus rien à supprimer entre les curseurs.
     let p = delete_preview(&points, &finding, 20, 21, 15.0).expect("aperçu RP vide");
-    assert!(p.red.is_empty(), "aucun trait rouge pour une plage vide");
-    assert!(p.join.len() >= 2);
+    assert!(p.removed.is_empty(), "aucun tracé gris pour une plage vide");
+    assert!(p.vector.is_empty());
+    // Les deux pièces conservées restent publiées, séparément.
+    assert_eq!(p.join.len(), 2);
 }
 
 // ─── Cas d'erreur ─────────────────────────────────────────────────────

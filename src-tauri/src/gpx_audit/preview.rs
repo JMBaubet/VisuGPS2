@@ -59,10 +59,14 @@ pub struct DeletePreview {
     pub end: usize,
     /// État de chaque point de l'emprise.
     pub points: Vec<PreviewPointStyle>,
-    /// Chemin bleu des points conservés (`lyr-del-join`).
-    pub join: Vec<LatLon>,
-    /// Trait rouge dynamique de la plage supprimée (`lyr-del-red`) — RP seul.
-    pub red: Vec<LatLon>,
+    /// Tronçons bleus des points conservés (`lyr-del-join`) : les pièces d'une
+    /// même trace ne sont pas reliées par une corde, chacune est sa polyligne.
+    pub join: Vec<Vec<LatLon>>,
+    /// Trace grise des points supprimés (`lyr-del-removed`).
+    pub removed: Vec<LatLon>,
+    /// Vecteur jaune du substituant (`lyr-del-vector`) : du **premier au dernier
+    /// point supprimé**. Vide quand la plage ne supprime qu'un point.
+    pub vector: Vec<LatLon>,
     /// Curseurs de sliders à poser sur la carte.
     pub cursors: Vec<PreviewCursor>,
     /// Étiquettes des points conservés — RP seul (classe `keep`).
@@ -75,10 +79,10 @@ pub struct DeletePreview {
 
 /// Calcule l'aperçu d'une suppression sur `[start..=end]`.
 ///
-/// Les bornes sont **clampées** dans l'emprise de l'anomalie selon les règles de
-/// `updateDeleteSelUI` (AR : `start ≤ end` ; RP : `fin ≥ début + 1`), puis
-/// retournées dans `start`/`end` — le front les réécrit dans les curseurs, comme
-/// le fait la référence.
+/// Les bornes ne sont **clampées qu'à la trace** : la plage réglée peut déborder
+/// l'emprise de l'anomalie. Les règles de `updateDeleteSelUI` restent appliquées
+/// (AR : `start ≤ end` ; RP : `fin ≥ début + 1`), puis les bornes effectives sont
+/// retournées dans `start`/`end` — le front les réécrit dans les poignées.
 pub fn delete_preview(
     points: &[AuditPoint],
     finding: &Finding,
@@ -143,18 +147,39 @@ fn preview_ar(
         });
     }
 
-    // Raccord bleu : dernier point conservé amont, premier conservé aval — la
-    // corde qui « parle » à la validation. Aux bords de trace, le raccord tombe.
-    let mut join: Vec<LatLon> = Vec::new();
-    if start > 0 {
-        push_point(&mut join, points, start - 1);
+    // Tronçons bleus des points conservés **dans l'emprise** : chacun est une
+    // polyligne à part, sans corde de l'un à l'autre.
+    let mut join: Vec<Vec<LatLon>> = Vec::new();
+    if start > s0 {
+        let mut seg: Vec<LatLon> = Vec::new();
+        for i in s0..start {
+            push_point(&mut seg, points, i);
+        }
+        if seg.len() >= 2 {
+            join.push(seg);
+        }
     }
-    if end + 1 < m {
-        push_point(&mut join, points, end + 1);
+    if end < e0 {
+        let mut seg: Vec<LatLon> = Vec::new();
+        for i in end + 1..=e0 {
+            push_point(&mut seg, points, i);
+        }
+        if seg.len() >= 2 {
+            join.push(seg);
+        }
     }
-    if join.len() < 2 {
-        join.clear();
+
+    // Trace grise de la plage supprimée, le long de la trace.
+    let mut removed: Vec<LatLon> = Vec::new();
+    for i in start..=end {
+        push_point(&mut removed, points, i);
     }
+    if removed.len() < 2 {
+        removed.clear();
+    }
+
+    // Vecteur jaune : du premier au dernier point supprimé.
+    let vector = straight_vector(points, start, end);
 
     // Repères posés sur les **bornes réglées** : ils coïncident avec les
     // curseurs du panneau et servent de poignées sur la carte.
@@ -168,7 +193,8 @@ fn preview_ar(
         end,
         points: styles,
         join,
-        red: Vec::new(),
+        removed,
+        vector,
         cursors,
         labels: Vec::new(),
         count_start: format!("pt {}", start + 1),
@@ -225,26 +251,46 @@ fn preview_rp(
         });
     }
 
-    // Chemin bleu : segments réels conservés, avec la corde directe entre les
-    // deux curseurs (le raccord qui « parle » à la validation).
-    let mut join: Vec<LatLon> = Vec::new();
-    for i in from..=debut {
-        push_point(&mut join, points, i);
-    }
-    for i in fin..=to {
-        push_point(&mut join, points, i);
-    }
-
-    // Trait rouge : la plage réellement supprimée, le long de la trace.
-    let mut red: Vec<LatLon> = Vec::new();
-    if debut + 1 <= fin.saturating_sub(1) {
-        for i in debut + 1..=fin - 1 {
-            push_point(&mut red, points, i);
+    // Tronçons bleus des points conservés : deux polylignes distinctes, jamais
+    // reliées par une corde (la corde serait le raccord, il est désormais
+    // remplacé par le vecteur jaune de la plage supprimée).
+    let mut join: Vec<Vec<LatLon>> = Vec::new();
+    if debut > from {
+        let mut seg: Vec<LatLon> = Vec::new();
+        for i in from..=debut {
+            push_point(&mut seg, points, i);
+        }
+        if seg.len() >= 2 {
+            join.push(seg);
         }
     }
-    if red.len() < 2 {
-        red.clear();
+    if fin < to {
+        let mut seg: Vec<LatLon> = Vec::new();
+        for i in fin..=to {
+            push_point(&mut seg, points, i);
+        }
+        if seg.len() >= 2 {
+            join.push(seg);
+        }
     }
+
+    // Trace grise : la plage réellement supprimée, le long de la trace.
+    let mut removed: Vec<LatLon> = Vec::new();
+    if debut + 1 <= fin.saturating_sub(1) {
+        for i in debut + 1..=fin - 1 {
+            push_point(&mut removed, points, i);
+        }
+    }
+    if removed.len() < 2 {
+        removed.clear();
+    }
+
+    // Vecteur jaune : du premier au dernier point supprimé.
+    let vector = if removed.is_empty() {
+        Vec::new()
+    } else {
+        straight_vector(points, debut + 1, fin - 1)
+    };
 
     let cursors = vec![
         cursor_at(points, debut, "conservé"),
@@ -267,7 +313,8 @@ fn preview_rp(
         end: fin,
         points: styles,
         join,
-        red,
+        removed,
+        vector,
         cursors,
         labels,
         count_start: format!("Points conservés : [{} – {}]", from + 1, debut + 1),
@@ -346,6 +393,28 @@ fn push_point(path: &mut Vec<LatLon>, points: &[AuditPoint], i: usize) {
             lat: p.lat,
             lon: p.lon,
         });
+    }
+}
+
+/// Vecteur droit entre les points `a` et `b` (deux points, ou rien).
+///
+/// Il matérialise la plage supprimée : d'un seul point, il n'y a pas de vecteur.
+fn straight_vector(points: &[AuditPoint], a: usize, b: usize) -> Vec<LatLon> {
+    if a >= b {
+        return Vec::new();
+    }
+    match (points.get(a), points.get(b)) {
+        (Some(pa), Some(pb)) => vec![
+            LatLon {
+                lat: pa.lat,
+                lon: pa.lon,
+            },
+            LatLon {
+                lat: pb.lat,
+                lon: pb.lon,
+            },
+        ],
+        _ => Vec::new(),
     }
 }
 

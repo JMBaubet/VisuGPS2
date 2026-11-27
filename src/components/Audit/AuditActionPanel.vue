@@ -50,9 +50,6 @@ type PanelView =
   | 'undoMode'
 
 const currentView = ref<PanelView>('main')
-/** Couleurs de l'aperçu (IHM §15) : conservé / à supprimer. */
-const AUDIT_KEEP = '#8fc1ff'
-const AUDIT_DROP_RED = '#dd3327'
 
 /**
  * Bornes de la vue de routage : les ancres conservées. Comme la plage de
@@ -62,13 +59,6 @@ const AUDIT_DROP_RED = '#dd3327'
 const routeRange = computed<[number, number]>(
   () => auditStore.routeRange ?? [zoneStart.value, zoneEnd.value],
 )
-/** Domaine des curseurs de routage (IHM §7.1). */
-const routeDomain = ref<{ startMin: number; startMax: number; endMin: number; endMax: number }>({
-  startMin: 0,
-  startMax: 0,
-  endMin: 1,
-  endMax: 1,
-})
 /** Profil retenu dans la vue de choix (défaut : voiture). */
 const selectedProfile = ref<OrsProfile>('driving-car')
 
@@ -113,44 +103,12 @@ const title = computed(() => {
   return `${f.label} · pts ${part.s + 1} → ${part.e + 1}`
 })
 
-/** Aperçu courant, s'il porte sur l'anomalie affichée. */
-const preview = computed(() =>
-  auditStore.deletePreview && auditStore.selectedFindingId === props.finding.id
-    ? auditStore.deletePreview
-    : null,
-)
-
 /** Note d'aide de la vue de suppression, selon le modèle AR ou RP. */
 const deleteNote = computed(() =>
   props.finding.kind === 'rp'
-    ? "Aperçu : les curseurs épargnent — les points bleus seront conservés, les points gris seront supprimés, et le trait rouge montre la plage réellement supprimée. La plage peut déborder l'emprise de l'anomalie, jusqu'aux anomalies voisines sans les mordre."
-    : "Aperçu : les points grisés seront supprimés, les points bleus seront conservés ; la ligne bleue montre le raccord direct entre les points conservés. Un point isolé est possible en amenant Début sur Fin. La plage peut déborder l'emprise de l'anomalie, jusqu'aux anomalies voisines.",
+    ? "Les poignées de début (verte) et de fin (rouge) épargnent : les points bleus seront conservés, les points gris supprimés. Le tracé gris suit la partie supprimée, le vecteur jaune la relie de bout en bout. Elles peuvent déborder l'emprise, jusqu'aux anomalies voisines sans les mordre."
+    : "Les points grisés et le tracé gris seront supprimés, les points bleus conservés ; le vecteur jaune relie le premier et le dernier point supprimés. Les poignées de début (verte) et de fin (rouge) peuvent déborder l'emprise, jusqu'aux anomalies voisines.",
 )
-
-/**
- * Libellés des curseurs : compteur de points pour l'AR, intervalles conservés
- * pour le RP (IHM §8.2, §9.2).
- */
-const countStart = computed(() => preview.value?.countStart ?? `pt ${delRange.value[0] + 1}`)
-const countEnd = computed(() => preview.value?.countEnd ?? `pt ${delRange.value[1] + 1}`)
-
-/**
- * Pistes bicolores des curseurs (IHM §8.2, §9.2) : la partie avant le curseur
- * est peinte par `track-fill-color`, celle après par `track-color`. En AR la
- * zone neutre garde la couleur du thème.
- */
-const startTrack = computed(() => {
-  if (props.finding.kind === 'rp') {
-    return { fill: AUDIT_KEEP, track: AUDIT_DROP_RED }
-  }
-  return { fill: undefined, track: AUDIT_KEEP }
-})
-const endTrack = computed(() => {
-  if (props.finding.kind === 'rp') {
-    return { fill: AUDIT_DROP_RED, track: AUDIT_KEEP }
-  }
-  return { fill: AUDIT_KEEP, track: undefined }
-})
 
 /** Note de la vue d'annulation, selon le type de correction. */
 const undoNote = computed(() => {
@@ -219,24 +177,6 @@ async function openDeleteSel(): Promise<void> {
     ),
   )
   currentView.value = 'delSel'
-  await refreshPreview()
-}
-
-/** Curseur Début déplacé : la plage est bornée au domaine, puis l'aperçu suit. */
-async function onStartMoved(value: number): Promise<void> {
-  const [, end] = delRange.value
-  auditStore.setDeleteRange(
-    clampCorrectionRange(deleteKind.value, [value, end], correctionBounds.value),
-  )
-  await refreshPreview()
-}
-
-/** Curseur Fin déplacé. */
-async function onEndMoved(value: number): Promise<void> {
-  const [start] = delRange.value
-  auditStore.setDeleteRange(
-    clampCorrectionRange(deleteKind.value, [start, value], correctionBounds.value),
-  )
   await refreshPreview()
 }
 
@@ -341,10 +281,6 @@ const routePreview = computed(() =>
     : null,
 )
 
-/** Libellés des curseurs de routage. */
-const routeStartNo = computed(() => `pt ${routeRange.value[0] + 1}`)
-const routeEndNo = computed(() => `pt ${routeRange.value[1] + 1}`)
-
 /**
  * Ouvre la vue de sélection des ancres (IHM §7.1).
  *
@@ -370,31 +306,8 @@ function openRouteSel(): void {
     v = f.ctx.dn ?? v
   }
 
-  routeDomain.value = domain
   auditStore.setRouteRange(clampCorrectionRange('route', [u, v], domain))
   currentView.value = 'routeSel'
-}
-
-/** Curseur Début des ancres : borné au domaine, jamais croisé (§7.1). */
-function onRouteStartMoved(value: number): void {
-  auditStore.setRouteRange(
-    clampCorrectionRange(
-      'route',
-      [value, routeRange.value[1]],
-      routeDomain.value,
-    ),
-  )
-}
-
-/** Curseur Fin des ancres. */
-function onRouteEndMoved(value: number): void {
-  auditStore.setRouteRange(
-    clampCorrectionRange(
-      'route',
-      [routeRange.value[0], value],
-      routeDomain.value,
-    ),
-  )
 }
 
 /** Coordonnée d'ancrage : la trace de travail, jamais un point snapé (§18.2). */
@@ -550,27 +463,19 @@ async function applyRoute(): Promise<void> {
         {{ ROUTE_NOTE }}
       </v-alert>
 
-      <div class="text-caption mb-1">Début — {{ routeStartNo }}</div>
-      <v-slider
-        :model-value="routeRange[0]"
-        :min="routeDomain.startMin"
-        :max="routeDomain.startMax"
-        :step="1"
-        thumb-color="warning"
-        hide-details
-        @update:model-value="onRouteStartMoved"
-      />
-
-      <div class="text-caption mb-1 mt-4">Fin — {{ routeEndNo }}</div>
-      <v-slider
-        :model-value="routeRange[1]"
-        :min="routeDomain.endMin"
-        :max="routeDomain.endMax"
-        :step="1"
-        thumb-color="warning"
-        hide-details
-        @update:model-value="onRouteEndMoved"
-      />
+      <div class="d-flex flex-wrap ga-2 mb-2">
+        <v-chip size="small" color="success" variant="tonal" label>
+          Début · pt {{ routeRange[0] + 1 }}
+        </v-chip>
+        <v-chip size="small" color="error" variant="tonal" label>
+          Fin · pt {{ routeRange[1] + 1 }}
+        </v-chip>
+      </div>
+      <p class="text-caption text-medium-emphasis mb-0">
+        Déplacez les poignées <b class="text-success">verte</b> (début) et
+        <b class="text-error">rouge</b> (fin) sur la carte : le tracé routier
+        remplacera la zone entre elles.
+      </p>
 
       <v-row class="mt-3">
         <v-col>
@@ -631,31 +536,18 @@ async function applyRoute(): Promise<void> {
         {{ deleteNote }}
       </v-alert>
 
-      <div class="text-caption mb-1">Début — {{ countStart }}</div>
-      <v-slider
-        :model-value="delRange[0]"
-        :min="correctionBounds.startMin"
-        :max="correctionBounds.startMax"
-        :step="1"
-        :track-color="startTrack.track"
-        :track-fill-color="startTrack.fill"
-        thumb-color="info"
-        hide-details
-        @update:model-value="onStartMoved"
-      />
-
-      <div class="text-caption mb-1 mt-4">Fin — {{ countEnd }}</div>
-      <v-slider
-        :model-value="delRange[1]"
-        :min="correctionBounds.endMin"
-        :max="correctionBounds.endMax"
-        :step="1"
-        :track-color="endTrack.track"
-        :track-fill-color="endTrack.fill"
-        thumb-color="info"
-        hide-details
-        @update:model-value="onEndMoved"
-      />
+      <div class="d-flex flex-wrap ga-2 mb-2">
+        <v-chip size="small" color="success" variant="tonal" label>
+          Début · pt {{ delRange[0] + 1 }}
+        </v-chip>
+        <v-chip size="small" color="error" variant="tonal" label>
+          Fin · pt {{ delRange[1] + 1 }}
+        </v-chip>
+      </div>
+      <p class="text-caption text-medium-emphasis mb-0">
+        Déplacez la poignée <b class="text-success">verte</b> (début) ou
+        <b class="text-error">rouge</b> (fin) sur la carte.
+      </p>
 
       <v-row class="mt-3">
         <v-col>

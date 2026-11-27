@@ -235,8 +235,12 @@ export interface DeletePreview {
   start: number
   end: number
   points: PreviewPointStyle[]
-  join: LatLon[]
-  red: LatLon[]
+  /** Tronçons bleus des points conservés, chacun sa polyligne. */
+  join: LatLon[][]
+  /** Tracé gris de la partie de trace qui sera supprimée. */
+  removed: LatLon[]
+  /** Vecteur jaune du substituant : du premier au dernier point supprimé. */
+  vector: LatLon[]
   cursors: PreviewCursor[]
   labels: LabelItem[]
   countStart: string

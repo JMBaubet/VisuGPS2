@@ -44,6 +44,10 @@ export const AUDIT_COLORS = {
   delDrop: '#d9dde3',
   delKeep: '#8fc1ff',
   delJoin: '#3564e0',
+  /** Tracé gris de la partie de trace qui sera supprimée. */
+  delRemoved: '#8a919c',
+  /** Vecteur jaune du substituant, du premier au dernier point supprimé. */
+  delVector: '#f0d24a',
   labelLeader: '#9aa2af',
   kasasCross: '#f0d24a',
 } as const
@@ -64,8 +68,9 @@ export const LAYER_IDS = {
   previewBikePts: 'lyr-preview-bike-pts',
   anomalyLines: 'lyr-anomaly-lines',
   anomalyPoints: 'lyr-anomaly-points',
-  delRed: 'lyr-del-red',
+  delRemoved: 'lyr-del-removed',
   delJoin: 'lyr-del-join',
+  delVector: 'lyr-del-vector',
   labelLeaders: 'lyr-label-leaders',
 } as const
 
@@ -303,11 +308,12 @@ export function initAuditLayers(
     showPopupAt,
   )
 
-  // 10-11. Prévisualisation de suppression — le rouge passe **sous** le bleu.
-  regs.del.add(LAYER_IDS.delRed, emptyFC(), {
+  // 10-12. Prévisualisation de suppression — tracé gris des points supprimés,
+  // pièces bleues des points conservés, vecteur jaune du substituant au-dessus.
+  regs.del.add(LAYER_IDS.delRemoved, emptyFC(), {
     type: 'line',
     paint: {
-      'line-color': AUDIT_COLORS.warn,
+      'line-color': AUDIT_COLORS.delRemoved,
       'line-width': 5,
       'line-opacity': 0.95,
     },
@@ -318,6 +324,15 @@ export function initAuditLayers(
     paint: {
       'line-color': AUDIT_COLORS.delJoin,
       'line-width': 4,
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.del.add(LAYER_IDS.delVector, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': AUDIT_COLORS.delVector,
+      'line-width': 3,
       'line-opacity': 0.95,
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
