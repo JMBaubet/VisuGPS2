@@ -34,6 +34,7 @@ import {
   setTraceData,
 } from './multirideMapLayers'
 import { buildMultirideRender, passageCoords, segmentBounds } from './multirideMapFeatures'
+import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
 
 const props = defineProps<{
   /** Emprunts détectés, tous segments confondus. */
@@ -223,11 +224,15 @@ function createHandle(
   const point = pointAtNumber(pointNumber)
   if (!instance || !point) return null
 
-  const element = document.createElement('div')
-  element.className = `mrl-bound-handle mrl-bound-handle--${role}`
-  element.title = role === 'start' ? "Début de l'emprunt" : "Fin de l'emprunt"
+  // Même repère que les bornes de la vue Altimétrie : pin vert au début, pin
+  // rouge à la fin, pointe sur le point de trace.
+  const element = createPinElement(
+    role === 'start' ? PIN_COLORS.start : PIN_COLORS.end,
+    role === 'start' ? "Début de l'emprunt" : "Fin de l'emprunt",
+  )
+  if (!element) return null
 
-  const marker = new mapboxgl.Marker({ element, draggable: true, anchor: 'center' })
+  const marker = new mapboxgl.Marker({ element, draggable: true, anchor: 'bottom' })
     .setLngLat([point.lon, point.lat])
     .addTo(instance)
 
@@ -576,31 +581,5 @@ watch(
 :deep(.mrl-popup) {
   font-size: 12px;
   line-height: 1.5;
-}
-
-/* Poignées d'édition des bornes : créées en DOM brut, elles échappent aux
-   styles scopés — `:deep` les atteint par le conteneur de carte. */
-:deep(.mrl-bound-handle) {
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  border: 2.5px solid #0d0f12;
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 2px rgba(255, 255, 255, 0.45),
-    0 4px 14px rgba(0, 0, 0, 0.5);
-  cursor: grab;
-}
-
-:deep(.mrl-bound-handle:active) {
-  cursor: grabbing;
-}
-
-:deep(.mrl-bound-handle--start) {
-  background: #4caf50;
-}
-
-:deep(.mrl-bound-handle--end) {
-  background: #f44336;
 }
 </style>
