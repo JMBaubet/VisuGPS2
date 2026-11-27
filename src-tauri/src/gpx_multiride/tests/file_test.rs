@@ -15,8 +15,8 @@ use serde_json::Value;
 
 use crate::gpx_multiride::file::{build_archive, file_path, load_file, save_file, FILE_VERSION};
 use crate::gpx_multiride::types::{
-    MultirideArchive, MultirideLatLon, MultirideParams, MultiridePassage, MultirideSens,
-    STATUS_NONE, STATUS_PENDING, STATUS_VALIDATED,
+    MultirideArchive, MultirideBornesAvant, MultirideLatLon, MultirideParams, MultiridePassage,
+    MultirideSens, STATUS_NONE, STATUS_PENDING, STATUS_VALIDATED,
 };
 
 // ─── Aides de test ────────────────────────────────────────────────────
@@ -283,6 +283,44 @@ fn the_undo_record_is_absent_without_a_merge() {
             "aucun enregistrement à écrire : {feature}"
         );
     }
+}
+
+/// Les bornes d'avant une édition traversent le fichier : rouvrir la vue doit
+/// permettre de défaire le geste, pas seulement de le constater.
+#[test]
+fn the_previous_bounds_of_an_edit_round_trip() {
+    let dir = test_dir("bornes_avant");
+    let path = file_path(&dir, TRACE_ID);
+    let mut archive = archive_with_passages();
+    archive.passages[0].bornes_avant = Some(MultirideBornesAvant {
+        point_entree: 230,
+        point_sortie: 850,
+        km_entree: 7.30,
+        km_sortie: 23.30,
+        entree: MultirideLatLon {
+            lat: 43.77500,
+            lon: 7.49950,
+        },
+        sortie: MultirideLatLon {
+            lat: 43.79050,
+            lon: 7.49250,
+        },
+    });
+
+    save_file(&path, &archive).unwrap();
+
+    // La clé de l'instantané suit la nomenclature du fichier (snake_case), et
+    // ses coordonnées l'ordre `[lon, lat]` de la géométrie.
+    let json = read_json(&path);
+    let saved = &json["features"][0]["properties"]["bornes_avant"];
+    assert_eq!(saved["point_entree"], 230);
+    assert_eq!(saved["entree"][0].as_f64().unwrap(), 7.49950);
+
+    let loaded = load_file(&path, TRACE_ID).expect("fichier écrit mais non relu");
+    assert_eq!(
+        loaded.passages[0].bornes_avant,
+        archive.passages[0].bornes_avant
+    );
 }
 
 /// Un fichier écrit **avant** l'introduction du champ se lit encore : la

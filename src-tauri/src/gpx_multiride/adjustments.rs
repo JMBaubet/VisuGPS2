@@ -375,7 +375,7 @@ pub fn undo_segment(
     // emprunt est réinstallé tel quel. Comme une fusion, l'édition a réécrit des
     // données dérivées (kilomètres, coordonnées) : c'est l'enregistrement qui
     // les restitue, pas un recalcul.
-    if passages.iter().any(|p| p.bornes_avant.is_some()) {
+    if super::editing::has_bounds_edit(archive, segment) {
         return super::editing::undo_bounds(archive, segment);
     }
 

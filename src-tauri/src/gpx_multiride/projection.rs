@@ -57,6 +57,43 @@ impl Projector {
     }
 }
 
+/// Mesures d'un point de la trace, ramenées à la géométrie nettoyée.
+///
+/// C'est ce dont une borne d'emprunt a besoin : sa distance cumulée le long de
+/// la trace et ses coordonnées géographiques, dans les unités du contrat.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointMeasures {
+    /// Distance cumulée depuis le départ (m).
+    pub distance_m: f64,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Mesures du point brut `raw_number` (1-based) — l'espace d'index du contrat.
+///
+/// Un point écarté au dédoublonnage n'a pas de géométrie propre : il est rapporté
+/// au premier point conservé qui le suit, sans quoi une borne posée dessus
+/// n'aurait ni kilomètre ni coordonnée. Un numéro hors de la trace rend `None`.
+pub fn raw_point_measures(geom: &MultirideGeom, raw_number: usize) -> Option<PointMeasures> {
+    if raw_number == 0 {
+        return None;
+    }
+    let target = raw_number - 1;
+    if target > *geom.raw_index.last()? {
+        return None;
+    }
+    let index = match geom.raw_index.binary_search(&target) {
+        Ok(index) => index,
+        Err(index) => index.min(geom.raw_index.len() - 1),
+    };
+    let (lat, lon) = geom.proj.inv(geom.px[index], geom.py[index]);
+    Some(PointMeasures {
+        distance_m: geom.cum[index],
+        lat,
+        lon,
+    })
+}
+
 /// Géométrie métrique d'une trace, après dédoublonnage.
 #[derive(Debug)]
 pub struct MultirideGeom {

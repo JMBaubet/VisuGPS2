@@ -74,6 +74,10 @@ pub fn has_bounds_edit(archive: &MultirideArchive, segment: usize) -> bool {
 /// l'ordre de parcours : ils doivent encadrer au moins deux points. Le passage
 /// est identifié par son numéro dans le segment, la référence étant le premier.
 ///
+/// `metrics` résout les valeurs dérivées d'un numéro de point ; elle échoue
+/// quand le point n'existe pas dans le GPX — un fichier de trace peut avoir été
+/// remplacé depuis la détection.
+///
 /// Les bornes d'avant sont enregistrées si l'emprunt n'en portait pas encore ;
 /// un emprunt déjà édité conserve l'instantané de sa **première** édition.
 ///
@@ -85,7 +89,7 @@ pub fn set_bounds(
     passage: usize,
     start_point: usize,
     end_point: usize,
-    metrics: &impl Fn(usize) -> PointMetrics,
+    metrics: &impl Fn(usize) -> Result<PointMetrics, String>,
 ) -> Result<MultirideArchive, String> {
     let passages = segment_passages(&archive.passages, segment);
     if passages.is_empty() {
@@ -136,8 +140,8 @@ pub fn set_bounds(
         return Ok(archive.clone());
     }
 
-    let start = metrics(start_point);
-    let end = metrics(end_point);
+    let start = metrics(start_point)?;
+    let end = metrics(end_point)?;
     let snapshot = current.bornes_avant.unwrap_or(MultirideBornesAvant {
         point_entree: current.point_entree,
         point_sortie: current.point_sortie,

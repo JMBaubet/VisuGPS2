@@ -39,7 +39,9 @@ use crate::settings::{get_toml_value_by_path, SettingsState};
 
 use super::adjustments;
 use super::detection;
+use super::editing;
 use super::file;
+use super::projection;
 use super::types::{MultirideArchive, MultirideDetectionResult, MultirideParams};
 
 // ─── Lecture des paramètres ───────────────────────────────────────────
@@ -288,6 +290,84 @@ pub async fn multiride_validate_segment(
         segment,
         updated.passages.len()
     );
+    Ok(updated)
+}
+
+/// Déplace les bornes d'un emprunt et réécrit le fichier de description.
+///
+/// `startPoint` / `endPoint` sont des numéros de `<trkpt>` (1-based) : la borne
+/// vise **un point de la trace**, jamais une coordonnée libre. Les distances
+/// cumulées et les coordonnées qui en dérivent sont recalculées ici, sur la
+/// géométrie du GPX — la même que celle de la détection —, de sorte que le
+/// fichier reste cohérent avec lui-même.
+///
+/// Refusé sur un segment approuvé (il faut d'abord annuler l'approbation), sur
+/// un segment écarté, et sur un point absent de la trace. Comme les autres
+/// gestes, la commande n'écrit du registre que le statut : elle invalide la
+/// validation de la détection et la barrière de l'édition caméra se referme.
+#[tauri::command]
+pub async fn multiride_set_passage_bounds(
+    app: tauri::AppHandle,
+    trace_id: String,
+    archive: MultirideArchive,
+    segment: usize,
+    passage: usize,
+    start_point: usize,
+    end_point: usize,
+) -> Result<MultirideArchive, String> {
+    let mode_dir = get_mode_dir(&app)?;
+    let updated = set_passage_bounds_impl(
+        &mode_dir,
+        &trace_id,
+        archive,
+        segment,
+        passage,
+        start_point,
+        end_point,
+    )?;
+    println!(
+        "[multiride] bornes trace={} segment={} emprunt={} points={}→{}",
+        trace_id, segment, passage, start_point, end_point
+    );
+    Ok(updated)
+}
+
+/// Implémentation testable de `multiride_set_passage_bounds` (sans `AppHandle`).
+///
+/// Le GPX est relu à chaque édition : les métriques d'une borne ne se déduisent
+/// pas du fichier de description, qui ne porte que les bornes de la détection.
+pub fn set_passage_bounds_impl(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    segment: usize,
+    passage: usize,
+    start_point: usize,
+    end_point: usize,
+) -> Result<MultirideArchive, String> {
+    let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &archive.source);
+    let points = detection::load_points(&gpx_path)?;
+    let geom = projection::build_geometry(&points)?;
+
+    let updated = editing::set_bounds(
+        &archive,
+        segment,
+        passage,
+        start_point,
+        end_point,
+        &|raw| {
+            projection::raw_point_measures(&geom, raw)
+                .map(|measures| editing::PointMetrics {
+                    km: measures.distance_m / 1000.0,
+                    lat: measures.lat,
+                    lon: measures.lon,
+                })
+                .ok_or_else(|| format!("Point {} introuvable dans la trace.", raw))
+        },
+    )?;
+
+    save_adjusted(mode_dir, trace_id, &updated)?;
+    set_status(mode_dir, trace_id, &updated)?;
     Ok(updated)
 }
 

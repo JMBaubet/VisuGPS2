@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use crate::gpx_multiride::commands::{
     backfill_completion, default_multiride_params, detect_impl, detect_status, load_impl,
-    multiride_params_from_settings, toggle_fp_impl, undo_impl, validate_impl,
-    validate_segment_impl,
+    multiride_params_from_settings, set_passage_bounds_impl, toggle_fp_impl, undo_impl,
+    validate_impl, validate_segment_impl,
 };
 use crate::gpx_multiride::file::{build_archive, file_path, load_file, save_file};
 use crate::gpx_multiride::types::{
@@ -509,4 +509,84 @@ fn backfill_completion_fills_legacy_entries_once() {
         Some(true),
         "le rattrapage doit persister la complétude calculée"
     );
+}
+
+// ─── Édition des bornes ───────────────────────────────────────────────
+
+/// L'édition relit le GPX, recalcule bornes et kilomètres, réécrit le fichier et
+/// repose le statut : la barrière de l'édition caméra se referme.
+#[test]
+fn set_passage_bounds_rewrites_the_file_and_reposes_the_status() {
+    let (mode, id) = mode_with_trace("bornes", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let archive = archive_with_one_passage(&mode, &id); // points 1 → 8
+    let validated = validate_impl(&mode, &id, archive).unwrap();
+    assert_eq!(registry_status(&mode, &id).as_deref(), Some(STATUS_VALIDATED));
+
+    let updated = set_passage_bounds_impl(&mode, &id, validated, 1, 1, 2, 7).unwrap();
+
+    // Les points de test sont espacés de ~13,57 m (0,0001° de latitude et de
+    // longitude) : le point 2 est à un pas, le point 7 à six.
+    let passage = &updated.passages[0];
+    assert_eq!(passage.point_entree, 2);
+    assert_eq!(passage.point_sortie, 7);
+    assert!(
+        (passage.km_entree - 0.01357).abs() < 0.0005,
+        "km_entree = {}",
+        passage.km_entree
+    );
+    assert!(
+        (passage.km_sortie - 0.08142).abs() < 0.0005,
+        "km_sortie = {}",
+        passage.km_sortie
+    );
+    assert!((passage.longueur_km - (passage.km_sortie - passage.km_entree)).abs() < 1e-9);
+    assert!((passage.entree.lat - 45.0001).abs() < 1e-6, "borne géographique non recalculée");
+
+    assert!(!updated.valide, "la validation de la détection est tombée");
+    assert_eq!(registry_status(&mode, &id).as_deref(), Some(STATUS_PENDING));
+
+    let reloaded = load_file(&file_path(&mode, &id), &id).unwrap();
+    assert_eq!(reloaded.passages[0].point_entree, 2);
+    assert!(
+        reloaded.passages[0].bornes_avant.is_some(),
+        "les bornes d'avant doivent survivre au fichier"
+    );
+}
+
+/// Un refus n'écrit rien : le fichier reste celui de l'état approuvé.
+#[test]
+fn set_passage_bounds_refuses_a_validated_segment_and_writes_nothing() {
+    let (mode, id) = mode_with_trace("bornes_validees", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let archive = archive_with_one_passage(&mode, &id);
+    let approved = validate_segment_impl(&mode, &id, archive, 1).unwrap();
+    let before = fs::read_to_string(file_path(&mode, &id)).unwrap();
+
+    let error = set_passage_bounds_impl(&mode, &id, approved, 1, 1, 2, 7).unwrap_err();
+
+    assert!(error.contains("approuvé"), "message inattendu : {error}");
+    assert_eq!(
+        fs::read_to_string(file_path(&mode, &id)).unwrap(),
+        before,
+        "un refus ne doit pas réécrire le fichier"
+    );
+}
+
+/// L'annulation du geste rend les bornes de la détection, fichier compris.
+#[test]
+fn undo_restores_the_detected_bounds_through_the_command() {
+    let (mode, id) = mode_with_trace("bornes_annulees", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let archive = archive_with_one_passage(&mode, &id);
+    let edited = set_passage_bounds_impl(&mode, &id, archive, 1, 1, 2, 7).unwrap();
+
+    let restored = undo_impl(&mode, &id, edited, 1).unwrap();
+
+    assert_eq!(restored.passages[0].point_entree, 1);
+    assert_eq!(restored.passages[0].point_sortie, 8);
+    assert!(restored.passages[0].bornes_avant.is_none());
+    let reloaded = load_file(&file_path(&mode, &id), &id).unwrap();
+    assert_eq!(reloaded.passages[0].point_entree, 1);
+    assert_eq!(reloaded.passages[0].point_sortie, 8);
 }

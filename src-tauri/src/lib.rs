@@ -78,6 +78,7 @@ pub fn run() {
             gpx_multiride::commands::multiride_merge_segment,
             gpx_multiride::commands::multiride_toggle_fp,
             gpx_multiride::commands::multiride_validate_segment,
+            gpx_multiride::commands::multiride_set_passage_bounds,
             gpx_multiride::commands::multiride_undo_segment,
             gpx_multiride::commands::multiride_reset,
             gpx_communes::commands::communes_detect,
