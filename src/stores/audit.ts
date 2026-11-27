@@ -273,6 +273,14 @@ export const useAuditStore = defineStore('audit', () => {
    */
   const routeRange = ref<[number, number] | null>(null)
   /**
+   * Bornes de la plage de suppression, ou `null` hors de cette vue.
+   *
+   * Partagée par le panneau (curseurs) et la carte (poignées) : c'est la seule
+   * source, comme `routeRange`. La plage peut dépasser l'emprise de l'anomalie ;
+   * son domaine est calculé par `utils/auditRanges`.
+   */
+  const deleteRange = ref<[number, number] | null>(null)
+  /**
    * `true` quand la vue affiche un audit **validé** (trace `clean`) : les
    * anomalies et leurs traitements sont visibles, mais plus modifiables.
    */
@@ -509,6 +517,11 @@ export const useAuditStore = defineStore('audit', () => {
     routeRange.value = range
   }
 
+  /** Position des bornes de la plage de suppression (panneau et carte). */
+  function setDeleteRange(range: [number, number] | null): void {
+    deleteRange.value = range
+  }
+
   /**
    * Valide l'audit : réécrit le GPX, pose `audit_status = "clean"`.
    * Point de non-retour. La vue doit fermer après succès.
@@ -570,6 +583,7 @@ export const useAuditStore = defineStore('audit', () => {
     deletePreview.value = null
     routePreview.value = null
     routeRange.value = null
+    deleteRange.value = null
     archivedAt.value = archive.updatedAt
     syncNextPointId()
     await loadMapOverlays()
@@ -627,6 +641,7 @@ export const useAuditStore = defineStore('audit', () => {
     deletePreview.value = null
     routePreview.value = null
     routeRange.value = null
+    deleteRange.value = null
     isConsultation.value = false
     archivedAt.value = null
   }
@@ -681,6 +696,7 @@ export const useAuditStore = defineStore('audit', () => {
     deletePreview,
     routePreview,
     routeRange,
+    deleteRange,
     isConsultation,
     archivedAt,
     // Getters
@@ -711,5 +727,6 @@ export const useAuditStore = defineStore('audit', () => {
     setRoutePreview,
     clearRoutePreview,
     setRouteRange,
+    setDeleteRange,
   }
 })
