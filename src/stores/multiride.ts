@@ -21,6 +21,11 @@
 // (`undoSegment`). Les fusions, elles, s'enchaînent : un segment peut absorber
 // son précédent puis le suivant, et la chaîne s'annule de la plus récente à la
 // plus ancienne.
+//
+// L'**édition des bornes** d'un emprunt est d'un autre ordre : elle ne réorganise
+// pas le segment et coexiste avec une fusion, comme l'enregistrement d'avant
+// fusion. Chaque emprunt déplacé retient ses bornes d'avant (`bornesAvant`), et
+// l'annulation du segment les rétablit — après les verdicts, avant la fusion.
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
@@ -48,6 +53,16 @@ export interface MultirideParams {
   longueurMinM: number
   pasEchantillonnageM: number
   fusionReferencesM: number
+}
+
+/** Bornes d'un emprunt **avant** son édition manuelle — de quoi la défaire. */
+export interface MultirideBornesAvant {
+  pointEntree: number
+  pointSortie: number
+  kmEntree: number
+  kmSortie: number
+  entree: MultirideLatLon
+  sortie: MultirideLatLon
 }
 
 /** Un emprunt d'un segment : portion de trace continue, qualifiée par un sens. */
@@ -87,6 +102,15 @@ export interface MultiridePassage {
    * pas à pas, la plus récente d'abord.
    */
   avantFusion?: MultiridePassage[] | null
+  /**
+   * Bornes de l'emprunt **avant** son édition manuelle.
+   *
+   * Présent sur les seuls emprunts dont les bornes ont été déplacées, et absent
+   * partout ailleurs. Sa présence **est** la marque de l'édition : elle verrouille
+   * les paramètres de détection — une relance l'effacerait — et donne à
+   * l'annulation du segment de quoi la défaire.
+   */
+  bornesAvant?: MultirideBornesAvant | null
   entree: MultirideLatLon
   sortie: MultirideLatLon
 }
@@ -176,16 +200,16 @@ export const useMultirideStore = defineStore('multiride', () => {
   const needsValidation = computed(() => status.value === 'pending')
 
   /**
-   * `true` dès qu'un ajustement a été porté à la détection — un segment écarté
-   * ou fusionné.
+   * `true` dès qu'un ajustement a été porté à la détection — un segment écarté,
+   * fusionné, ou dont les bornes d'un emprunt ont été déplacées.
    *
-   * C'est **la** condition du verrouillage des paramètres : ces deux gestes
-   * changent le résultat, et une relance les effacerait. Une approbation, elle,
-   * ne change rien au résultat — elle sera simplement à refaire sur la
-   * détection relancée —, et ne verrouille donc pas les paramètres.
+   * C'est **la** condition du verrouillage des paramètres : ces gestes changent
+   * le résultat, et une relance les effacerait. Une approbation, elle, ne change
+   * rien au résultat — elle sera simplement à refaire sur la détection
+   * relancée —, et ne verrouille donc pas les paramètres.
    */
   const hasAdjustments = computed(() =>
-    passages.value.some((p) => p.fauxPositif || p.fusionne),
+    passages.value.some((p) => p.fauxPositif || p.fusionne || p.bornesAvant != null),
   )
 
   /** Segments marqués faux positifs. */
@@ -312,6 +336,35 @@ export const useMultirideStore = defineStore('multiride', () => {
   }
 
   /**
+   * Déplace les bornes d'un emprunt et réécrit le fichier de description.
+   *
+   * `startPoint` / `endPoint` sont des numéros de `<trkpt>` (1-based) : la borne
+   * vise un point de la trace, jamais une coordonnée libre. Les kilomètres et
+   * les coordonnées qui en dérivent sont recalculés côté Rust, sur la géométrie
+   * du GPX — le store ne fait aucun calcul métier.
+   *
+   * Le geste est refusé par la commande sur un segment approuvé ou écarté ;
+   * comme tout ajustement, il invalide la validation de la détection et
+   * verrouille les paramètres tant qu'il n'est pas annulé.
+   */
+  async function setPassageBounds(
+    segment: number,
+    passage: number,
+    startPoint: number,
+    endPoint: number,
+  ): Promise<void> {
+    if (!currentTraceId.value || !archive.value) return
+    archive.value = await invoke<MultirideArchive>('multiride_set_passage_bounds', {
+      traceId: currentTraceId.value,
+      archive: archive.value,
+      segment,
+      passage,
+      startPoint,
+      endPoint,
+    })
+  }
+
+  /**
    * Fusionne un segment avec le précédent et réécrit le fichier de description.
    *
    * La règle est celle de la spécification : seuls des emprunts de **même sens**
@@ -360,10 +413,16 @@ export const useMultirideStore = defineStore('multiride', () => {
     /**
      * Annule l'état d'un segment et réécrit le fichier de description.
      *
-     * Un segment ne portant qu'un état à la fois, la commande n'a pas à savoir
-     * lequel elle défait : l'état enregistré le dit — approbation ou marqueur à
-     * retirer, ou emprunts d'avant fusion à réinstaller, avec le rang des
-     * segments que la fusion avait décalés.
+     * La commande ne défait qu'un geste à la fois et n'a pas à savoir lequel :
+     * l'état enregistré le dit — approbation ou marqueur à retirer, bornes
+     * d'avant édition à rétablir, ou emprunts d'avant fusion à réinstaller, avec
+     * le rang des segments que la fusion avait décalés.
+     *
+     * L'ordre est celui des gestes : le verdict d'abord — on revient sur son avis
+     * avant de défaire le geste sur lequel il portait —, puis l'édition des
+     * bornes, puis la fusion. Un segment fusionné puis édité s'annule donc en
+     * deux coups, et l'édition d'un segment dont les bornes ont été déplacées
+     * revient en un seul.
      *
      * La sélection est conservée : le segment existe toujours après
      * l'annulation, c'est son état qui change.
@@ -428,6 +487,7 @@ export const useMultirideStore = defineStore('multiride', () => {
     runDetection,
     restore,
     validateSegment,
+    setPassageBounds,
     mergeSegment,
     toggleFp,
     undoSegment,
