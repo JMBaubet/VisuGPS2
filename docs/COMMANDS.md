@@ -489,6 +489,18 @@ pub struct CommuneDetection {
 > **`altimetrie_climb_count`**, le nombre de montées : la carte du circuit peut
 > ainsi colorer l'icône `mdi-terrain` sans lire de fichier — jaune à valider,
 > verte validée, **blanche** validée sans montée.
+>
+> **Bornes et grille d'analyse** : la reconstruction **conserve les bornes
+> demandées** (celles que l'opérateur a placées, accrochées aux points de la
+> trace), et ne lit les métriques — `dPlusM`, `avgSlopePct`, altitudes — que sur
+> les échantillons de 50 m (`pasEchantillonnage`) encadrants. Une borne n'est
+> donc pas ramenée sur la grille d'analyse.
+>
+> **Validation par élément** : chaque montée porte `valide`, marqueur d'examen
+> indépendant de `altimetrie_validated`. `preview` et `save` le recopient tel
+> quel (`AltimetrieClimbEdit.valide`) ; une séparation, une fusion ou une
+> création produit des entrées à `false`. Côté vue, la bascule marque l'état
+> modifié et part avec la sauvegarde ; elle fige les bornes de l'élément.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
@@ -544,6 +556,7 @@ pub struct AltimetrieClimbEdit {
     pub group_id: Option<u32>,
     pub merged_parts: Option<Vec<AltimetrieMergedPartEdit>>,
     pub fallback: bool,
+    pub valide: bool,                    // marqueur d'examen, recopié tel quel
 }
 ```
 
@@ -601,6 +614,7 @@ pub struct Tunnel {
     pub max_distance_m: Option<f64>,
     pub max_angle_diff_deg: Option<f64>,
     pub group_id: Option<String>,        // fusion logique manuelle, jamais celle de hermes
+    pub valide: bool,                    // marqueur d'examen du groupe (tous ses tronçons)
 }
 
 pub struct TunnelDetection {             // retour de tunnels_detect_hermes
@@ -610,6 +624,19 @@ pub struct TunnelDetection {             // retour de tunnels_detect_hermes
     pub outside_coverage: bool,          // aucun point dans le dataset servi
 }
 ```
+
+> **Édition des bornes** : chaque tunnel s'édite aux extrémités, et la contrainte
+> existante (1 m d'écart entre voisins, 10 m de longueur) protège les tronçons
+> voisins. Un **groupe fusionné** s'édite par son **enveloppe** : le portail
+> d'entrée déplace le début du premier tronçon, celui de sortie la fin du
+> dernier ; les tronçons internes et l'écart restent en place — séparer n'est
+> plus un prérequis. `normalize_tunnels` continue de refuser chevauchement,
+> longueur insuffisante et groupe de moins de deux tronçons.
+>
+> **Validation par élément** : `valide` est un marqueur d'examen porté par **tous**
+> les tronçons d'un groupe ; il est indépendant de `tunnels_status` et fige les
+> bornes. La bascule marque l'état modifié et part avec la sauvegarde ; une
+> fusion ou une séparation remet les tronçons concernés à `false`.
 
 **Statuts du registre** (`TraceMetadata`) :
 - `tunnels_status` : `waiting_validate` (fichier avec tunnels, pas encore validé),

@@ -490,7 +490,7 @@ restaurable de la vue `/altimetrie`.
       "startProgress": 0.1968, "endProgress": 0.5534,
       "dPlusM": 312, "avgSlopePct": 7.03,
       "altStartM": 1245.0, "altEndM": 1557.0,
-      "mergedCount": 0, "fallback": false,
+      "mergedCount": 0, "fallback": false, "valide": false,
       "isMerged": false, "isSeparated": false,
       "groupId": null, "mergedParts": null
     }
@@ -520,6 +520,20 @@ restaurable de la vue `/altimetrie`.
   séparé : **une entrée par membre**, même `groupId`, `isSeparated = true` ; la
   fusion du groupe reconstruit une entrée unique. C'est ce qui rend le fichier
   restaurable, contrairement à un export consolidé.
+- Les **bornes** (`startKm` / `endKm`, et celles des `mergedParts`) sont celles
+  que l'opérateur a **demandées** : le front les accroche aux points de la trace
+  (granularité du GPX), et la reconstruction les **conserve** — seules les
+  métriques (`dPlusM`, `avgSlopePct`, `altStartM`/`altEndM`) se lisent sur les
+  échantillons de 50 m encadrants. Une borne déplacée ne revient donc pas sur la
+  grille d'analyse.
+- `valide` : **marqueur d'examen** de la montée, indépendant de
+  `altimetrie_validated` (validation globale du registre). Il alimente le
+  compteur d'avancement de la barre et **fige les bornes** jusqu'à son retrait.
+  C'est une modification en attente, comme un déplacement de borne : la bascule
+  marque l'état modifié et n'est écrite qu'à la sauvegarde. Une montée issue
+  d'une séparation, d'une fusion ou d'une création repart à `false`. Champ
+  additif et facultatif à la lecture — un fichier antérieur se relit « à
+  examiner ».
 - `params` : les 14 réglages de traitement `Altimetrie.*` ayant produit
   l'analyse. `preview` et `save` les reprennent ; un changement de réglages
   exige un recalcul explicite. Les réglages de visualisation
@@ -578,7 +592,8 @@ de la trace et ne sont plus nécessaires à la détection nominale.
       "endKm": 13.01,
       "lengthM": 670,
       "detectionMethod": "osm",
-      "groupId": null
+      "groupId": null,
+      "valide": false
     }
   ]
 }
@@ -600,7 +615,16 @@ de la trace et ne sont plus nécessaires à la détection nominale.
   trajet. Chaque détection hermes reste un tronçon séparé, les fusions sont
   l'œuvre de l'opérateur.
 - Aucune géométrie n'est stockée : la carte découpe `trace.geojson` aux bornes
-  kilométriques, comme pour les montées.
+  kilométriques, comme pour les montées. Les bornes sont celles que l'opérateur
+  a placées : un groupe fusionné s'édite par son **enveloppe** — la borne
+  d'entrée est le début du premier tronçon, celle de sortie la fin du dernier,
+  les tronçons internes et l'écart restant en place.
+- `valide` : **marqueur d'examen** du tunnel (du groupe entier : tous ses
+  tronçons le portent), indépendant de `tunnels_status`. Il alimente le compteur
+  d'avancement et **fige les bornes** jusqu'à son retrait. C'est une
+  modification en attente, écrite à la sauvegarde ; une fusion ou une séparation
+  remet les tronçons concernés à `false`. Champ additif et facultatif à la
+  lecture — un fichier antérieur se relit « à examiner ».
 - Écriture **atomique** (`.tmp` puis `rename`), lecture **tolérante**
   (`tunnels_load`) : absent, illisible, version inconnue ou autre `traceId` →
   `null`.

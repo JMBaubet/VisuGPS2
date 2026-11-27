@@ -1506,12 +1506,16 @@ l'état éditable et le résultat :
   couvrant la trace sans trou ;
 - `climbs` : les montées triées avec leurs métriques ; un groupe **séparé** est
   stocké **membre par membre** avec un `groupId` commun, une montée fusionnée
-  non séparée porte `mergedParts` — c'est ce qui rend le fichier restaurable ;
+  non séparée porte `mergedParts` — c'est ce qui rend le fichier restaurable.
+  Chaque montée porte aussi `valide`, son **marqueur d'examen** (indépendant de
+  la validation globale du registre) ;
 - `legend` : la note et les bornes des catégories.
 
-Les **4 réglages de visualisation** (`Altimetrie.Visualisation`) sont des
+Les **3 réglages de visualisation** (`Altimetrie.Visualisation`) sont des
 paramètres applicatifs : ils ne sont pas enregistrés dans ce fichier et
-s'appliquent en direct à la carte.
+s'appliquent en direct à la carte. Le quatrième — le pas de déplacement des
+bornes, en pixels — a disparu avec le glissement en pixels : la carte projette
+désormais le curseur sur la trace.
 
 ### Génération automatique
 
@@ -1539,9 +1543,14 @@ manque (`loadOrDetect`).
   micro-segments ;
 - détection des montées par hystérésis, meilleur sous-segment valide,
   raffinement des extrema, fusion des montées proches, validation avec repli ;
-- `rebuild` : tri, contraintes (1 m entre montées, 100 m minimum après
-  résolution), profil lissé (extrémités ancrées), segments, métriques,
-  normalisation des groupes.
+- `rebuild` : tri, contraintes (bornes dans la trace, 1 m entre montées, 100 m
+  minimum après résolution), profil lissé (extrémités ancrées), segments,
+  métriques, normalisation des groupes. Les **bornes demandées** sont
+  conservées telles quelles — elles peuvent tomber entre deux échantillons,
+  puisque le front les accroche aux points de la trace ; seules les métriques
+  se lisent sur les échantillons encadrants. L'enveloppe d'une montée fusionnée
+  entraîne sa première et sa dernière sous-montée (front), et la moyenne de
+  pente utilise la longueur demandée.
 
 Les arrondis sont fixés (km 4 décimales, progression 5, D+ entier, pente 2,
 altitude 1, lat/lon 6). Les tests couvrent le profil plat, une montée unique,
@@ -1563,11 +1572,15 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
    pour éviter une dérive silencieuse.
 
 2. **Store** (`src/stores/altimetrie.ts`) : `file`, `loading`, `saving`, `dirty`,
-   `selectedClimbId` ; `displayFile` projetant le brouillon de borne en cours de
-   glissement ; `climbs`, `selectedClimb` ; actions de chargement/détection,
-   aperçu, édition de borne, sauvegarde, création, suppression, séparation,
-   fusion, sélection et réinitialisation. `preview` remplace le fichier affiché
-   et marque `dirty` ; en cas d'échec, l'état précédent est restauré.
+   `selectedClimbId`, **`traceDistances`** (grille d'accrochage : distances
+   cumulées des points de la trace, fournies par la vue) ; `displayFile`
+   projetant le brouillon de borne en cours de glissement ; `climbs`,
+   `selectedClimb`, **`validatedClimbCount`** ; actions de chargement/détection,
+   aperçu, édition de borne (qui **accroche la borne aux points de la trace** et
+   **refuse une montée validée**), sauvegarde, création, suppression, séparation,
+   fusion, sélection, **`toggleClimbValidated`** et réinitialisation. `preview`
+   remplace le fichier affiché et marque `dirty` ; en cas d'échec, l'état
+   précédent est restauré.
 
 3. **Vue** (`src/views/Altimetrie.vue`) : squelette commun aux vues de travail
    (toolbar, panneau latéral, carte, `SettingsDrawer` limité à la vue, garde de
@@ -1579,17 +1592,25 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
    défilante des montées, mini-profil de la trace avec la montée surlignée,
    vallée, longueur, D+, pente moyenne et **pente maximale** (maximum des pentes
    des segments minimaux entre points consécutifs du profil), actions
-   supprimer/séparer/fusionner, bouton « Créer une montée ». La sélection
-   provenant du graphe, de la carte ou de la liste révèle automatiquement la
-   carte concernée.
+   supprimer/séparer/fusionner, **bascule de validation** (`mdi-check-circle`,
+   verte une fois validée, qui fige les bornes) et bouton « Créer une montée ».
+   La sélection provenant du graphe, de la carte ou de la liste révèle
+   automatiquement la carte concernée. Les cartes de tunnel portent la même
+   bascule, au niveau du groupe.
 
 5. **Carte** (`AltimetrieMap.vue`, `altimetrieMapLayers.ts`) : 5ᵉ instance
    Mapbox GL, style `standard-satellite`, relief `terrain-rgb` et pitch 60. Les
    segments de pente sont découpés sur la **géométrie d'origine** de
    `trace.geojson` (distances 2D recalculées côté front, repli sur le profil),
    la montée sélectionnée est un halo sous les segments et les bornes
-   vallée/sommet sont des marqueurs. Les largeurs et la couleur du halo viennent
-   de `Altimetrie.Visualisation` ; elles s'appliquent en direct, sans recalcul.
+   vallée/sommet sont des marqueurs. Le **glissement** n'est plus un pas
+   horizontal en pixels : les points de la trace sont projetés une fois au début
+   du geste, puis le curseur est projeté sur le tracé — une montée s'accroche au
+   point le plus proche, un tunnel se place entre deux points. Le panoramique
+   est coupé pendant le geste, et les bornes d'un élément **validé** ne sont pas
+   saisissables (`draggable` porte sélection et gel). Les largeurs et la couleur
+   du halo viennent de `Altimetrie.Visualisation` ; elles s'appliquent en direct,
+   sans recalcul.
 
 6. **Widget de profil** (`AltimetrieProfileWidget.vue`) : canvas 2D flottant.
    Colonne des altitudes et bande des distances **fixes**, profil défilant
@@ -1598,8 +1619,12 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
    Le profil est coloré par segment, les triangles vallée/sommet sont
    déplaçables, les barres de montée sélectionnent la montée, un clic sur le
    profil recentre la carte et affiche pendant 5 s un tooltip (distance, pente
-   et altitude du segment minimal). La création manuelle se fait en deux clics
-   (vallée puis sommet), avec Échap pour annuler.
+   et altitude du segment minimal). Le widget transmet une distance **continue**
+   — l'accrochage appartient au store — et les **portails d'un tunnel** sont
+   ceux de son **enveloppe** : pour un groupe fusionné, l'entrée est le début du
+   premier tronçon, la sortie la fin du dernier. Les poignées d'un élément validé
+   ne sont ni dessinées ni saisissables. La création manuelle se fait en deux
+   clics (vallée puis sommet), avec Échap pour annuler.
 
 ### Paramètres (`Altimetrie.*`)
 
@@ -1667,15 +1692,27 @@ la trace et `minLengthM` (timeout de 150 s, indépendant de
 - **Édition** : `tunnels_save` valide les bornes, la longueur minimale
   structurelle (10 m), les chevauchements, les groupes (≥ 2) et les identifiants ;
   il recalcule les longueurs. La sauvegarde vaut validation.
+- **Bornes et groupes fusionnés** : un tunnel s'édite aux extrémités, et la
+  contrainte (1 m entre voisins, 10 m de longueur) protège les tronçons. Un
+  **groupe fusionné** s'édite par son **enveloppe** — l'entrée déplace le début
+  du premier tronçon, la sortie la fin du dernier ; les tronçons internes et
+  l'écart restent en place, séparer n'est plus un prérequis. Les verrous
+  historiques (`groupId` dans le store, `draggable: !merged`, poignées réservées
+  à un tunnel isolé) ont été levés.
+- **Validation par élément** : `valide`, porté par tous les tronçons d'un groupe,
+  est un marqueur d'examen indépendant de `tunnels_status`. Il alimente le
+  compteur d'avancement et fige les bornes ; il part avec la sauvegarde, et une
+  fusion ou une séparation le remet à `false`.
 - **Frontend** : `src/stores/tunnels.ts` porte le fichier, l'édition, la file
   d'attente hermes et le contrôle de disponibilité (`ensureReady('tunnels')` :
-  artefacts `tunnels-logiques.json` et `mm/` à l'état `ready`). L'onglet Tunnels
-  de `/altimetrie` liste les groupes et alerte sur les erreurs ou les traces
-  hors couverture ; `AltimetrieMap` affiche les portails (cercles blanc/noir,
-  pins vert/rouge pour la sélection) et `AltimetrieProfileWidget` gère la
-  sélection, la création en deux clics, le glissement horizontal des bornes et
-  la fusion/séparation. Le panneau « Données OSM » a été retiré : l'onglet ne
-  dépend plus de la clé USB.
+  artefacts `tunnels-logiques.json` et `mm/` à l'état `ready`). Il expose
+  `validatedGroupCount` et `toggleGroupValidated`. L'onglet Tunnels de
+  `/altimetrie` liste les groupes et alerte sur les erreurs ou les traces hors
+  couverture ; `AltimetrieMap` affiche les portails (cercles blanc/noir, pins
+  vert/rouge pour la sélection) et `AltimetrieProfileWidget` gère la sélection,
+  la création en deux clics, le glissement des bornes — projection du curseur
+  sur la trace — et la fusion/séparation. Le panneau « Données OSM » a été
+  retiré : l'onglet ne dépend plus de la clé USB.
 
 #### Moteur local dormant
 
