@@ -227,6 +227,7 @@ pub fn match_tunnels(
             max_distance_m: Some(round_to(run.max_distance, 1)),
             max_angle_diff_deg: Some(round_to(run.max_angle, 1)),
             group_id: None,
+            valide: false,
         });
     }
 

@@ -22,6 +22,7 @@ fn tunnel(id: &str, start_km: f64, end_km: f64, group: Option<&str>) -> Tunnel {
         max_distance_m: None,
         max_angle_diff_deg: None,
         group_id: group.map(str::to_string),
+        valide: false,
     }
 }
 
@@ -150,4 +151,21 @@ fn backfill_sets_state_for_existing_tunnel_files_only() {
     assert_eq!(b.tunnels_count, None);
 
     cleanup(&mode_dir);
+}
+
+/// `normalize_tunnels` recompte longueurs et bornes mais **ne touche pas** aux
+/// marqueurs d'examen : c'est la sauvegarde qui les persiste tels quels.
+#[test]
+fn normalize_preserves_the_validated_marker() {
+    let mut first = tunnel("t-1", 2.0, 2.1, None);
+    first.valide = true;
+    let mut second = tunnel("t-2", 2.2, 2.3, Some("g-1"));
+    second.valide = true;
+    let third = tunnel("t-3", 2.4, 2.5, Some("g-1"));
+
+    let result = normalize_tunnels(vec![first, second, third], 10.0)
+        .expect("tunnels valides");
+
+    let flags: Vec<bool> = result.iter().map(|tunnel| tunnel.valide).collect();
+    assert_eq!(flags, vec![true, true, false]);
 }

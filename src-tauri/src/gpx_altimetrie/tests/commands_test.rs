@@ -48,6 +48,7 @@ fn manual_climb(id: u32, start_km: f64, end_km: f64) -> AltimetrieClimbEdit {
         group_id: None,
         merged_parts: None,
         fallback: false,
+        valide: false,
     }
 }
 
@@ -233,6 +234,7 @@ fn separated_group_and_merged_edits_are_projected() {
         group_id: Some(7),
         merged_parts: None,
         fallback: false,
+        valide: false,
     };
     let member_b = AltimetrieClimbEdit {
         id: 102,
@@ -243,6 +245,7 @@ fn separated_group_and_merged_edits_are_projected() {
         group_id: Some(7),
         merged_parts: None,
         fallback: false,
+        valide: false,
     };
 
     let separated = rebuild_impl(
@@ -283,6 +286,7 @@ fn separated_group_and_merged_edits_are_projected() {
             },
         ]),
         fallback: false,
+        valide: false,
     };
 
     let merged = rebuild_impl(
@@ -449,6 +453,65 @@ fn backfill_fills_the_climb_count_of_a_validated_analysis() {
         Some(detected.climbs.len() as u32),
         "le rattrapage doit persister le nombre de montées du fichier"
     );
+
+    cleanup(&mode_dir);
+}
+
+/// Le marqueur d'examen est un fait de l'utilisateur : la reconstruction le
+/// recopie et la sauvegarde le persiste. Sans cela, déplacer une borne d'une
+/// autre montée obligerait à revalider celle-ci.
+#[test]
+fn the_validated_marker_survives_a_rebuild_and_a_save() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-valide";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+
+    let detected = detect_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-10-19T12:00:00Z",
+    )
+    .expect("détection");
+    let total_km = detected.trace.total_distance_m / 1_000.0;
+
+    let mut approved = manual_climb(1, total_km * 0.1, total_km * 0.2);
+    approved.valide = true;
+    let pending = manual_climb(2, total_km * 0.4, total_km * 0.5);
+
+    let preview = rebuild_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &detected.params,
+        &detected.updated_at,
+        &[approved.clone(), pending.clone()],
+        false,
+    )
+    .expect("aperçu");
+    let preview_flags: Vec<bool> = preview.climbs.iter().map(|climb| climb.valide).collect();
+    assert_eq!(preview_flags, vec![true, false], "l'aperçu doit garder le marqueur");
+
+    rebuild_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &detected.params,
+        "2026-10-19T13:00:00Z",
+        &[approved, pending],
+        true,
+    )
+    .expect("sauvegarde");
+
+    let loaded = file::load_file(&file::file_path(&mode_dir, trace_id), trace_id)
+        .expect("relecture du fichier");
+    let loaded_flags: Vec<bool> = loaded.climbs.iter().map(|climb| climb.valide).collect();
+    assert_eq!(loaded_flags, vec![true, false], "la sauvegarde doit le persister");
 
     cleanup(&mode_dir);
 }

@@ -404,6 +404,7 @@ mod tests {
             alt_end_m: 200.0,
             merged_count: if is_merged { 1 } else { 0 },
             fallback: false,
+            valide: false,
             is_merged,
             is_separated,
             group_id: if is_separated { Some(1) } else { None },

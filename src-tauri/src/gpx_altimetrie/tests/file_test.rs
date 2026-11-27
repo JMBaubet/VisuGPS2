@@ -93,3 +93,21 @@ fn remove_file_is_tolerant() {
 
     cleanup(&mode_dir);
 }
+
+/// Le marqueur d'examen traverse le fichier : rouvrir la vue le retrouve, et
+/// son absence dans un fichier antérieur vaut « à examiner ».
+#[test]
+fn the_validated_marker_round_trips() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-valide";
+    let path = file::file_path(&mode_dir, trace_id);
+    let mut expected = sample_file(trace_id);
+    expected.climbs[0].valide = true;
+
+    file::save_file(&path, &expected).expect("écriture du fichier");
+    let loaded = file::load_file(&path, trace_id).expect("relecture du fichier");
+    assert!(loaded.climbs[0].valide);
+    assert!(!loaded.climbs[1].valide);
+
+    cleanup(&mode_dir);
+}

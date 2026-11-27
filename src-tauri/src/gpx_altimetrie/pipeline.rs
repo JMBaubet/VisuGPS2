@@ -1142,6 +1142,8 @@ fn auto_to_edit(climb: &AutoClimb, id: u32) -> AltimetrieClimbEdit {
         group_id: None,
         merged_parts: if is_merged { parts } else { None },
         fallback: climb.fallback,
+        // Une détection neuve produit des montées **à examiner**.
+        valide: false,
     }
 }
 
@@ -1278,6 +1280,9 @@ fn rebuild(
             alt_end_m: round_to(display_ele[end_idx], 1),
             merged_count,
             fallback: climb.fallback,
+            // Le marqueur d'examen est un fait de l'utilisateur : la
+            // reconstruction le recopie, elle ne le décide pas.
+            valide: climb.valide,
             is_merged,
             is_separated,
             group_id,

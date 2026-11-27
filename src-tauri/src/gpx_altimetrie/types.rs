@@ -173,6 +173,14 @@ pub struct AltimetrieClimb {
     pub merged_count: u32,
     /// Les bornes ont été repliées sur un sous-segment valide.
     pub fallback: bool,
+    /// L'élément a été **examiné et accepté** par l'utilisateur.
+    ///
+    /// Marqueur d'examen, indépendant de la validation globale du fichier
+    /// (`altimetrie_validated`, dans le registre) : il alimente le compteur
+    /// d'avancement de la vue et fige les bornes jusqu'à son retrait. Additif et
+    /// facultatif à la lecture — un fichier antérieur se relit « à examiner ».
+    #[serde(default)]
+    pub valide: bool,
     pub is_merged: bool,
     pub is_separated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,6 +246,10 @@ pub struct AltimetrieClimbEdit {
     pub merged_parts: Option<Vec<AltimetrieMergedPartEdit>>,
     #[serde(default)]
     pub fallback: bool,
+    /// Le marqueur d'examen de la montée, recopié par la reconstruction — c'est
+    /// ce qui le fait survivre à un enregistrement.
+    #[serde(default)]
+    pub valide: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

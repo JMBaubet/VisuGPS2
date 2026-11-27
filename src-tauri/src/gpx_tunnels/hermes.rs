@@ -155,6 +155,7 @@ pub fn tunnels_from_hermes(source: &[HermesTunnel]) -> Vec<Tunnel> {
                 // Le `groupId` serveur est une identité **physique** répétée à
                 // chaque passage : il ne doit jamais devenir une fusion locale.
                 group_id: None,
+                valide: false,
             }
         })
         .collect()

@@ -186,6 +186,15 @@ pub struct Tunnel {
     /// Groupe de fusion ; absent pour un tunnel isolé.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    /// L'élément a été **examiné et accepté** par l'utilisateur.
+    ///
+    /// Marqueur d'examen, indépendant du statut du registre (`tunnels_status`,
+    /// posé par la sauvegarde) : il alimente le compteur d'avancement de la vue
+    /// et fige les bornes jusqu'à son retrait. Les tronçons d'un groupe le
+    /// portent tous — un groupe est un élément de la liste. Additif et facultatif
+    /// à la lecture — un fichier antérieur se relit « à examiner ».
+    #[serde(default)]
+    pub valide: bool,
 }
 
 // ─── Index Geofabrik ──────────────────────────────────────────────────
