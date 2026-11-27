@@ -194,7 +194,7 @@
  * À la sortie, le store est réinitialisé ; si des montées ont été éditées sans
  * être sauvegardées, un dialogue demande confirmation.
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import { useAltimetrieStore, type AltimetrieParams } from '../stores/altimetrie'
@@ -218,6 +218,7 @@ import {
 } from '../utils/altimetrieDiagnostics'
 import type { ClimbHandle } from '../utils/altimetrieClimbs'
 import { formatAltitude, formatDistance } from '../utils/format'
+import { buildTracePath } from '../components/Altimetrie/altimetrieMapLayers'
 
 /** Valeurs du segment minimal affichées dans le tooltip de la carte. */
 interface InspectPoint {
@@ -276,6 +277,27 @@ const traceName = computed(
   () => tracesStore.traces.find(trace => trace.id === traceId.value)?.name ?? 'Trace',
 )
 const profile = computed(() => altimetrieStore.file?.profile ?? [])
+/**
+ * Distances cumulées des **points de la trace** — grille d'accrochage des
+ * montées.
+ *
+ * Même règle que la carte : la géométrie d'origine fait foi si sa longueur
+ * reste à moins de 2 % de celle de l'analyse ; sinon on retombe sur le profil
+ * échantillonné. Le backend résout les bornes sur ces mêmes distances, si bien
+ * qu'une borne accrochée est renvoyée telle quelle par l'aperçu. Le profil seul
+ * ne conviendrait pas : il n'est échantillonné que tous les 50 m.
+ */
+const traceGridDistances = computed(() => {
+  const path = buildTracePath(traceGeometry.value)
+  const expected = altimetrieStore.file?.trace.totalDistanceM ?? 0
+  if (
+    path &&
+    (expected <= 0 || Math.abs(path.totalM - expected) / expected <= 0.02)
+  ) {
+    return path.cumulative
+  }
+  return profile.value.map(point => point.d)
+})
 const isLoading = computed(
   () => initializing.value || altimetrieStore.loading,
 )
@@ -989,6 +1011,16 @@ onBeforeRouteLeave(() => {
   tunnelsStore.reset()
   return true
 })
+
+/**
+ * La grille d'accrochage suit la trace : elle arrive avec la géométrie, et se
+ * recompose quand l'analyse (sa longueur totale) est chargée ou remplacée.
+ */
+watch(
+  traceGridDistances,
+  distances => altimetrieStore.setTraceDistances([...distances]),
+  { immediate: true },
+)
 </script>
 
 <style scoped>

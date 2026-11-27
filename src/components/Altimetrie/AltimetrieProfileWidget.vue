@@ -78,7 +78,6 @@ import {
   constrainClimbBound,
   minimalSegmentAt,
   MIN_CLIMB_LENGTH_KM,
-  nearestProfileKm,
   type ClimbHandle,
 } from '../../utils/altimetrieClimbs'
 import { formatDistance } from '../../utils/format'
@@ -1495,13 +1494,13 @@ function onPointerMove(event: PointerEvent): void {
   const climb = climbs.value.find(entry => entry.id === drag.climbId)
   if (!climb) return
 
-  // Accrochage au point du profil, puis contraintes de voisinage.
-  const snapped = nearestProfileKm(profile.value, rawKm)
+  // L'accrochage aux points de la trace appartient au store (il en détient la
+  // grille) ; ici, seule la contrainte de voisinage est appliquée.
   const km = constrainClimbBound(
     climbs.value,
     climb.id,
     drag.handle,
-    snapped,
+    rawKm,
     totalKm.value,
   )
   dragState.value = { ...drag, km }

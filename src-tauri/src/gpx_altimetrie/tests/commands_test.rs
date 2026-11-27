@@ -515,3 +515,60 @@ fn the_validated_marker_survives_a_rebuild_and_a_save() {
 
     cleanup(&mode_dir);
 }
+
+/// Les bornes prises sur un **point de la trace** sont rendues telles quelles.
+///
+/// C'est le contrat de l'édition : le front accroche la borne à une distance
+/// présente dans la trace, le backend la résout sur le même point. Garantir
+/// l'aller-retour évite le défaut « la borne revient à son origine », qu'un
+/// arrondi au point suivant produirait pour tout petit déplacement. (Le front
+/// n'accroche plus au profil : échantillonné tous les 50 m, il ramenait une
+/// borne déplacée de moins de 25 m sur son point de départ.)
+#[test]
+fn preview_honours_bounds_taken_on_a_trace_point() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-bornes";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+
+    let detected = detect_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-10-19T12:00:00Z",
+    )
+    .expect("détection");
+
+    // Les échantillons du profil sont des points de la trace : leurs distances
+    // cumulées appartiennent à la grille que le backend résout.
+    let count = detected.profile.len();
+    let valley = detected.profile[count / 10].d / 1_000.0;
+    let summit = detected.profile[count / 5].d / 1_000.0;
+    let climb = manual_climb(1, valley, summit);
+
+    let preview = rebuild_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &detected.params,
+        &detected.updated_at,
+        &[climb.clone()],
+        false,
+    )
+    .expect("aperçu");
+
+    let edited = &preview.climbs[0];
+    assert_eq!(
+        edited.start_km, climb.start_km,
+        "la borne de vallée doit être rendue telle quelle"
+    );
+    assert_eq!(
+        edited.end_km, climb.end_km,
+        "la borne de sommet doit être rendue telle quelle"
+    );
+
+    cleanup(&mode_dir);
+}

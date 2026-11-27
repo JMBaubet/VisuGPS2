@@ -5,8 +5,8 @@ import {
   applyClimbBounds,
   climbToEdit,
   constrainClimbBound,
-  nearestProfileKm,
-  withClimbEnvelope,
+  nearestDistanceKm,
+  applyClimbEnvelope,
   type ClimbHandle,
 } from '../utils/altimetrieClimbs'
 
@@ -169,6 +169,15 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   const selectedClimbId = ref<number | null>(null)
   /** Aperçu local d'une borne déplacée, affiché sans attendre le backend. */
   const boundsDraft = ref<BoundsDraft | null>(null)
+  /**
+   * Distances cumulées (m) des **points de la trace**, fournies par la vue.
+   *
+   * C'est la grille d'accrochage des montées : le backend résout les bornes sur
+   * ces mêmes points (`find_idx_at_dist`), si bien qu'une borne accrochée est
+   * renvoyée telle quelle par l'aperçu. Le profil ne convient pas — il n'est
+   * échantillonné que tous les 50 m.
+   */
+  const traceDistances = ref<number[]>([])
 
   // ─── Getters ───────────────────────────────────────────────────────
   /**
@@ -319,7 +328,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       : current.trace.totalDistanceM / 1000
     // Accrochage au point du profil, puis contraintes de voisinage : la borne
     // retenue est un échantillon dès que les contraintes le permettent.
-    const snapped = nearestProfileKm(current.profile, km)
+    const snapped = nearestDistanceKm(traceDistances.value, km)
     const constrained = constrainClimbBound(
       current.climbs,
       climbId,
@@ -339,7 +348,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       if (entry.id !== climbId) return climbToEdit(entry)
       // L'enveloppe d'une montée fusionnée entraîne sa première et sa dernière
       // sous-montée : sans cela, le fichier enregistrerait un état contradictoire.
-      return climbToEdit(withClimbEnvelope(entry, startKm, endKm))
+      return climbToEdit(applyClimbEnvelope(entry, startKm, endKm))
     })
 
     await preview(traceId, edits)
@@ -367,7 +376,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     const totalKm = lastPoint
       ? lastPoint.d / 1000
       : current.trace.totalDistanceM / 1000
-    const snapped = nearestProfileKm(current.profile, km)
+    const snapped = nearestDistanceKm(traceDistances.value, km)
     const constrained = constrainClimbBound(
       current.climbs,
       climbId,
@@ -590,6 +599,14 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   }
 
   /**
+   * Renseigne la grille d'accrochage : les distances cumulées des points de la
+   * trace, dans la métrique du backend (haversine 2D sur les points bruts).
+   */
+  function setTraceDistances(distances: number[]): void {
+    traceDistances.value = distances
+  }
+
+  /**
    * Bascule le marqueur d'examen d'une montée.
    *
    * C'est une **modification en attente**, comme un déplacement de borne : elle
@@ -620,6 +637,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     validated.value = false
     selectedClimbId.value = null
     boundsDraft.value = null
+    traceDistances.value = []
   }
 
   return {
@@ -630,6 +648,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     dirty,
     validated,
     selectedClimbId,
+    traceDistances,
     // Getters
     displayFile,
     climbs,
@@ -649,6 +668,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     createClimb,
     selectClimb,
     toggleClimbValidated,
+    setTraceDistances,
     reset,
   }
 })

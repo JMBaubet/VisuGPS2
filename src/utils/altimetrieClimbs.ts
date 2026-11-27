@@ -5,10 +5,10 @@
  *   pas de chevauchement (1 m entre montées) et longueur minimale de 50 m. Une
  *   montée **fusionnée** est bornée en outre par ses sous-montées : l'enveloppe
  *   ne peut pas empiéter sur la première ni sur la dernière.
- * - `withClimbEnvelope` fait suivre l'enveloppe aux sous-montées d'une montée
- *   fusionnée, qui ne sont que son union.
- * - `nearestProfileKm` accroche une borne aux **points du profil** — la base
- *   kilométrique du module.
+ * - `applyClimbEnvelope` applique l'enveloppe à une montée : ses bornes, et
+ *   celles des sous-montées d'une montée fusionnée, qui ne sont que son union.
+ * - `nearestDistanceKm` accroche une borne aux **points de la trace** — le même
+ *   espace de distances cumulées que le backend, jamais le profil (50 m).
  * - `climbToEdit` projette l'état persisté vers la forme envoyée à
  *   `altimetrie_preview` / `altimetrie_save` ; le backend recalcule toutes les
  *   métriques et ne fait jamais confiance aux valeurs dérivées.
@@ -75,24 +75,29 @@ export function constrainClimbBound(
 }
 
 /**
- * Applique une enveloppe à une montée ; pour une montée **fusionnée**, la
- * première sous-montée suit la vallée et la dernière suit le sommet.
+ * Applique une enveloppe à une montée : ses bornes, **et** pour une montée
+ * fusionnée la première sous-montée (qui suit la vallée) et la dernière (qui
+ * suit le sommet).
  *
- * Une sous-montée ne peut pas, en principe, dépasser l'enveloppe : c'est la
- * contrainte de déplacement qui le garantit. Cette fonction rend l'égalité
- * explicite — sans elle, déplacer l'enveloppe laisserait les sous-montées à
- * leur place, et le fichier enregistrerait un état contradictoire.
+ * Les bornes de la montée elle-même font partie du contrat : c'est ce que
+ * l'édition envoie au backend. Les oublier — ne déplacer que les sous-montées —
+ * rendrait l'ancienne enveloppe à l'aperçu, et la borne reviendrait à son point
+ * d'origine au relâchement.
  */
-export function withClimbEnvelope(
+export function applyClimbEnvelope(
   climb: AltimetrieClimb,
   startKm: number,
   endKm: number,
 ): AltimetrieClimb {
   const parts = climb.mergedParts
-  if (!climb.isMerged || !parts || parts.length === 0) return climb
+  if (!climb.isMerged || !parts || parts.length === 0) {
+    return { ...climb, startKm, endKm }
+  }
   const lastIndex = parts.length - 1
   return {
     ...climb,
+    startKm,
+    endKm,
     mergedParts: parts.map((part, index) => {
       if (index === 0) return { ...part, startKm }
       if (index === lastIndex) return { ...part, endKm }
@@ -133,7 +138,7 @@ export function applyClimbBounds(
   const totalM = totalDistanceM > 0 ? totalDistanceM : last.d
 
   return {
-    ...withClimbEnvelope(climb, start, end),
+    ...applyClimbEnvelope(climb, start, end),
     startKm: round(start, 4),
     endKm: round(end, 4),
     startProgress: round(startM / totalM, 5),
@@ -146,52 +151,71 @@ export function applyClimbBounds(
 }
 
 /**
- * Distance du profil la plus proche d'une distance demandée, bornée à
+ * Distance cumulée la plus proche d'une distance demandée, bornée à
  * `[minKm, maxKm]`.
  *
- * C'est l'accrochage « au point » des montées : la borne retenue est toujours un
- * échantillon du profil, donc la base exacte du D+ et des pentes. La plage est
- * celle des contraintes de déplacement — l'accrochage ne doit pas les franchir.
- * Sans échantillon dans la plage, la valeur demandée est rendue telle quelle.
+ * C'est l'accrochage « au point » des montées : la borne retenue est la
+ * distance d'un **point de la trace** — le même espace de distances que le
+ * backend (`find_idx_at_dist`), donc une borne renvoyée telle quelle par
+ * l'aperçu. Surtout pas le profil : il n'est échantillonné que tous les 50 m,
+ * et un petit glissement reviendrait au point d'origine.
+ *
+ * La plage est celle des contraintes de déplacement : l'accrochage ne doit pas
+ * les franchir. Sans point dans la plage, la valeur demandée est rendue telle
+ * quelle.
  */
-export function nearestProfileKm(
-  profile: AltimetrieProfilePoint[],
+export function nearestDistanceKm(
+  distances: readonly number[],
   km: number,
   minKm = 0,
   maxKm = Number.POSITIVE_INFINITY,
 ): number {
-  const count = profile.length
+  const count = distances.length
   if (count === 0) return km
 
   const targetM = km * 1000
-  const floorM = Math.max(minKm * 1000, profile[0].d)
-  const ceilM = Math.min(maxKm * 1000, profile[count - 1].d)
+  const floorM = Math.max(minKm * 1000, distances[0])
+  const ceilM = Math.min(maxKm * 1000, distances[count - 1])
   if (ceilM < floorM) return km
 
-  // Indices des échantillons contenus dans la plage.
-  const first = lowerBound(profile, floorM)
-  if (first >= count || profile[first].d > ceilM) return km
-  const afterCeil = lowerBound(profile, ceilM)
-  let last = afterCeil < count && profile[afterCeil].d <= ceilM ? afterCeil : afterCeil - 1
+  // Indices des points contenus dans la plage.
+  const first = lowerBoundDistances(distances, floorM)
+  if (first >= count || distances[first] > ceilM) return km
+  const afterCeil = lowerBoundDistances(distances, ceilM)
+  let last =
+    afterCeil < count && distances[afterCeil] <= ceilM ? afterCeil : afterCeil - 1
   if (last < first) return km
 
-  // Candidats : l'échantillon immédiatement sous la cible et celui
-  // immédiatement au-dessus, chacun ramené dans la plage.
-  const above = lowerBound(profile, targetM)
+  // Candidats : le point immédiatement sous la cible et celui immédiatement
+  // au-dessus, chacun ramené dans la plage.
+  const above = lowerBoundDistances(distances, targetM)
   const belowIndex = Math.max(first, Math.min(last, above - 1))
   const aboveIndex = Math.max(first, Math.min(last, above))
-  const candidates = belowIndex === aboveIndex ? [belowIndex] : [belowIndex, aboveIndex]
+  const candidates =
+    belowIndex === aboveIndex ? [belowIndex] : [belowIndex, aboveIndex]
 
   let best = candidates[0]
   for (const index of candidates) {
     if (
-      Math.abs(profile[index].d - targetM) <
-      Math.abs(profile[best].d - targetM)
+      Math.abs(distances[index] - targetM) <
+      Math.abs(distances[best] - targetM)
     ) {
       best = index
     }
   }
-  return profile[best].d / 1000
+  return distances[best] / 1000
+}
+
+/** Premier indice dont la distance cumulée atteint `targetM`. */
+function lowerBoundDistances(distances: readonly number[], targetM: number): number {
+  let lo = 0
+  let hi = distances.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (distances[mid] < targetM) lo = mid + 1
+    else hi = mid
+  }
+  return lo
 }
 
 /** Métriques du segment minimal contenant une distance. */

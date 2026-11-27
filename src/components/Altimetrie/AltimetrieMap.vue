@@ -490,24 +490,26 @@ function canvasPoint(event: MouseEvent): mapboxgl.Point | null {
 }
 
 /**
- * Projette le profil à l'écran et retient ses distances cumulées.
+ * Projette les points de la trace à l'écran et retient leurs distances cumulées.
  *
- * La carte ne bouge pas pendant un glissement (panoramique coupé) : projeter une
- * fois évite une reprojection à chaque mouvement — et l'accrochage travaille sur
- * la **même base kilométrique** que le fichier, celle du profil.
+ * La grille est celle des **points de la trace** — la même que le backend
+ * résout (`find_idx_at_dist`), d'où le repli identique à la création si la
+ * géométrie d'origine s'écarte de l'analyse. Le profil ne conviendrait pas : il
+ * n'est échantillonné que tous les 50 m, et un petit glissement reviendrait au
+ * point d'origine. Projeter une fois suffit — le panoramique est coupé.
  */
 function captureDragGeometry(): void {
   const instance = map.value
-  const profile = props.file?.profile ?? []
-  if (!instance || profile.length === 0) {
+  const path = creationPath()
+  if (!instance || !path) {
     dragMeasures = []
     dragProjected = []
     return
   }
-  dragMeasures = profile.map(point => ({
-    lat: point.lat,
-    lon: point.lon,
-    distance_m: point.d,
+  dragMeasures = path.coordinates.map((coordinate, index) => ({
+    lat: coordinate[1],
+    lon: coordinate[0],
+    distance_m: path.cumulative[index] ?? 0,
   }))
   dragProjected = dragMeasures.map(point =>
     instance.project([point.lon, point.lat]),
