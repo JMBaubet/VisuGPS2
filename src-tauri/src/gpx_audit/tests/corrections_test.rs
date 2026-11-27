@@ -1976,3 +1976,49 @@ fn test_scenario_d11_double_tour_reduced_then_redetect() {
         );
     }
 }
+
+/// La plage corrigée peut **dépasser l'emprise** détectée : le moteur ne compare
+/// jamais les bornes à `parts[0]`. C'est ce qui permet à l'opérateur d'étendre
+/// une correction avant le début ou après la fin calculés (le front borne la
+/// plage au voisinage des anomalies non corrigées).
+#[test]
+fn test_apply_delete_beyond_the_extent_is_accepted() {
+    let pts = make_points(12);
+    // Emprise [4..=8] : la plage [1..=10] la déborde des deux côtés.
+    let findings = vec![ar_finding("ar-1", &pts, 4, 8, 6, &[])];
+
+    let state = apply_delete(pts, findings, "ar-1", 1, 10, 100)
+        .expect("plage étendue acceptée");
+
+    assert_eq!(pt_ids(&state.points), vec![1, 12]);
+    let corrected = state.findings.iter().find(|f| f.id == "ar-1").unwrap();
+    let undo = undo_delete_of(corrected);
+    assert_eq!(undo.orig_pts.len(), 10, "l'instantané porte la plage réelle");
+    assert_eq!(undo.anchor_left_id, Some(1));
+    assert_eq!(undo.anchor_right_id, Some(12));
+}
+
+/// Deux bornes étendues peuvent servir d'ancres de routage : les points avant
+/// le début et après la fin de l'emprise sont remplacés par le tracé ORS.
+#[test]
+fn test_apply_route_beyond_the_extent_is_accepted() {
+    let pts = make_points(20);
+    let findings = vec![ar_finding("ar-1", &pts, 8, 12, 10, &[])];
+    let coords = vec![
+        LatLon { lat: 45.001, lon: 3.0 },
+        LatLon { lat: 45.002, lon: 3.0 },
+    ];
+
+    let state = apply_route(pts, findings, "ar-1", 2, 17, coords, "driving-car", 100)
+        .expect("ancres étendues acceptées");
+
+    // Les ancres 2 et 17 sont conservées ; l'intérieur [3..17) est remplacé par
+    // les points intermédiaires du tracé (aucun ici : deux coordonnées).
+    let ids = pt_ids(&state.points);
+    assert_eq!(&ids[..3], &[1, 2, 3], "amont conservé jusqu'à l'ancre");
+    assert_eq!(&ids[3..], &[18, 19, 20], "aval conservé depuis l'ancre");
+    assert_eq!(ids.len(), 6);
+    let corrected = state.findings.iter().find(|f| f.id == "ar-1").unwrap();
+    assert_eq!(corrected.status, FindingStatus::Corrected);
+    assert_eq!(corrected.correction, Some(CorrectionType::RouteCar));
+}

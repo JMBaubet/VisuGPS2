@@ -161,19 +161,40 @@ fn test_ar_preview_keeps_points_outside_range() {
 }
 
 #[test]
-fn test_ar_preview_join_path_runs_from_context_to_context() {
+fn test_ar_preview_join_is_the_chord_between_kept_neighbours() {
     let points = line_points(30);
     let finding = ar_finding(10, 16, 13);
 
-    // Plage [12..=13] : conservés 10, 11 puis 14, 15, 16.
+    // Plage [12..=13] : le raccord relie le dernier conservé amont (11) au
+    // premier conservé aval (14).
     let p = delete_preview(&points, &finding, 12, 13, 15.0).expect("aperçu AR");
-    // Amont : contexte (9) → dernier conservé amont (11) = 9,10,11.
-    // Aval : premier conservé aval (14) → contexte (17) = 14..17.
-    assert_eq!(p.join.len(), 3 + 4);
-    assert!((p.join[0].lon - points[9].lon).abs() < 1e-12);
-    assert!((p.join[2].lon - points[11].lon).abs() < 1e-12);
-    assert!((p.join[3].lon - points[14].lon).abs() < 1e-12);
-    assert!((p.join[6].lon - points[17].lon).abs() < 1e-12);
+    assert_eq!(p.join.len(), 2);
+    assert!((p.join[0].lon - points[11].lon).abs() < 1e-12);
+    assert!((p.join[1].lon - points[14].lon).abs() < 1e-12);
+}
+
+#[test]
+fn test_ar_preview_extends_beyond_the_extent() {
+    let points = line_points(30);
+    let finding = ar_finding(10, 16, 13);
+
+    // La plage commence avant l'emprise : elle est acceptée et les points hors
+    // emprise sont stylés eux aussi.
+    let p = delete_preview(&points, &finding, 3, 12, 15.0).expect("aperçu AR étendu");
+    assert_eq!(p.start, 3);
+    assert_eq!(p.end, 12);
+    assert_eq!(p.points.first().map(|s| s.index), Some(3));
+    assert_eq!(p.points.last().map(|s| s.index), Some(16));
+    let kept: Vec<usize> = p.points.iter().filter(|s| s.kept).map(|s| s.index).collect();
+    assert_eq!(kept, vec![13, 14, 15, 16], "seuls les points après la plage sont conservés");
+    assert_eq!(p.count_start, "pt 4");
+
+    // Symétriquement, la plage finit après l'emprise.
+    let p2 = delete_preview(&points, &finding, 14, 25, 15.0).expect("aperçu AR étendu aval");
+    assert_eq!(p2.end, 25);
+    assert_eq!(p2.points.last().map(|s| s.index), Some(25));
+    let kept2: Vec<usize> = p2.points.iter().filter(|s| s.kept).map(|s| s.index).collect();
+    assert_eq!(kept2, vec![10, 11, 12, 13]);
 }
 
 #[test]
@@ -187,25 +208,27 @@ fn test_ar_preview_clamps_single_point_and_reversed_range() {
     assert_eq!(p.end, 12);
     assert_eq!(kept_count(&p), 6);
 
-    // Bornes hors emprise : ramenées dans [s0..e0].
-    let p2 = delete_preview(&points, &finding, 3, 40, 15.0).expect("aperçu AR clampé");
-    assert_eq!(p2.start, 10);
-    assert_eq!(p2.end, 16);
+    // Bornes hors emprise : **conservées** (la correction s'étend), seule la
+    // trace borne la plage.
+    let p2 = delete_preview(&points, &finding, 3, 40, 15.0).expect("aperçu AR étendu");
+    assert_eq!(p2.start, 3);
+    assert_eq!(p2.end, 29, "borne haute ramenée au dernier point de la trace");
 }
 
 #[test]
-fn test_ar_preview_cursors_fall_back_on_trace_edges() {
+fn test_ar_preview_cursors_sit_on_the_bounds() {
     let points = line_points(30);
     // Emprise collée au début de la trace : pas de contexte amont.
     let finding = ar_finding(0, 4, 2);
 
     let p = delete_preview(&points, &finding, 0, 4, 15.0).expect("aperçu AR en tête");
-    assert_eq!(p.cursors[0].title, "bord de trace");
+    // Les repères sont posés sur les **bornes réglées** : ils coïncident avec
+    // les curseurs et servent de poignées.
+    assert_eq!(p.cursors[0].title, "début");
     assert_eq!(p.cursors[0].index, 0);
-    // Le curseur aval est posé sur le conservé 5 (= end + 1 ≤ m-1).
-    assert_eq!(p.cursors[1].title, "conservé");
-    assert_eq!(p.cursors[1].index, 5);
-    // Côté amont, le contexte n'existe pas (indice −1) : le chemin se réduit au
+    assert_eq!(p.cursors[1].title, "fin");
+    assert_eq!(p.cursors[1].index, 4);
+    // Côté amont, le contexte n'existe pas (indice −1) : le raccord se réduit au
     // seul point aval, donc à aucune polyligne (< 2 points).
     assert!(p.join.is_empty(), "aucune polyligne pour un point isolé");
 }
@@ -285,10 +308,12 @@ fn test_rp_preview_clamp_never_crosses_cursors() {
     // La plage supprimée contient au moins un point.
     assert!(!p.red.is_empty() || p.red.len() < 2);
 
-    // Curseurs collés aux bornes puis échangés : jamais croisés.
+    // Curseurs échangés : jamais croisés, la trace fait seule borne.
     let p2 = delete_preview(&points, &finding, 50, 5, 15.0).expect("aperçu RP inversé");
     assert!(p2.start <= p2.end);
-    assert!(p2.start >= 5 && p2.end <= 50);
+    assert_eq!(p2.start, 4);
+    assert_eq!(p2.end, 5);
+    assert!(p2.red.is_empty(), "aucun point supprimable entre deux curseurs collés");
 }
 
 #[test]

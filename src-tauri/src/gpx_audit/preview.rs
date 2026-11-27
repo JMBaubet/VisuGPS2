@@ -11,6 +11,10 @@
 //! - **RP** (emprise longue) : tout l'intérieur est supprimé, les curseurs
 //!   **épargnent** — la plage réellement supprimée est `[début+1 .. fin−1]`.
 //!
+//! La plage réglée peut **dépasser l'emprise** de l'anomalie (correction
+//! étendue) : les bornes ne sont donc clampées qu'à la trace, et les points
+//! stylés couvrent l'emprise comme la plage réglée.
+//!
 //! Restent ici les seules parties qui dépendent de la géométrie métrique :
 //! l'identification des ancres de routage d'une boucle et le placement radial
 //! des étiquettes des points conservés. Le reste (couleurs, popups) est dérivé
@@ -114,17 +118,24 @@ fn preview_ar(
     end: usize,
 ) -> Result<DeletePreview, String> {
     let m = points.len();
+    let last = m.saturating_sub(1);
 
-    // Clamp : la plage reste dans l'emprise, et une plage inversée est ramenée
-    // à un point isolé (`if (start > end) start = end` de `updateDeleteSelUI`).
-    let mut start = start.clamp(s0, e0);
-    let end = end.clamp(s0, e0);
+    // Clamp à la **trace**, et non à l'emprise : l'opérateur peut étendre la
+    // correction avant le début ou après la fin détectés. Une plage inversée est
+    // ramenée à un point isolé (`if (start > end) start = end` du prototype).
+    let mut start = start.min(last);
+    let end = end.min(last);
     if start > end {
         start = end;
     }
 
-    let mut styles = Vec::with_capacity(e0 - s0 + 1);
-    for i in s0..=e0 {
+    // La plage stylée couvre l'emprise **et** les bornes réglées : les points
+    // hors emprise doivent eux aussi se lire « conservé » / « à supprimer ».
+    let from = s0.min(start);
+    let to = e0.max(end);
+
+    let mut styles = Vec::with_capacity(to - from + 1);
+    for i in from..=to {
         styles.push(PreviewPointStyle {
             index: i,
             kept: i < start || i > end,
@@ -132,33 +143,24 @@ fn preview_ar(
         });
     }
 
-    // Chemin bleu : du contexte amont jusqu'au dernier conservé amont, puis du
-    // premier conservé aval jusqu'au contexte aval. Une seule polyligne — le
-    // raccord direct à travers la plage supprimée est voulu.
-    let a_idx = start as isize - 1;
-    let b_idx = end + 1;
+    // Raccord bleu : dernier point conservé amont, premier conservé aval — la
+    // corde qui « parle » à la validation. Aux bords de trace, le raccord tombe.
     let mut join: Vec<LatLon> = Vec::new();
-    if a_idx >= 0 {
-        for i in s0.saturating_sub(1)..=a_idx as usize {
-            push_point(&mut join, points, i);
-        }
+    if start > 0 {
+        push_point(&mut join, points, start - 1);
     }
-    if b_idx < m {
-        for i in b_idx..=(e0 + 1).min(m - 1) {
-            push_point(&mut join, points, i);
-        }
+    if end + 1 < m {
+        push_point(&mut join, points, end + 1);
     }
     if join.len() < 2 {
         join.clear();
     }
 
-    // Curseurs : posés sur les points **conservés** adjacents, avec repli sur la
-    // borne supprimée quand la plage touche un bout de trace.
-    let c_a = if a_idx >= 0 { a_idx as usize } else { start };
-    let c_b = if b_idx < m { b_idx } else { end };
+    // Repères posés sur les **bornes réglées** : ils coïncident avec les
+    // curseurs du panneau et servent de poignées sur la carte.
     let cursors = vec![
-        cursor_at(points, c_a, if a_idx >= 0 { "conservé" } else { "bord de trace" }),
-        cursor_at(points, c_b, if b_idx < m { "conservé" } else { "bord de trace" }),
+        cursor_at(points, start, "début"),
+        cursor_at(points, end, "fin"),
     ];
 
     Ok(DeletePreview {
@@ -176,8 +178,8 @@ fn preview_ar(
 
 /// Aperçu d'une suppression RP (portage de `rpDelUpdate` + `rpDelLabels`).
 ///
-/// Les curseurs **épargnent** : tout l'intérieur de l'emprise est supprimé par
-/// défaut, seul ce qui précède le curseur Début et ce qui suit le curseur Fin
+/// Les curseurs **épargnent** : tout l'intérieur de la plage réglée est supprimé
+/// par défaut, seul ce qui précède le curseur Début et ce qui suit le curseur Fin
 /// est conservé.
 #[allow(clippy::too_many_arguments)]
 fn preview_rp(
@@ -190,17 +192,20 @@ fn preview_rp(
     end: usize,
     close_m: f64,
 ) -> Result<DeletePreview, String> {
-    // Clamp de `updateDeleteSelUI` : les curseurs ne se croisent jamais et
-    // laissent au moins un point supprimable entre eux.
-    let debut = start.clamp(s0, e0);
-    let mut fin = end.clamp(s0, e0);
+    let m = points.len();
+    let last = m.saturating_sub(1);
+
+    // Même élargissement qu'AR : les curseurs sont bornés par la trace, non par
+    // l'emprise, et ne se croisent jamais.
+    let debut = start.min(last);
+    let mut fin = end.min(last);
     let debut = if (debut as i64) > fin as i64 - 1 {
-        (fin as i64 - 1).max(s0 as i64) as usize
+        (fin as i64 - 1).max(0) as usize
     } else {
         debut
     };
     if (fin as i64) < debut as i64 + 1 {
-        fin = (debut + 1).min(e0);
+        fin = (debut + 1).min(last);
     }
 
     // Ancres de routage de la boucle (destylisées pendant l'aperçu).
@@ -208,8 +213,11 @@ fn preview_rp(
     let proj = Projector::new(&points[0]);
     let anchors = rp_anchors(&geo.px, &geo.py, &proj, cs, ce, s0, e0, close_m);
 
-    let mut styles = Vec::with_capacity(e0 - s0 + 1);
-    for i in s0..=e0 {
+    let from = s0.min(debut);
+    let to = e0.max(fin);
+
+    let mut styles = Vec::with_capacity(to - from + 1);
+    for i in from..=to {
         styles.push(PreviewPointStyle {
             index: i,
             kept: i <= debut || i >= fin,
@@ -220,10 +228,10 @@ fn preview_rp(
     // Chemin bleu : segments réels conservés, avec la corde directe entre les
     // deux curseurs (le raccord qui « parle » à la validation).
     let mut join: Vec<LatLon> = Vec::new();
-    for i in s0..=debut {
+    for i in from..=debut {
         push_point(&mut join, points, i);
     }
-    for i in fin..=e0 {
+    for i in fin..=to {
         push_point(&mut join, points, i);
     }
 
@@ -243,12 +251,13 @@ fn preview_rp(
         cursor_at(points, fin, "conservé"),
     ];
 
-    // Étiquettes des points conservés, placement radial autour du centre du cœur.
+    // Étiquettes des points conservés **dans l'emprise** (l'extension n'en
+    // ajoute pas : elle sortirait du cadrage de l'anomalie).
     let mut kept: Vec<usize> = Vec::new();
-    for i in s0..=debut {
+    for i in s0..=debut.min(e0) {
         kept.push(i);
     }
-    for i in fin..=e0 {
+    for i in fin.max(s0)..=e0 {
         kept.push(i);
     }
     let labels = keep_labels(points, &geo.px, &geo.py, cs, ce, &kept);
@@ -261,8 +270,8 @@ fn preview_rp(
         red,
         cursors,
         labels,
-        count_start: format!("Points conservés : [{} – {}]", s0 + 1, debut + 1),
-        count_end: format!("Points conservés : [{} – {}]", fin + 1, e0 + 1),
+        count_start: format!("Points conservés : [{} – {}]", from + 1, debut + 1),
+        count_end: format!("Points conservés : [{} – {}]", fin + 1, to + 1),
     })
 }
 
