@@ -276,7 +276,8 @@ reconnaissance repassant sur une section, boucle locale. Le fichier est le
 | Détection (`multiride_detect`) | État neuf, `valide: false` |
 | Approbation d'un segment (`multiride_validate_segment`) | Segment marqué `valide`, `valide` **de la détection retombe à `false`** |
 | Fusion, faux positif (`multiride_merge_segment`, `multiride_toggle_fp`) | État modifié, `valide` de la détection retombe à `false` |
-| Annulation d'un geste (`multiride_undo_segment`) | Geste défait, `valide` de la détection retombe à `false` |
+| Édition des bornes d'un emprunt (`multiride_set_passage_bounds`) | Bornes, kilomètres et coordonnées recalculés depuis le GPX ; bornes d'avant enregistrées (`bornes_avant`), `valide` de la détection retombe à `false` |
+| Annulation d'un geste (`multiride_undo_segment`) | Geste défait — verdict, bornes ou fusion —, `valide` de la détection retombe à `false` |
 | Réinitialisation (`multiride_reset`) | Détection rejouée à l'identique, `valide` retombe à `false` |
 | Validation de la détection (`multiride_validate`) | `valide: true` |
 
@@ -347,22 +348,34 @@ coordonnées** (les bornes `[lon, lat]` d'entrée et de sortie).
   segment **fusionné**, les emprunts des deux segments tels qu'ils étaient avant
   la fusion — laquelle est destructive et ne se recalcule pas. L'instantané
   conserve les enregistrements et approbations qu'ils portaient : une chaîne de
-  fusions s'annule donc pas à pas, de la plus récente à la plus ancienne.
+  fusions s'annule donc pas à pas, de la plus récente à la plus ancienne ;
+- `bornes_avant` (absent le plus souvent) porte, sur un emprunt dont les bornes
+  ont été **déplacées à la main**, ses bornes d'avant : numéros de points,
+  kilomètres et coordonnées, dans la même forme que celles de la Feature
+  (`{"point_entree": 240, "point_sortie": 842, "km_entree": …, "km_sortie": …,
+  "entree": [lon, lat], "sortie": [lon, lat]}`). L'instantané est pris à la
+  **première** édition de l'emprunt : une annulation rend l'état détecté, et non
+  l'état intermédiaire d'un glissement précédent.
 
-**Les gestes, et leurs règles** — deux ordres, et deux règles : un **verdict**
-(approuvé, écarté) porte sur le segment dans son état courant, et les deux
-verdicts s'excluent ; une **fusion** réorganise la détection sans la juger, et le
-segment fusionné — un segment neuf — perd les approbations de ses deux camps.
+**Les gestes, et leurs règles** — un **verdict** (approuvé, écarté) porte sur le
+segment dans son état courant, et les deux verdicts s'excluent. Une **fusion**
+réorganise la détection sans la juger, et le segment fusionné — un segment neuf
+— perd les approbations de ses deux camps. Une **édition des bornes** déplace les
+extrémités d'**un** emprunt sans toucher aux autres ni juger le segment : elle est
+refusée sur un segment approuvé ou écarté, et coexiste avec une fusion, dont
+l'instantané porte alors l'état édité. L'annulation retire le verdict, puis les
+bornes, puis la fusion.
 
 **Ajouts au format de la spécification** : `version` et `trace_id` (version
 du format et rattachement à la trace, sans quoi la lecture ne pourrait pas
 refuser un fichier étranger), `valide` dans `properties` (levée de la barrière),
 `faux_positif` (conservation des segments écartés, cf. ci-dessus), `valide` sur
-chaque Feature (approbation du segment) et `avant_fusion` (annulation d'une
-fusion). Tous sont **additifs et facultatifs à la lecture** : la version du
-format reste `1`, et un fichier écrit avant leur introduction se relit — son
-segment fusionné n'est simplement plus annulable, ses segments pas encore
-approuvés.
+chaque Feature (approbation du segment), `avant_fusion` (annulation d'une
+fusion) et `bornes_avant` (annulation d'une édition de bornes). Tous sont
+**additifs et facultatifs à la lecture** : la version du format reste `1`, et un
+fichier écrit avant leur introduction se relit — son segment fusionné n'est
+simplement plus annulable, ses segments pas encore approuvés, et ses bornes pas
+encore déplacées.
 
 **Lecture** (commande `multiride_load`) : **tolérante** — fichier absent,
 illisible, d'une version inconnue ou rattaché à une autre trace → `null`, et la

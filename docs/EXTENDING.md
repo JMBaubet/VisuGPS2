@@ -813,6 +813,8 @@ Un algorithme est un module de **logique métier isolée, sans dépendance UI** 
 
 Exemple : `src/algorithms/keyframeGenerator.ts` génère un jeu de keyframes caméra à partir d'une Feature LineString. Il est conçu pour être remplaçable : l'algorithme **`simple`** (échantillonnage régulier) et l'algorithme **`frustum`** (spec §3.3, `src/algorithms/frustum.ts` — placement récursif par visibilité) coexistent et produisent le même format de sortie ; les stores, la carte ou le HUD n'ont pas à changer quand on en ajoute un nouveau. Les dépendances externes (comme l'échantillonnage du relief Mapbox) sont injectées via des types porteurs (`TerrainSampler`), ce qui maintient le module pur (spec §3.2).
 
+Second exemple : `src/algorithms/segmentBounds.ts` — les **bornes d'un segment le long d'une trace** : accrochage au point ou sur la trace, ordre des bornes, conversion kilomètres ↔ position, découpe de la polyligne. La projection à l'écran est **injectée** par l'appelant (`map.project`), si bien que le module ignore Mapbox ; il sert aujourd'hui à l'édition des bornes des passages multiples, et le même besoin est prévu pour les tunnels, les montées et les audits.
+
 ### Étape 1 : Créer le module
 
 ```typescript

@@ -352,7 +352,8 @@ src/
 ├── algorithms/       # Logique métier isolée, sans dépendance UI
 │   ├── keyframeGenerator.ts  # Génération + interpolation des keyframes caméra (simple + délégation frustum)
 │   ├── frustum.ts            # Algorithme de frustum (spec §3.3) — placement récursif par visibilité
-│   └── headingChanges.ts     # Analyse des changements de cap entre keyframes (Δcap, sens, taux °/km, couleur MD)
+│   ├── headingChanges.ts     # Analyse des changements de cap entre keyframes (Δcap, sens, taux °/km, couleur MD)
+│   └── segmentBounds.ts      # Bornes de segment le long d'une trace : accrochage au point / sur la trace, ordre, km, découpe
 ├── utils/            # Fonctions utilitaires (named exports)
 │   ├── format.ts     # Helpers de formatage (distance, élévation, durée)
 │   ├── geo.ts        # Utilitaires géographiques (Haversine, bearing, cap)
@@ -417,6 +418,7 @@ src/
 │   │   ├── MultirideMap.vue       # Carte Mapbox GL (4ᵉ instance) — trace, emprunts, bornes
 │   │   ├── multirideMapFeatures.ts # Construction des features (découpage des emprunts)
 │   │   ├── multirideMapLayers.ts  # Contrat de rendu : palette, couches, libellés de sens
+│   │   ├── multirideFormat.ts     # Libellés et types partagés (en-tête de segment, brouillon de bornes)
 │   │   └── dialogs/
 │   │       └── ConfirmExitDialog.vue   # Sortie avec la barrière encore levée
 │   ├── Altimetrie/   # Composants de la vue altimétrie
@@ -462,7 +464,7 @@ src-tauri/
 │   ├── settings.rs       # Système de paramètres de configuration
 │   ├── import_gpx.rs     # Import de fichiers GPX
 │   ├── gpx_audit/        # Module Audit GPX (15 fichiers + tests)
-│   ├── gpx_multiride/    # Module Multiride (11 fichiers + tests)
+│   ├── gpx_multiride/    # Module Multiride (12 fichiers + tests)
 │   ├── gpx_communes/     # Module Communes (8 fichiers + tests)
 │   ├── gpx_altimetrie/   # Module Altimétrie (6 fichiers + tests)
 │   ├── gpx_tunnels/      # Module Tunnels (11 fichiers + tests)
@@ -485,7 +487,7 @@ src-tauri/
 - `settings.rs` : Lecture/écriture des paramètres TOML, chiffrement des secrets (AES-256-GCM)
 - `import_gpx.rs` : Parsing GPX, calcul de stats (Haversine), détection d'éditeur, registre de traces
 - `gpx_audit/` : Module Audit GPX (détection AR/RP, moteur de correction, archive d'audit, réécriture GPX) — 15 fichiers : `types.rs`, `geometry.rs`, `consolidation.rs`, `ar.rs`, `rp.rs`, `anchor.rs`, `corrections.rs`, `migration.rs`, `export.rs`, `archive.rs`, `overlay.rs`, `preview.rs`, `routing.rs`, `pipeline.rs`, `commands.rs`. Détails au § « Audit GPX » ci-dessous.
-- `gpx_multiride/` : Module Multiride (détection des portions répétées, ajustements, fichier de description) — 11 fichiers : `types.rs`, `projection.rs`, `resample.rs`, `runs.rs`, `direction.rs`, `segments.rs`, `adjustments.rs`, `file.rs`, `detection.rs`, `commands.rs`, plus `tests/`. Détails au § « Passage multiples » ci-dessous.
+- `gpx_multiride/` : Module Multiride (détection des portions répétées, ajustements, fichier de description) — 12 fichiers : `types.rs`, `projection.rs`, `resample.rs`, `runs.rs`, `direction.rs`, `segments.rs`, `adjustments.rs`, `editing.rs`, `file.rs`, `detection.rs`, `commands.rs`, plus `tests/`. Détails au § « Passage multiples » ci-dessous.
 - `gpx_communes/` : Module Communes (détection par hermes, lissage client, écriture de la description) — 8 fichiers : `types.rs`, `hermes.rs`, `geometry.rs`, `osm.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. `osm`/`pipeline` ne servent plus qu'au moteur Overpass historique, dormant. Détails au § « Détection des communes » ci-dessous.
 - `gpx_altimetrie/` : Module Altimétrie (profil, segments de pente, montées) — 6 fichiers : `types.rs`, `params.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Altimétrie » ci-dessous.
 - `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails) — `types.rs`, `geometry.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
@@ -1182,24 +1184,26 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
    | `runs.rs` | Appariement des points superposés (index spatial en grille, trois filtres) et chaînage en runs maximaux. |
    | `segments.rs` | Assemblage : phases A/B/C itérées, préservation des frontières aller/retour, Passe D de fusion intra-segment. |
    | `direction.rs` | Qualification du sens d'un emprunt, par score cumulé de `cos(Δcap)`. |
-   | `adjustments.rs` | Gestes manuels, fonctions pures : approbation d'un segment, fusion avec le précédent, marquage faux positif, annulation d'un geste. |
+   | `adjustments.rs` | Gestes manuels, fonctions pures : approbation d'un segment, fusion avec le précédent, marquage faux positif, entrée de l'édition des bornes dans la chaîne d'annulation. |
+   | `editing.rs` | Édition des bornes d'un emprunt, fonctions pures : déplacement, instantané d'avant la première édition, restauration. |
    | `file.rs` | Écriture atomique et lecture tolérante du fichier de description, à la nomenclature de la spécification. |
    | `detection.rs` | Orchestration du pipeline et projection du résultat sur le contrat. |
-   | `commands.rs` | Les **8 commandes** Tauri et leurs implémentations testables sans `AppHandle`. |
+   | `commands.rs` | Les **9 commandes** Tauri et leurs implémentations testables sans `AppHandle`. |
 
 2. **Store Frontend** (`src/stores/multiride.ts`) — Pattern Setup Store :
    - Types miroir des structs Rust (`MultirideParams`, `MultiridePassage`,
-     `MultirideArchive`, `MultirideDetectionResult`).
+     `MultirideBornesAvant`, `MultirideArchive`, `MultirideDetectionResult`).
    - État `currentTraceId`, `archive`, `selectedSegment`, `analysisDurationMs`,
      `loading` ; getters `passages`, `segmentNumbers`, `segmentCount`, `status`,
      `needsValidation`, `repeatedKm`, **`hasAdjustments`** (les
-     gestes qui changent le résultat — écarté, fusionné —, et donc le
-     verrouillage des paramètres), **`treatedSegmentCount`** (les verdicts —
-     approuvé, écarté —, le `x` du compteur), `falsePositiveSegmentCount` et
+     gestes qui changent le résultat — écarté, fusionné, bornes éditées —, et
+     donc le verrouillage des paramètres), **`treatedSegmentCount`** (les verdicts
+     — approuvé, écarté —, le `x` du compteur), `falsePositiveSegmentCount` et
      `pendingSegmentCount`.
-   - Actions `runDetection`, `restore`, **`validateSegment`**, `mergeSegment`,
-     `toggleFp`, **`undoSegment`**, `validate`, `reset` ; helpers
-     `segmentPassages`, `referenceOf`, `previousSegmentPassages`.
+   - Actions `runDetection`, `restore`, **`validateSegment`**,
+     **`setPassageBounds`**, `mergeSegment`, `toggleFp`, **`undoSegment`**,
+     `validate`, `reset` ; helpers `segmentPassages`, `referenceOf`,
+     `previousSegmentPassages`.
    - Le store ne fait **aucun calcul métier** : tout le travail lourd est délégué
      aux commandes.
 
@@ -1217,6 +1221,14 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
      résultat ou qu'une analyse est en cours : le bouton est grisé et le drawer
      se referme, une relance écrasant les gestes et un second enregistrement
      pendant l'analyse restant sans effet.
+   - **Édition des bornes** : depuis la fenêtre d'action, l'utilisateur choisit un
+     **emprunt** du segment et déplace ses deux extrémités, accrochées aux points
+     de la trace, sur la carte. L'état d'édition (`editing`, `boundsDraft`) est
+     **local à la vue** — c'est un mode d'interface, pas une donnée du fichier ;
+     la commande `multiride_set_passage_bounds` recalcule kilomètres et
+     coordonnées depuis le GPX et écrit le fichier à chaque relâchement. Les
+     enregistrements sont sérialisés : deux gestes rapprochés ne peuvent pas
+     croiser leurs écritures. Refusée sur un segment approuvé ou écarté.
    - **Sortie** : une confirmation est demandée si des passages restent à valider
      (l'édition caméra restera inaccessible) ; sinon la sortie est silencieuse.
      Le store est réinitialisé, le fichier survit.
@@ -1243,19 +1255,27 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
      fenêtre d'action.
    - `MultirideActionPanel.vue` : la **fenêtre d'action** du segment sélectionné,
      ouverte par le clic sur la ligne ou sur un emprunt de la carte — les trois
-     gestes du module, l'annulation, et le motif de chaque refus en info-bulle.
+     gestes du module, l'édition des bornes, l'annulation, et le motif de chaque
+     refus en info-bulle. Elle a **deux vues** : les gestes, et le
+     **sélecteur d'emprunt** de l'édition des bornes (bornes de chaque emprunt,
+     brouillon en direct, « Terminer »), où les gestes sont suspendus.
    - `MultirideSynthesis.vue` : la synthèse, qui ferme le panneau sous la liste
      des segments et reste repliée tant qu'on ne la demande pas. Les paramètres
      actifs s'y lisent un par ligne.
    - `multirideFormat.ts` : les libellés partagés par le panneau et la fenêtre
-     d'action — kilomètres à la française et en-tête de segment.
+     d'action — kilomètres à la française, en-tête de segment, plage de points —
+     et les types de l'édition (`MultirideBoundsDraft`, `MultirideEditTarget`).
    - `MultirideMap.vue` : **4ᵉ instance Mapbox GL**, distincte des autres. Trace de
      fond (bleu, épaisseur 4), emprunts en trois couches (une par sens, pour que la
      référence — la plus épaisse — reste **sous** celles qui la recouvrent), bornes
      de la trace, popups, survol et cadrage. Chaque vue monte et détruit sa propre
      instance. La couche des bornes porte un **filtre explicite sur `kind`**
      (`start` / `end`) : Mapbox pose sinon un cercle à **chaque sommet** de la
-     trace, la source mêlant la LineString et ses deux Point.
+     trace, la source mêlant la LineString et ses deux Point. En édition, deux
+     **poignées** `Marker` draggables (verte = début, rouge = fin) s'accrochent aux
+     points de la trace via `algorithms/segmentBounds` ; le glissement publie un
+     brouillon, redessine le trait de l'emprunt et coupe le panoramique de la
+     carte.
    - `multirideMapLayers.ts` / `multirideMapFeatures.ts` : contrat de rendu
      (palette, épaisseurs, libellés) et construction des features — la portion
      complète d'un emprunt est découpée dans les points de la trace, le fichier ne
