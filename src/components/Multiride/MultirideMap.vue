@@ -22,6 +22,8 @@ import 'mapbox-gl/dist/mapbox-gl.css'
 import type { MultiridePassage } from '../../stores/multiride'
 import type { TracePoint } from '../../stores/traces'
 import { useSettingsStore } from '../../stores/settings'
+import { snapToPoint } from '../../algorithms/segmentBounds'
+import type { MultirideBoundsDraft, MultirideEditTarget } from './multirideFormat'
 import {
   MULTIRIDE_MAP_CENTER,
   MULTIRIDE_MAP_STYLE,
@@ -31,7 +33,7 @@ import {
   setPassageData,
   setTraceData,
 } from './multirideMapLayers'
-import { buildMultirideRender, segmentBounds } from './multirideMapFeatures'
+import { buildMultirideRender, passageCoords, segmentBounds } from './multirideMapFeatures'
 
 const props = defineProps<{
   /** Emprunts détectés, tous segments confondus. */
@@ -40,10 +42,16 @@ const props = defineProps<{
   tracePoints: TracePoint[]
   /** Segment mis en avant (`null` : aucun). */
   selectedSegment: number | null
+  /** Emprunt dont les bornes sont en cours d'édition (`null` : aucune édition). */
+  editing: MultirideEditTarget | null
 }>()
 
 const emit = defineEmits<{
   'select-segment': [segment: number]
+  /** Brouillon des bornes pendant un glissement (`null` : plus de brouillon). */
+  'draft-bounds': [draft: MultirideBoundsDraft | null]
+  /** Bornes relâchées : elles ont changé et demandent à être enregistrées. */
+  'commit-bounds': [draft: MultirideBoundsDraft]
 }>()
 
 const settingsStore = useSettingsStore()
@@ -63,6 +71,16 @@ let hoveredId: string | null = null
 /** Premier cadrage : la vue s'ouvre sur la trace entière, une seule fois. */
 let framed = false
 
+/** Poignées de l'emprunt en cours d'édition (`null` : aucune). */
+const startHandle = shallowRef<mapboxgl.Marker | null>(null)
+const endHandle = shallowRef<mapboxgl.Marker | null>(null)
+/** Brouillon des bornes, publié pendant un glissement. */
+const draft = ref<MultirideBoundsDraft | null>(null)
+/** Points projetés à l'écran : figés pour la durée d'un glissement. */
+let projectedTrace: mapboxgl.Point[] = []
+/** Un glissement de poignée est en cours. */
+let draggingHandle = false
+
 /** Exécute `fn` dès que la carte est prête, sinon met en file d'attente. */
 function whenMapReady(fn: () => void): void {
   if (mapReady.value && map.value) fn()
@@ -70,6 +88,22 @@ function whenMapReady(fn: () => void): void {
 }
 
 const placeholderVisible = computed(() => !hasMapboxKey.value)
+
+/**
+ * Emprunts tels que la carte les dessine : celui en cours d'édition est rendu
+ * avec les bornes du **brouillon**, pour que son trait suive les poignées sans
+ * attendre l'enregistrement.
+ */
+const displayedPassages = computed(() => {
+  const current = draft.value
+  const target = props.editing
+  if (!current || !target) return props.passages
+  return props.passages.map((passage) =>
+    passage.segment === target.segment && passage.passage === current.passage
+      ? { ...passage, pointEntree: current.startPoint, pointSortie: current.endPoint }
+      : passage,
+  )
+})
 
 // ─── Popups ───────────────────────────────────────────────────────────
 
@@ -92,6 +126,9 @@ function showPopupAt(e: mapboxgl.MapLayerMouseEvent): void {
 
 /** Clic sur un emprunt : popup, et sélection de son segment dans la liste. */
 function onPassageClick(e: mapboxgl.MapLayerMouseEvent): void {
+  // Pendant l'édition, la carte appartient aux poignées : un clic ne doit ni
+  // ouvrir un popup ni recadrer la vue sur un autre segment.
+  if (props.editing) return
   showPopupAt(e)
   const segment = e.features?.[0]?.properties?.segment
   if (typeof segment === 'number') emit('select-segment', segment)
@@ -99,7 +136,7 @@ function onPassageClick(e: mapboxgl.MapLayerMouseEvent): void {
 
 /** Survol d'un emprunt : épaississement, par l'état de feature. */
 function onPassageEnter(e: mapboxgl.MapLayerMouseEvent): void {
-  if (!map.value) return
+  if (props.editing || !map.value) return
   const feature = e.features?.[0]
   if (feature === undefined || feature.id === undefined) return
   if (hoveredId !== null && hoveredId !== feature.id) clearHover()
@@ -129,7 +166,7 @@ function render(fit = false): void {
     const instance = map.value
     if (!instance) return
 
-    const built = buildMultirideRender(props.passages, props.tracePoints)
+    const built = buildMultirideRender(displayedPassages.value, props.tracePoints)
     setTraceData(instance, built.trace, built.ends)
     setPassageData(instance, built.passages)
 
@@ -155,6 +192,184 @@ function frameOnSegment(segment: number): void {
     const coords = segmentBounds(props.passages, props.tracePoints, segment)
     if (coords) frameOn(coords)
   })
+}
+
+// ─── Édition des bornes ───────────────────────────────────────────────
+
+/** Emprunt en cours d'édition, tel qu'il est dans les données reçues. */
+function editedPassage(): MultiridePassage | null {
+  const target = props.editing
+  if (!target) return null
+  return (
+    props.passages.find(
+      (passage) =>
+        passage.segment === target.segment && passage.passage === target.passage,
+    ) ?? null
+  )
+}
+
+/** Point de trace d'un numéro de point (1-based), ou `null` hors trace. */
+function pointAtNumber(pointNumber: number): TracePoint | null {
+  if (pointNumber < 1 || pointNumber > props.tracePoints.length) return null
+  return props.tracePoints[pointNumber - 1]
+}
+
+/** Crée une poignée draggable, ancrée sur un point de la trace. */
+function createHandle(
+  role: 'start' | 'end',
+  pointNumber: number,
+): mapboxgl.Marker | null {
+  const instance = map.value
+  const point = pointAtNumber(pointNumber)
+  if (!instance || !point) return null
+
+  const element = document.createElement('div')
+  element.className = `mrl-bound-handle mrl-bound-handle--${role}`
+  element.title = role === 'start' ? "Début de l'emprunt" : "Fin de l'emprunt"
+
+  const marker = new mapboxgl.Marker({ element, draggable: true, anchor: 'center' })
+    .setLngLat([point.lon, point.lat])
+    .addTo(instance)
+
+  // Le panoramique de la carte écouterait le même geste : on le coupe dès
+  // l'appui, et on le rétablit au relâcher — y compris quand aucun glissement
+  // n'a eu lieu, auquel cas `dragend` ne viendrait jamais.
+  element.addEventListener('mousedown', () => {
+    instance.dragPan.disable()
+    window.addEventListener(
+      'mouseup',
+      () => {
+        if (map.value === instance) instance.dragPan.enable()
+      },
+      { once: true },
+    )
+  })
+
+  marker.on('dragstart', () => beginDrag())
+  marker.on('drag', () => onHandleDrag(role, marker))
+  marker.on('dragend', () => endDrag())
+  return marker
+}
+
+/** (Re)place les poignées de l'emprunt édité, sans les recréer. */
+function ensureHandles(): void {
+  if (draggingHandle) return
+  const passage = editedPassage()
+  if (!passage || !mapReady.value) {
+    removeHandles()
+    return
+  }
+
+  const startPoint = draft.value?.startPoint ?? passage.pointEntree
+  const endPoint = draft.value?.endPoint ?? passage.pointSortie
+  const start = pointAtNumber(startPoint)
+  const end = pointAtNumber(endPoint)
+  if (!start || !end) {
+    removeHandles()
+    return
+  }
+
+  if (!startHandle.value) startHandle.value = createHandle('start', startPoint)
+  else startHandle.value.setLngLat([start.lon, start.lat])
+  if (!endHandle.value) endHandle.value = createHandle('end', endPoint)
+  else endHandle.value.setLngLat([end.lon, end.lat])
+}
+
+/** Retire les poignées de la carte. */
+function removeHandles(): void {
+  startHandle.value?.remove()
+  startHandle.value = null
+  endHandle.value?.remove()
+  endHandle.value = null
+}
+
+/** Début d'un glissement : la trace est projetée une fois, le brouillon posé. */
+function beginDrag(): void {
+  const instance = map.value
+  const passage = editedPassage()
+  if (!instance || !passage) return
+
+  draggingHandle = true
+  // La carte ne se déplace pas pendant un glissement : projeter les points une
+  // fois suffit, et évite une reprojection à chaque mouvement.
+  projectedTrace = props.tracePoints.map((point) =>
+    instance.project([point.lon, point.lat]),
+  )
+  draft.value = {
+    passage: passage.passage,
+    startPoint: passage.pointEntree,
+    endPoint: passage.pointSortie,
+  }
+  emit('draft-bounds', draft.value)
+}
+
+/**
+ * Accroche la poignée glissée au point de trace le plus proche, puis borne
+ * l'ordre des deux bornes : deux points au moins les séparent toujours.
+ */
+function onHandleDrag(role: 'start' | 'end', marker: mapboxgl.Marker): void {
+  const instance = map.value
+  const current = draft.value
+  if (!instance || !draggingHandle || !current) return
+
+  const target = instance.project(marker.getLngLat())
+  const currentPoint = role === 'start' ? current.startPoint : current.endPoint
+  const snapped = snapToPoint(
+    projectedTrace,
+    { x: target.x, y: target.y },
+    { currentIndex: currentPoint - 1 },
+  )
+  if (snapped === null) return
+
+  const pointNumber = snapped + 1
+  const startPoint =
+    role === 'start'
+      ? Math.min(pointNumber, current.endPoint - 1)
+      : current.startPoint
+  const endPoint =
+    role === 'end' ? Math.max(pointNumber, current.startPoint + 1) : current.endPoint
+
+  const start = pointAtNumber(startPoint)
+  const end = pointAtNumber(endPoint)
+  if (!start || !end) return
+
+  draft.value = { passage: current.passage, startPoint, endPoint }
+  startHandle.value?.setLngLat([start.lon, start.lat])
+  endHandle.value?.setLngLat([end.lon, end.lat])
+  emit('draft-bounds', draft.value)
+}
+
+/** Relâchement : les bornes changées partent à l'enregistrement, sinon retour. */
+function endDrag(): void {
+  if (!draggingHandle) return
+  draggingHandle = false
+  projectedTrace = []
+
+  const passage = editedPassage()
+  const current = draft.value
+  if (!passage || !current) {
+    resetDraft()
+    return
+  }
+
+  const changed =
+    current.startPoint !== passage.pointEntree ||
+    current.endPoint !== passage.pointSortie
+  if (!changed) {
+    resetDraft()
+    return
+  }
+
+  // Le brouillon reste affiché jusqu'à l'arrivée de l'état enregistré : les
+  // poignées ne sautent pas en arrière pendant l'aller-retour avec Rust.
+  emit('commit-bounds', current)
+}
+
+/** Abandonne le brouillon et replace les poignées sur l'état enregistré. */
+function resetDraft(): void {
+  draft.value = null
+  emit('draft-bounds', null)
+  ensureHandles()
 }
 
 // ─── Cycle de vie de la carte ─────────────────────────────────────────
@@ -192,6 +407,8 @@ async function initializeMap(token: string): Promise<void> {
       onEnter: onPassageEnter,
       onLeave: onPassageLeave,
     })
+    // Une édition ouverte avant le chargement de la carte retrouve ses poignées.
+    ensureHandles()
 
     const queue = readyQueue.splice(0)
     for (const fn of queue) {
@@ -209,6 +426,10 @@ function destroyMap(): void {
     currentPopup.remove()
     currentPopup = null
   }
+  removeHandles()
+  draft.value = null
+  draggingHandle = false
+  projectedTrace = []
   hoveredId = null
   framed = false
   if (map.value) {
@@ -251,9 +472,36 @@ onUnmounted(() => {
   destroyMap()
 })
 
-// Réactivité : les données reçues sont repoussées dans les sources.
+// Réactivité : les données reçues sont repoussées dans les sources. Les emprunts
+// passent par le rendu affiché, qui porte le brouillon de l'édition en cours.
 watch(() => props.tracePoints, () => render(true))
-watch(() => props.passages, () => render(!framed))
+watch(displayedPassages, () => render(!framed))
+
+// Entrée en édition ou changement d'emprunt édité : les poignées suivent, la
+// carte se cadre sur l'emprunt, et tout disparaît dès que l'édition se referme.
+watch(
+  () => [props.editing?.segment ?? null, props.editing?.passage ?? null],
+  () => {
+    draft.value = null
+    removeHandles()
+    whenMapReady(() => {
+      ensureHandles()
+      const passage = editedPassage()
+      if (passage) frameOn(passageCoords(passage, props.tracePoints))
+    })
+  },
+)
+
+// État enregistré : le brouillon a fait son office, les poignées se replacent
+// sur les bornes que la commande a retenues.
+watch(
+  () => props.passages,
+  () => {
+    if (draggingHandle) return
+    draft.value = null
+    ensureHandles()
+  },
+)
 
 // Le suivi d'un segment cadre la carte sur son étendue — c'est aussi ce que
 // produit un clic sur un emprunt, qui remonte la sélection au parent.
@@ -328,5 +576,31 @@ watch(
 :deep(.mrl-popup) {
   font-size: 12px;
   line-height: 1.5;
+}
+
+/* Poignées d'édition des bornes : créées en DOM brut, elles échappent aux
+   styles scopés — `:deep` les atteint par le conteneur de carte. */
+:deep(.mrl-bound-handle) {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid #0d0f12;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.45),
+    0 4px 14px rgba(0, 0, 0, 0.5);
+  cursor: grab;
+}
+
+:deep(.mrl-bound-handle:active) {
+  cursor: grabbing;
+}
+
+:deep(.mrl-bound-handle--start) {
+  background: #4caf50;
+}
+
+:deep(.mrl-bound-handle--end) {
+  background: #f44336;
 }
 </style>

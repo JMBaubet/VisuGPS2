@@ -11,12 +11,38 @@
 
 import type { MultiridePassage } from '../../stores/multiride'
 
+/**
+ * Bornes d'un emprunt en cours d'édition.
+ *
+ * Des numéros de points de trace (1-based) : c'est la forme même du contrat de
+ * fichier, et celle que la commande d'édition attend. Le brouillon ne porte que
+ * ce que l'utilisateur a désigné ; kilomètres et coordonnées sont recalculés
+ * côté Rust.
+ */
+export interface MultirideBoundsDraft {
+  /** Numéro de l'emprunt édité dans son segment. */
+  passage: number
+  startPoint: number
+  endPoint: number
+}
+
+/** Emprunt dont les bornes sont en cours d'édition. */
+export interface MultirideEditTarget {
+  segment: number
+  passage: number
+}
+
 /** Une position ou une longueur en kilomètres : « 11,07 km ». */
 export function formatKm(km: number): string {
   return `${km.toLocaleString('fr-FR', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })} km`
+}
+
+/** Une plage de points de trace : « n°120 → n°340 ». */
+export function formatPointRange(startPoint: number, endPoint: number): string {
+  return `n°${startPoint} → n°${endPoint}`
 }
 
 /** Le début d'un emprunt : « début 51,37 km ». */

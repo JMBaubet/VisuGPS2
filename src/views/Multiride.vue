@@ -35,7 +35,10 @@
             :passages="multirideStore.passages"
             :trace-points="tracePoints"
             :selected-segment="multirideStore.selectedSegment"
+            :editing="editing"
             @select-segment="multirideStore.selectSegment"
+            @draft-bounds="onBoundsDraft"
+            @commit-bounds="commitBounds"
           />
           <v-progress-circular
             v-else
@@ -46,11 +49,18 @@
           />
 
           <!-- Fenêtre d'action du segment sélectionné : les gestes du module,
-               comme le panneau d'action de la vue Audit. -->
+               comme le panneau d'action de la vue Audit. Elle bascule en
+               sélecteur d'emprunt quand l'édition des bornes est ouverte. -->
           <MultirideActionPanel
             v-if="multirideStore.selectedSegment !== null"
             :segment="multirideStore.selectedSegment"
-            @close="multirideStore.selectSegment(null)"
+            :editing-passage="editing?.passage ?? null"
+            :draft="boundsDraft"
+            :trace-points="tracePoints"
+            @close="closePanel"
+            @edit-start="openBoundsEdit"
+            @edit-select="openBoundsEdit"
+            @edit-stop="stopBoundsEdit"
           />
         </div>
       </v-main>
@@ -85,8 +95,14 @@
  * sont synchronisés par le store : la sélection d'un segment y est publiée, le
  * panneau la met en avant et la carte cadre son étendue. Le clic sur un segment
  * — dans la liste ou sur la carte — ouvre en outre la **fenêtre d'action** du
- * segment, où se prennent les trois gestes du module : fusion, faux positif,
- * annulation de l'ajustement en cours.
+ * segment, où se prennent les gestes du module : approbation, fusion, faux
+ * positif, annulation — et l'**édition des bornes** d'un emprunt, qui déplace
+ * ses extrémités par deux poignées accrochées aux points de la trace.
+ *
+ * L'état d'édition (`editing`, `boundsDraft`) est local à cette vue : la fenêtre
+ * d'action le reçoit en props, la carte en affiche les poignées et publie le
+ * brouillon, et la vue enregistre le geste au relâchement. Aucun de ces états
+ * n'appartient au fichier tant que la commande n'a pas écrit.
  *
  * Le `traceId` arrive par la query de la route (`/multiride?traceId=…`), posée
  * par le bouton Éditer de l'accueil ou par le garde-fou d'EditionCamera. À la
@@ -103,6 +119,10 @@ import MultirideToolbar from '../components/Multiride/MultirideToolbar.vue'
 import MultirideMap from '../components/Multiride/MultirideMap.vue'
 import MultirideSegmentsPanel from '../components/Multiride/MultirideSegmentsPanel.vue'
 import MultirideActionPanel from '../components/Multiride/MultirideActionPanel.vue'
+import type {
+  MultirideBoundsDraft,
+  MultirideEditTarget,
+} from '../components/Multiride/multirideFormat'
 import ConfirmExitDialog from '../components/Multiride/dialogs/ConfirmExitDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 
@@ -116,6 +136,15 @@ const ui = useUiStore()
 
 /** Confirmation de sortie lorsque la barrière est encore levée. */
 const dialogExitOpen = ref(false)
+/** Emprunt dont les bornes sont en cours d'édition (`null` : aucune édition). */
+const editing = ref<MultirideEditTarget | null>(null)
+/** Brouillon publié par la carte pendant un glissement de poignée. */
+const boundsDraft = ref<MultirideBoundsDraft | null>(null)
+/**
+ * File des enregistrements de bornes : deux relâchements rapprochés ne doivent
+ * pas croiser leurs écritures — le fichier refléterait sinon un geste ancien.
+ */
+let boundsCommitQueue: Promise<void> = Promise.resolve()
 /** Points de la trace, pour le tracé de fond et le découpage des emprunts. */
 const tracePoints = ref<TracePoint[]>([])
 /**
@@ -238,6 +267,69 @@ function onExitConfirmed() {
   router.push({ name: 'accueil' })
 }
 
+/**
+ * Ouvre ou déplace l'édition des bornes sur un emprunt du segment sélectionné.
+ *
+ * L'état d'édition vit dans la vue — la carte et la fenêtre le partagent — et
+ * non dans le store : c'est un mode d'interface, pas une donnée de la détection.
+ */
+function openBoundsEdit(passage: number): void {
+  const segment = multirideStore.selectedSegment
+  if (segment === null) return
+  editing.value = { segment, passage }
+  boundsDraft.value = null
+}
+
+/** Referme l'édition des bornes et abandonne le brouillon. */
+function stopBoundsEdit(): void {
+  editing.value = null
+  boundsDraft.value = null
+}
+
+/** Brouillon de la carte : la fenêtre d'action le restitue en direct. */
+function onBoundsDraft(draft: MultirideBoundsDraft | null): void {
+  boundsDraft.value = draft
+}
+
+/**
+ * Enregistre les bornes relâchées ; la carte se replace ensuite sur l'état
+ * retenu par la commande.
+ *
+ * Les enregistrements sont **sérialisés** : deux relâchements rapprochés
+ * enverraient sinon des états concurrents, et le dernier écrit ne serait pas
+ * forcément le dernier geste. L'échec referme l'édition : le brouillon n'a plus
+ * cours, et l'état enregistré est resté celui d'avant le geste — le laisser
+ * affiché ferait croire à une édition appliquée.
+ */
+async function commitBounds(draft: MultirideBoundsDraft): Promise<void> {
+  const target = editing.value
+  if (!target) return
+  boundsCommitQueue = boundsCommitQueue.then(async () => {
+    try {
+      await multirideStore.setPassageBounds(
+        target.segment,
+        draft.passage,
+        draft.startPoint,
+        draft.endPoint,
+      )
+      // Un glissement a pu commencer entre-temps : son brouillon fait foi.
+      if (boundsDraft.value === draft) boundsDraft.value = null
+    } catch (error) {
+      const msg =
+        typeof error === 'string' ? error : "Échec de l'enregistrement des bornes."
+      ui.showError(msg)
+      stopBoundsEdit()
+    }
+  })
+  await boundsCommitQueue
+}
+
+/** Ferme la fenêtre d'action : l'édition en cours tombe avec elle. */
+function closePanel(): void {
+  stopBoundsEdit()
+  multirideStore.selectSegment(null)
+}
+
 onMounted(async () => {
   // Garde-fou : sans trace en query, la vue n'a rien à analyser.
   if (!traceId.value) {
@@ -318,6 +410,15 @@ watch(
   (locked) => {
     if (locked) appStore.isSettingsDrawerOpen = false
   },
+)
+
+/**
+ * La sélection d'un autre segment referme l'édition des bornes : les poignées
+ * portent sur un emprunt précis, et la fenêtre change de sujet.
+ */
+watch(
+  () => multirideStore.selectedSegment,
+  () => stopBoundsEdit(),
 )
 </script>
 
