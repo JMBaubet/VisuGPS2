@@ -1161,10 +1161,13 @@ fn rebuild(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
-    // Contraintes du prototype : pas de chevauchement, longueur minimale de
-    // 100 m après résolution.
+    // Contraintes du prototype : bornes dans la trace, pas de chevauchement,
+    // longueur minimale de 100 m après résolution.
+    let total_km = prepared.total_dist_raw / 1000.0;
     let mut previous_end_km = f64::NEG_INFINITY;
     for climb in &mut sorted {
+        climb.start_km = climb.start_km.clamp(0.0, total_km);
+        climb.end_km = climb.end_km.clamp(0.0, total_km);
         if climb.start_km < previous_end_km {
             climb.start_km = previous_end_km + 0.001;
         }
@@ -1211,10 +1214,15 @@ fn rebuild(
 
     let mut out_climbs = Vec::with_capacity(resolved.len());
     for (climb, start_idx, end_idx) in resolved {
-        let length = prepared.dist[end_idx] - prepared.dist[start_idx];
+        // Les bornes **demandées** font foi : elles peuvent tomber entre deux
+        // échantillons de l'analyse (50 m) — le front les accroche aux points de
+        // la trace, bien plus fins. Les métriques, elles, se lisent sur les
+        // échantillons encadrants : c'est la grille sur laquelle la pente et le
+        // D+ sont calculés, et non une propriété de la borne.
+        let length_m = ((climb.end_km - climb.start_km) * 1000.0).max(0.0);
         let d_plus = d_plus_range(&display_ele, start_idx, end_idx);
-        let avg_slope = if length > 0.0 {
-            d_plus / length * 100.0
+        let avg_slope = if length_m > 0.0 {
+            d_plus / length_m * 100.0
         } else {
             0.0
         };
@@ -1227,7 +1235,9 @@ fn rebuild(
                 if part_start >= part_end {
                     continue;
                 }
-                let part_length = prepared.dist[part_end] - prepared.dist[part_start];
+                // Même règle que l'enveloppe : bornes demandées, métriques sur
+                // les échantillons encadrants.
+                let part_length = ((part.end_km - part.start_km) * 1000.0).max(0.0);
                 let part_d_plus = d_plus_range(&display_ele, part_start, part_end);
                 let part_avg = if part_length > 0.0 {
                     part_d_plus / part_length * 100.0
@@ -1236,14 +1246,14 @@ fn rebuild(
                 };
                 out.push(AltimetrieMergedPart {
                     part_index: out.len(),
-                    start_km: round_to(prepared.dist[part_start] / 1000.0, 4),
-                    end_km: round_to(prepared.dist[part_end] / 1000.0, 4),
+                    start_km: round_to(part.start_km, 4),
+                    end_km: round_to(part.end_km, 4),
                     start_progress: round_to(
-                        prepared.dist[part_start] / prepared.total_dist_raw,
+                        part.start_km * 1000.0 / prepared.total_dist_raw,
                         5,
                     ),
                     end_progress: round_to(
-                        prepared.dist[part_end] / prepared.total_dist_raw,
+                        part.end_km * 1000.0 / prepared.total_dist_raw,
                         5,
                     ),
                     d_plus_m: part_d_plus.round(),
@@ -1270,10 +1280,16 @@ fn rebuild(
         out_climbs.push(AltimetrieClimb {
             id: climb.id,
             index: 0,
-            start_km: round_to(prepared.dist[start_idx] / 1000.0, 4),
-            end_km: round_to(prepared.dist[end_idx] / 1000.0, 4),
-            start_progress: round_to(prepared.dist[start_idx] / prepared.total_dist_raw, 5),
-            end_progress: round_to(prepared.dist[end_idx] / prepared.total_dist_raw, 5),
+            // Les bornes **demandées** — celles que l'utilisateur a placées —
+            // sont conservées telles quelles ; les métriques ci-dessous sont
+            // lues sur les échantillons encadrants.
+            start_km: round_to(climb.start_km, 4),
+            end_km: round_to(climb.end_km, 4),
+            start_progress: round_to(
+                climb.start_km * 1000.0 / prepared.total_dist_raw,
+                5,
+            ),
+            end_progress: round_to(climb.end_km * 1000.0 / prepared.total_dist_raw, 5),
             d_plus_m: d_plus.round(),
             avg_slope_pct: round_to(avg_slope, 2),
             alt_start_m: round_to(display_ele[start_idx], 1),
