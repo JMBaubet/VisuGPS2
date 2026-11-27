@@ -2,7 +2,13 @@
  * Helpers purs de manipulation des montées.
  *
  * - `constrainClimbBound` applique les contraintes de déplacement du prototype :
- *   pas de chevauchement (1 m entre montées) et longueur minimale de 50 m.
+ *   pas de chevauchement (1 m entre montées) et longueur minimale de 50 m. Une
+ *   montée **fusionnée** est bornée en outre par ses sous-montées : l'enveloppe
+ *   ne peut pas empiéter sur la première ni sur la dernière.
+ * - `withClimbEnvelope` fait suivre l'enveloppe aux sous-montées d'une montée
+ *   fusionnée, qui ne sont que son union.
+ * - `nearestProfileKm` accroche une borne aux **points du profil** — la base
+ *   kilométrique du module.
  * - `climbToEdit` projette l'état persisté vers la forme envoyée à
  *   `altimetrie_preview` / `altimetrie_save` ; le backend recalcule toutes les
  *   métriques et ne fait jamais confiance aux valeurs dérivées.
@@ -28,6 +34,10 @@ export const MIN_CLIMB_LENGTH_KM = 0.05
  * `startKm`** ; ses voisines immédiates bornent le déplacement. Une borne de
  * vallée ne peut pas dépasser le sommet moins 50 m ; une borne de sommet ne
  * peut pas précéder la vallée plus 50 m.
+ *
+ * Pour une montée **fusionnée**, l'enveloppe ne peut pas non plus dépasser la
+ * première sous-montée (vallée) ni précéder la dernière (sommet) : c'est leur
+ * union, et l'enveloppe ne doit pas la contredire.
  */
 export function constrainClimbBound(
   climbs: AltimetrieClimb[],
@@ -47,9 +57,48 @@ export function constrainClimbBound(
   const maxKm = next ? next.startKm - MIN_GAP_KM : totalKm
 
   if (handle === 'valley') {
-    return Math.max(minKm, Math.min(climb.endKm - MIN_CLIMB_LENGTH_KM, km))
+    const firstPart = climb.mergedParts?.[0] ?? null
+    const limit = Math.min(
+      climb.endKm - MIN_CLIMB_LENGTH_KM,
+      firstPart ? firstPart.endKm - MIN_CLIMB_LENGTH_KM : Infinity,
+    )
+    return Math.max(minKm, Math.min(limit, km))
   }
-  return Math.max(climb.startKm + MIN_CLIMB_LENGTH_KM, Math.min(maxKm, km))
+
+  const parts = climb.mergedParts
+  const lastPart = parts && parts.length > 0 ? parts[parts.length - 1] : null
+  const limit = Math.max(
+    climb.startKm + MIN_CLIMB_LENGTH_KM,
+    lastPart ? lastPart.startKm + MIN_CLIMB_LENGTH_KM : -Infinity,
+  )
+  return Math.max(limit, Math.min(maxKm, km))
+}
+
+/**
+ * Applique une enveloppe à une montée ; pour une montée **fusionnée**, la
+ * première sous-montée suit la vallée et la dernière suit le sommet.
+ *
+ * Une sous-montée ne peut pas, en principe, dépasser l'enveloppe : c'est la
+ * contrainte de déplacement qui le garantit. Cette fonction rend l'égalité
+ * explicite — sans elle, déplacer l'enveloppe laisserait les sous-montées à
+ * leur place, et le fichier enregistrerait un état contradictoire.
+ */
+export function withClimbEnvelope(
+  climb: AltimetrieClimb,
+  startKm: number,
+  endKm: number,
+): AltimetrieClimb {
+  const parts = climb.mergedParts
+  if (!climb.isMerged || !parts || parts.length === 0) return climb
+  const lastIndex = parts.length - 1
+  return {
+    ...climb,
+    mergedParts: parts.map((part, index) => {
+      if (index === 0) return { ...part, startKm }
+      if (index === lastIndex) return { ...part, endKm }
+      return part
+    }),
+  }
 }
 
 /**
@@ -84,7 +133,7 @@ export function applyClimbBounds(
   const totalM = totalDistanceM > 0 ? totalDistanceM : last.d
 
   return {
-    ...climb,
+    ...withClimbEnvelope(climb, start, end),
     startKm: round(start, 4),
     endKm: round(end, 4),
     startProgress: round(startM / totalM, 5),
@@ -94,6 +143,55 @@ export function applyClimbBounds(
     altStartM: round(elevationAt(profile, startM), 1),
     altEndM: round(elevationAt(profile, endM), 1),
   }
+}
+
+/**
+ * Distance du profil la plus proche d'une distance demandée, bornée à
+ * `[minKm, maxKm]`.
+ *
+ * C'est l'accrochage « au point » des montées : la borne retenue est toujours un
+ * échantillon du profil, donc la base exacte du D+ et des pentes. La plage est
+ * celle des contraintes de déplacement — l'accrochage ne doit pas les franchir.
+ * Sans échantillon dans la plage, la valeur demandée est rendue telle quelle.
+ */
+export function nearestProfileKm(
+  profile: AltimetrieProfilePoint[],
+  km: number,
+  minKm = 0,
+  maxKm = Number.POSITIVE_INFINITY,
+): number {
+  const count = profile.length
+  if (count === 0) return km
+
+  const targetM = km * 1000
+  const floorM = Math.max(minKm * 1000, profile[0].d)
+  const ceilM = Math.min(maxKm * 1000, profile[count - 1].d)
+  if (ceilM < floorM) return km
+
+  // Indices des échantillons contenus dans la plage.
+  const first = lowerBound(profile, floorM)
+  if (first >= count || profile[first].d > ceilM) return km
+  const afterCeil = lowerBound(profile, ceilM)
+  let last = afterCeil < count && profile[afterCeil].d <= ceilM ? afterCeil : afterCeil - 1
+  if (last < first) return km
+
+  // Candidats : l'échantillon immédiatement sous la cible et celui
+  // immédiatement au-dessus, chacun ramené dans la plage.
+  const above = lowerBound(profile, targetM)
+  const belowIndex = Math.max(first, Math.min(last, above - 1))
+  const aboveIndex = Math.max(first, Math.min(last, above))
+  const candidates = belowIndex === aboveIndex ? [belowIndex] : [belowIndex, aboveIndex]
+
+  let best = candidates[0]
+  for (const index of candidates) {
+    if (
+      Math.abs(profile[index].d - targetM) <
+      Math.abs(profile[best].d - targetM)
+    ) {
+      best = index
+    }
+  }
+  return profile[best].d / 1000
 }
 
 /** Métriques du segment minimal contenant une distance. */
@@ -255,5 +353,6 @@ export function climbToEdit(climb: AltimetrieClimb): AltimetrieClimbEdit {
         endKm: part.endKm,
       })) ?? null,
     fallback: climb.fallback,
+    valide: climb.valide,
   }
 }

@@ -82,6 +82,8 @@ export interface AltimetrieClimb {
   altEndM: number
   mergedCount: number
   fallback: boolean
+  /** L'élément a été examiné et accepté (marqueur d'avancement, et gel des bornes). */
+  valide: boolean
   isMerged: boolean
   isSeparated: boolean
   groupId?: number | null
@@ -134,6 +136,8 @@ export interface AltimetrieClimbEdit {
   groupId: number | null
   mergedParts: AltimetrieMergedPartEdit[] | null
   fallback: boolean
+  /** Le marqueur d'examen, recopié tel quel par la reconstruction côté Rust. */
+  valide: boolean
 }
 
 /** Bornes d'une montée en cours de glissement, avant validation backend. */
@@ -471,6 +475,8 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       groupId,
       mergedParts: null,
       fallback: false,
+      // Une séparation crée des éléments neufs : à examiner.
+      valide: false,
     }))
 
     const edits = current.climbs
@@ -517,6 +523,8 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
         endKm: member.endKm,
       })),
       fallback: false,
+      // Une fusion crée un élément neuf : à examiner.
+      valide: false,
     }
 
     const edits = current.climbs
@@ -547,6 +555,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       groupId: null,
       mergedParts: null,
       fallback: false,
+      valide: false,
     }
 
     const edits = current.climbs.map(climbToEdit)

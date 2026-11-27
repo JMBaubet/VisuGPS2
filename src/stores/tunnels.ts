@@ -68,6 +68,8 @@ export interface Tunnel {
   maxDistanceM?: number | null
   maxAngleDiffDeg?: number | null
   groupId?: string | null
+  /** L'élément a été examiné et accepté (marqueur d'avancement, et gel des bornes). */
+  valide: boolean
 }
 
 export interface TunnelFile {
@@ -410,6 +412,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       lengthM: Math.round((end - start) * 1000 * 10) / 10,
       detectionMethod: 'manual',
       groupId: null,
+      valide: false,
     }
     file.value = {
       ...file.value,

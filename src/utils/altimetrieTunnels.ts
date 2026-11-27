@@ -3,6 +3,9 @@
  *
  * - dérivation des groupes fusionnés (tronçons disjoints partageant un
  *   `groupId`) ;
+ * - enveloppe d'un groupe : le premier tronçon porte l'entrée, le dernier la
+ *   sortie — c'est ce que l'édition déplace, les tronçons internes restant en
+ *   place ;
  * - contraintes de déplacement des bornes, alignées sur celles des montées ;
  * - seuils d'affichage court/long, partagés par la carte de circuit, le widget
  *   de profil et le mini-profil.
@@ -96,8 +99,42 @@ export function groupTunnels(tunnels: Tunnel[]): TunnelGroup[] {
 }
 
 /**
+ * Enveloppe d'un ensemble de tronçons — tunnel isolé ou groupe fusionné :
+ * le tronçon qui commence le plus tôt porte l'entrée, celui qui finit le plus
+ * tard la sortie.
+ */
+export interface TunnelEnvelope {
+  startKm: number
+  endKm: number
+  entranceTunnelId: string
+  exitTunnelId: string
+}
+
+/** Enveloppe d'une sélection de tronçons (`null` si la sélection est vide). */
+export function tunnelEnvelope(tunnels: Tunnel[]): TunnelEnvelope | null {
+  if (tunnels.length === 0) return null
+
+  let entrance = tunnels[0]
+  let exit = tunnels[0]
+  for (const tunnel of tunnels) {
+    if (tunnel.startKm < entrance.startKm) entrance = tunnel
+    if (tunnel.endKm > exit.endKm) exit = tunnel
+  }
+  return {
+    startKm: entrance.startKm,
+    endKm: exit.endKm,
+    entranceTunnelId: entrance.id,
+    exitTunnelId: exit.id,
+  }
+}
+
+/**
  * Contraint une borne de tunnel entre ses voisins : 1 m d'écart et 10 m de
  * longueur minimale, comme pour les montées.
+ *
+ * Pour un **groupe fusionné**, les bornes éditées sont celles du premier et du
+ * dernier tronçon : leurs voisins dans la liste globale sont alors les tunnels
+ * qui précèdent et suivent le groupe, et la contrainte vaut telle quelle.
  */
 export function constrainTunnelBound(
   tunnel: Tunnel,
