@@ -84,15 +84,19 @@ const deleteKind = computed<CorrectionKind>(() =>
  * Bornes de la plage de suppression.
  *
  * La source est le store, partagée avec la carte : les curseurs du panneau et
- * les poignées de la carte désignent la même plage.
+ * les poignées de la carte désignent la même plage. Les deux curseurs
+ * **restent** dans la trace ; seuls les points entre eux sont supprimés.
  */
 const delRange = computed<[number, number]>(
   () => auditStore.deleteRange ?? [zoneStart.value, zoneEnd.value],
 )
 
-/** Suppression impossible : une boucle sans point supprimable entre les curseurs. */
+/**
+ * Suppression impossible : les curseurs sont collés, il n'y a aucun point entre
+ * eux. Vrai pour l'aller-retour comme pour la boucle.
+ */
 const deleteBlocked = computed(
-  () => deleteKind.value === 'rp' && delRange.value[1] - delRange.value[0] < 2,
+  () => delRange.value[1] - delRange.value[0] < 2,
 )
 
 /** Titre : « label · pts s → e » (à traiter) ou label seul (corrigée). */
@@ -103,11 +107,14 @@ const title = computed(() => {
   return `${f.label} · pts ${part.s + 1} → ${part.e + 1}`
 })
 
-/** Note d'aide de la vue de suppression, selon le modèle AR ou RP. */
+/**
+ * Note d'aide de la vue de suppression.
+ *
+ * Les deux curseurs sont conservés : quelle que soit l'anomalie, la plage
+ * supprimée est l'intérieur de la plage réglée.
+ */
 const deleteNote = computed(() =>
-  props.finding.kind === 'rp'
-    ? "Les poignées de début (verte) et de fin (rouge) épargnent : les points bleus seront conservés, les points gris supprimés. Le tracé gris suit la partie supprimée, le vecteur jaune la relie de bout en bout. Elles peuvent déborder l'emprise, jusqu'aux anomalies voisines sans les mordre."
-    : "Les points grisés et le tracé gris seront supprimés, les points bleus conservés ; le vecteur jaune relie le premier et le dernier point supprimés. Les poignées de début (verte) et de fin (rouge) peuvent déborder l'emprise, jusqu'aux anomalies voisines.",
+  "Les poignées de début (verte) et de fin (rouge) sont conservées dans la trace : seuls les points entre elles seront supprimés. Les points bleus restent, les points gris disparaissent, le tracé gris suit la partie supprimée et le vecteur jaune la relie de bout en bout. Elles peuvent déborder l'emprise, jusqu'aux anomalies voisines sans les mordre.",
 )
 
 /** Note de la vue d'annulation, selon le type de correction. */
@@ -165,7 +172,7 @@ onUnmounted(() => {
 async function openDeleteSel(): Promise<void> {
   const f = props.finding
   if (f.status !== 'pending') return
-  if (f.kind === 'rp' && zoneEnd.value - zoneStart.value < 2) {
+  if (zoneEnd.value - zoneStart.value < 2) {
     ui.showError('Emprise trop courte pour une suppression de points.')
     return
   }
@@ -211,15 +218,16 @@ async function refreshPreview(): Promise<void> {
 /**
  * Validation : applique la suppression et ferme le panneau.
  *
- * Les curseurs d'une boucle **épargnent** : la plage envoyée au backend est
- * celle réellement supprimée, l'intérieur (`début+1 … fin−1`). Sans quoi
- * l'aperçu et le résultat différeraient de deux points.
+ * Les deux curseurs **restent** dans la trace, quel que soit le type
+ * d'anomalie : la plage envoyée au backend est l'intérieur de la plage réglée
+ * (`début+1 … fin−1`). Sans quoi l'aperçu et le résultat différeraient de deux
+ * points.
  */
 async function doDelete(): Promise<void> {
   const f = props.finding
   const [start, end] = delRange.value
-  const ds = f.kind === 'rp' ? start + 1 : start
-  const de = f.kind === 'rp' ? end - 1 : end
+  const ds = start + 1
+  const de = end - 1
   try {
     await auditStore.applyDelete(f.id, ds, de)
     emit('close')

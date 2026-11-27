@@ -5,11 +5,12 @@
 //! recalculé à chaque mouvement de curseur, comme `delUpdate` / `rpDelUpdate`
 //! dans le HTML de référence.
 //!
-//! Deux modèles cohabitent :
-//! - **AR** (emprise courte) : la plage `[start..=end]` est supprimée, le reste
-//!   est conservé ;
-//! - **RP** (emprise longue) : tout l'intérieur est supprimé, les curseurs
-//!   **épargnent** — la plage réellement supprimée est `[début+1 .. fin−1]`.
+//! Deux modèles cohabitent, avec la même règle de plage : les deux curseurs
+//! **restent** dans la trace, seule la plage strictement entre eux
+//! (`[début+1 .. fin−1]`) est supprimée.
+//! - **AR** (emprise courte) : pas d'ancre de routage ni d'étiquette de point ;
+//! - **RP** (emprise longue) : ancres de routage de la boucle et étiquettes des
+//!   points conservés.
 //!
 //! La plage réglée peut **dépasser l'emprise** de l'anomalie (correction
 //! étendue) : les bornes ne sont donc clampées qu'à la trace, et les points
@@ -114,6 +115,9 @@ pub fn delete_preview(
 }
 
 /// Aperçu d'une suppression AR (portage de `delUpdate`).
+///
+/// Comme pour la boucle, les deux curseurs **restent** dans la trace : seule la
+/// plage strictement comprise entre eux est supprimée.
 fn preview_ar(
     points: &[AuditPoint],
     s0: usize,
@@ -142,17 +146,18 @@ fn preview_ar(
     for i in from..=to {
         styles.push(PreviewPointStyle {
             index: i,
-            kept: i < start || i > end,
+            // Les curseurs eux-mêmes sont conservés.
+            kept: i <= start || i >= end,
             is_anchor: false,
         });
     }
 
-    // Tronçons bleus des points conservés **dans l'emprise** : chacun est une
-    // polyligne à part, sans corde de l'un à l'autre.
+    // Tronçons bleus des points conservés **dans l'emprise**, curseurs compris :
+    // chacun est une polyligne à part, sans corde de l'un à l'autre.
     let mut join: Vec<Vec<LatLon>> = Vec::new();
     if start > s0 {
         let mut seg: Vec<LatLon> = Vec::new();
-        for i in s0..start {
+        for i in s0..=start {
             push_point(&mut seg, points, i);
         }
         if seg.len() >= 2 {
@@ -161,7 +166,7 @@ fn preview_ar(
     }
     if end < e0 {
         let mut seg: Vec<LatLon> = Vec::new();
-        for i in end + 1..=e0 {
+        for i in end..=e0 {
             push_point(&mut seg, points, i);
         }
         if seg.len() >= 2 {
@@ -169,17 +174,19 @@ fn preview_ar(
         }
     }
 
-    // Trace grise de la plage supprimée, le long de la trace.
+    // Trace grise des points strictement entre les curseurs.
     let mut removed: Vec<LatLon> = Vec::new();
-    for i in start..=end {
-        push_point(&mut removed, points, i);
+    if start + 1 <= end.saturating_sub(1) {
+        for i in start + 1..=end - 1 {
+            push_point(&mut removed, points, i);
+        }
     }
     if removed.len() < 2 {
         removed.clear();
     }
 
     // Vecteur jaune : du premier au dernier point supprimé.
-    let vector = straight_vector(points, start, end);
+    let vector = straight_vector(points, start + 1, end.saturating_sub(1));
 
     // Repères posés sur les **bornes réglées** : ils coïncident avec les
     // curseurs du panneau et servent de poignées sur la carte.

@@ -27,14 +27,12 @@ export interface CorrectionDomain {
 /**
  * Écart minimal entre les deux bornes, selon la correction.
  *
- * - AR : la plage supprimée peut être un seul point (`start === end`) ;
- * - RP : les curseurs **épargnent**, il faut au moins un point supprimé entre
- *   eux (`fin >= début + 2`) ;
+ * - suppression (AR comme RP) : les deux curseurs sont **conservés**, il faut
+ *   au moins un point supprimé entre eux (`fin >= début + 2`) ;
  * - routage : deux ancres distinctes.
  */
 function minimumSpan(kind: CorrectionKind): number {
-  if (kind === 'rp') return 2
-  return kind === 'route' ? 1 : 0
+  return kind === 'route' ? 1 : 2
 }
 
 /**

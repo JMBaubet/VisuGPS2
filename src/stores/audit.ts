@@ -480,11 +480,12 @@ export const useAuditStore = defineStore('audit', () => {
   }
 
   /**
-   * Calcule l'aperçu d'une suppression sur `[start..=end]`.
+   * Calcule l'aperçu d'une suppression entre les deux curseurs `[start..=end]`.
    *
-   * Sans effet sur la trace de travail : l'aperçu ne fait que **montrer** ce que
-   * la validation produira. Recalculé à chaque mouvement de curseur, à l'image
-   * de `delUpdate` / `rpDelUpdate` du HTML de référence.
+   * Les curseurs **restent** dans la trace : la plage supprimée est l'intérieur,
+   * `[start+1 .. end−1]`. Sans effet sur la trace de travail : l'aperçu ne fait
+   * que **montrer** ce que la validation produira. Recalculé à chaque mouvement
+   * de curseur, à l'image de `delUpdate` / `rpDelUpdate` du HTML de référence.
    */
   async function previewDelete(start: number, end: number): Promise<void> {
     const finding = selectedFinding.value
