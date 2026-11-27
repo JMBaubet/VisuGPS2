@@ -29,6 +29,7 @@ pub mod adjustments;
 pub mod commands;
 pub mod detection;
 pub mod direction;
+pub mod editing;
 pub mod file;
 pub mod projection;
 pub mod resample;

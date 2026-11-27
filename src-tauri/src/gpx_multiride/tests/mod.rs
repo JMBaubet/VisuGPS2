@@ -4,6 +4,7 @@ mod adjustments_test;
 mod commands_test;
 mod detection_test;
 mod direction_test;
+mod editing_test;
 mod file_test;
 mod projection_test;
 mod resample_test;

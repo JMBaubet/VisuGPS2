@@ -43,7 +43,8 @@ use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::pipeline::write_atomic;
 
 use super::types::{
-    MultirideArchive, MultirideLatLon, MultirideParams, MultiridePassage, MultirideSens,
+    MultirideArchive, MultirideBornesAvant, MultirideLatLon, MultirideParams, MultiridePassage,
+    MultirideSens,
 };
 
 /// Version du format du fichier. Un fichier d'une autre version est ignoré par
@@ -148,6 +149,25 @@ struct FileFeatureProperties {
     /// avant l'introduction du champ, qui se relisent sans erreur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     avant_fusion: Option<Vec<FileFeature>>,
+    /// Bornes de l'emprunt avant son édition manuelle.
+    ///
+    /// Absent hors d'un emprunt édité — et donc absent des fichiers écrits avant
+    /// l'introduction du champ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bornes_avant: Option<FileBornesAvant>,
+}
+
+/// Bornes d'un emprunt avant édition : indices de points, distances cumulées et
+/// bornes géographiques. Les coordonnées suivent l'ordre `[lon, lat]` de la
+/// géométrie, comme le reste du format.
+#[derive(Debug, Serialize, Deserialize)]
+struct FileBornesAvant {
+    point_entree: usize,
+    point_sortie: usize,
+    km_entree: f64,
+    km_sortie: f64,
+    entree: [f64; 2],
+    sortie: [f64; 2],
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -219,6 +239,14 @@ fn passage_to_feature(passage: &MultiridePassage) -> FileFeature {
             avant_fusion: passage.avant_fusion.as_ref().map(|saved| {
                 saved.iter().map(passage_to_feature).collect()
             }),
+            bornes_avant: passage.bornes_avant.map(|saved| FileBornesAvant {
+                point_entree: saved.point_entree,
+                point_sortie: saved.point_sortie,
+                km_entree: saved.km_entree,
+                km_sortie: saved.km_sortie,
+                entree: [saved.entree.lon, saved.entree.lat],
+                sortie: [saved.sortie.lon, saved.sortie.lat],
+            }),
         },
         geometry: FileGeometry {
             kind: "LineString".to_string(),
@@ -249,6 +277,23 @@ fn feature_to_passage(feature: FileFeature) -> MultiridePassage {
             .properties
             .avant_fusion
             .map(|saved| saved.into_iter().map(feature_to_passage).collect()),
+        bornes_avant: feature
+            .properties
+            .bornes_avant
+            .map(|saved| MultirideBornesAvant {
+                point_entree: saved.point_entree,
+                point_sortie: saved.point_sortie,
+                km_entree: saved.km_entree,
+                km_sortie: saved.km_sortie,
+                entree: MultirideLatLon {
+                    lat: saved.entree[1],
+                    lon: saved.entree[0],
+                },
+                sortie: MultirideLatLon {
+                    lat: saved.sortie[1],
+                    lon: saved.sortie[0],
+                },
+            }),
         entree: MultirideLatLon {
             lat: feature.geometry.coordinates[0][1],
             lon: feature.geometry.coordinates[0][0],

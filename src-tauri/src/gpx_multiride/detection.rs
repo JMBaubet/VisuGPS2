@@ -98,6 +98,7 @@ pub fn detect(
                 fusionne: false,
                 valide: false,
                 avant_fusion: None,
+                bornes_avant: None,
                 entree: MultirideLatLon {
                     lat: sampling.lat[passage.s],
                     lon: sampling.lon[passage.s],

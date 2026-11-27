@@ -41,7 +41,7 @@ pub enum MultirideSens {
 // ─── Géométrie ────────────────────────────────────────────────────────
 
 /// Coordonnées d'une borne de passage.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MultirideLatLon {
     pub lat: f64,
@@ -78,12 +78,30 @@ pub struct MultirideParams {
 
 // ─── Passage ──────────────────────────────────────────────────────────
 
+/// Bornes d'un emprunt **avant** l'édition manuelle — de quoi la défaire.
+///
+/// L'instantané porte tout ce que l'édition réécrit : indices de points,
+/// distances cumulées et bornes géographiques. Les valeurs dérivées sont
+/// conservées telles quelles plutôt que recalculées à la restauration : c'est le
+/// même choix que `avant_fusion`, qui enregistre des emprunts complets, et il
+/// évite qu'une annulation fasse dériver le fichier d'un cheveu.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultirideBornesAvant {
+    pub point_entree: usize,
+    pub point_sortie: usize,
+    pub km_entree: f64,
+    pub km_sortie: f64,
+    pub entree: MultirideLatLon,
+    pub sortie: MultirideLatLon,
+}
+
 /// Un emprunt d'un segment : portion de trace continue, qualifiée par un sens.
 ///
 /// C'est l'unité de restitution **et** l'unité du fichier de sortie : chaque
 /// passage produit une Feature dont la géométrie est bornée à ses deux
 /// extrémités (spécification §F-17).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MultiridePassage {
     /// Numéro du segment (1-based) auquel le passage appartient.
@@ -124,6 +142,14 @@ pub struct MultiridePassage {
     /// s'annule donc en cascade, la plus récente d'abord.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avant_fusion: Option<Vec<MultiridePassage>>,
+    /// Bornes de l'emprunt **avant** son édition manuelle.
+    ///
+    /// Présent sur les seuls emprunts dont les bornes ont été déplacées à la
+    /// main, et `None` partout ailleurs. Sa présence **est** la marque de
+    /// l'édition : elle verrouille les paramètres de détection — une relance
+    /// l'effacerait — et donne à `undo_segment` de quoi la défaire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bornes_avant: Option<MultirideBornesAvant>,
     /// Borne d'entrée — première coordonnée de la géométrie du fichier.
     pub entree: MultirideLatLon,
     /// Borne de sortie — seconde coordonnée de la géométrie du fichier.

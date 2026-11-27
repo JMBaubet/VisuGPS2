@@ -10,6 +10,9 @@
 //!   carrefour, portions séparées par une interruption de trace) ;
 //! - **marquage faux positif** d'un segment : détecté à tort, exclu de l'export
 //!   et des kilomètres répétés ;
+//! - **édition des bornes** d'un emprunt (voir [`super::editing`]) : un raté de
+//!   la détection sur un point de départ ou d'arrivée se corrige sans relancer
+//!   la détection, donc sans perdre les autres ajustements ;
 //! - **annulation** d'un ajustement, par segment (voir [`undo_segment`]) ;
 //! - **réinitialisation**, qui rejoue la détection — portée par la commande, la
 //!   détection n'étant pas du ressort de ce module.
@@ -282,6 +285,11 @@ pub fn merge_segment(
         // par l'un des deux camps ne le couvre pas. Elle n'est pas perdue pour
         // autant — l'instantané la conserve, et l'annulation la restitue.
         passage.valide = false;
+        // L'édition de bornes ne suit pas non plus le résultat : ses indices
+        // visaient un emprunt que la fusion renumérote et recoud. Les bornes
+        // d'avant fusion portent déjà l'état des deux camps, édition comprise —
+        // c'est donc l'annulation de la fusion qui la restitue.
+        passage.bornes_avant = None;
         passage.avant_fusion = Some(snapshot.clone());
     }
 
@@ -310,11 +318,13 @@ pub fn merge_segment(
 /// Annule un geste sur un segment (§F-14, §F-15).
 ///
 /// Les gestes étant de deux ordres — un **verdict** sur le segment (approuvé,
-/// écarté) et une **réorganisation** (la fusion) —, l'annulation retire d'abord
-/// le verdict, puis la fusion : un segment écarté redevient à examiner, un
-/// segment approuvé de même, et un segment fusionné retrouve ses emprunts
-/// d'avant. C'est l'ordre des gestes : on revient sur son avis avant de défaire
-/// la réorganisation sur laquelle il portait.
+/// écarté) et une **réorganisation** (la fusion, l'édition des bornes) —,
+/// l'annulation retire d'abord le verdict, puis l'édition des bornes, puis la
+/// fusion : un segment écarté redevient à examiner, un segment approuvé de même,
+/// un segment dont les bornes ont été déplacées retrouve celles de la détection,
+/// et un segment fusionné retrouve ses emprunts d'avant. C'est l'ordre des
+/// gestes : on revient sur son avis avant de défaire les réorganisations sur
+/// lesquelles il portait, la plus récente d'abord.
 ///
 /// La fusion s'annule en réinstallant l'instantané `avant_fusion` tel quel —
 /// emprunts d'origine, numéros de segment d'origine, et l'enregistrement qu'ils
@@ -359,6 +369,14 @@ pub fn undo_segment(
             passage.valide = false;
         }
         return Ok(invalidate(updated));
+    }
+
+    // Édition de bornes : l'instantané d'avant la première édition de chaque
+    // emprunt est réinstallé tel quel. Comme une fusion, l'édition a réécrit des
+    // données dérivées (kilomètres, coordonnées) : c'est l'enregistrement qui
+    // les restitue, pas un recalcul.
+    if passages.iter().any(|p| p.bornes_avant.is_some()) {
+        return super::editing::undo_bounds(archive, segment);
     }
 
     // Fusion : l'instantané porte l'état d'avant, tel quel.

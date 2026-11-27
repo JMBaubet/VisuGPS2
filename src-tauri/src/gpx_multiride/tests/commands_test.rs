@@ -157,6 +157,7 @@ fn archive_with_one_passage(mode: &std::path::Path, id: &str) -> MultirideArchiv
             fusionne: false,
             valide: false,
             avant_fusion: None,
+            bornes_avant: None,
             entree: MultirideLatLon {
                 lat: 45.0,
                 lon: 2.0,

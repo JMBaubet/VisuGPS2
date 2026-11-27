@@ -373,6 +373,7 @@ mod tests {
             fusionne: false,
             valide,
             avant_fusion: None,
+            bornes_avant: None,
             entree: MultirideLatLon {
                 lat: 45.0,
                 lon: 2.0,
