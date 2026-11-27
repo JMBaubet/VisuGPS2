@@ -78,6 +78,7 @@ import {
   constrainClimbBound,
   minimalSegmentAt,
   MIN_CLIMB_LENGTH_KM,
+  nearestProfileKm,
   type ClimbHandle,
 } from '../../utils/altimetrieClimbs'
 import { formatDistance } from '../../utils/format'
@@ -86,6 +87,7 @@ import {
   constrainTunnelBound,
   isShortTunnelOnWidget,
   MIN_TUNNEL_LENGTH_KM,
+  tunnelEnvelope,
   tunnelRangeOverlaps,
 } from '../../utils/altimetrieTunnels'
 
@@ -241,13 +243,22 @@ const tunnels = computed(() => props.tunnels ?? [])
 const selectedTunnels = computed(() =>
   tunnels.value.filter(tunnel => props.selectedTunnelIds.includes(tunnel.id)),
 )
-const selectedTunnel = computed(() => selectedTunnels.value[0] ?? null)
-/** Un tunnel fusionné n'est pas étirable : il faut d'abord le séparer. */
-const selectedTunnelEditable = computed(
-  () =>
-    selectedTunnels.value.length === 1 &&
-    !selectedTunnels.value[0]?.groupId,
+/**
+ * Enveloppe de la sélection — tunnel isolé ou groupe fusionné : le tronçon qui
+ * commence le plus tôt porte l'entrée, celui qui finit le plus tard la sortie.
+ */
+const selectedTunnelEnvelope = computed(() =>
+  tunnelEnvelope(selectedTunnels.value),
 )
+/**
+ * Poignées saisissables : la sélection existe et n'est pas **gelée**. Un tunnel
+ * validé l'est ; un groupe l'est quand tous ses tronçons le sont — un groupe
+ * fusionné s'édite donc par son enveloppe, sans devoir le séparer.
+ */
+const selectedTunnelEditable = computed(() => {
+  if (!selectedTunnelEnvelope.value) return false
+  return !selectedTunnels.value.every(tunnel => tunnel.valide)
+})
 
 const totalDistanceM = computed(() => {
   const points = profile.value
@@ -716,6 +727,9 @@ function drawPlot(): void {
     // Triangles vallée/sommet et traits pointillés
     for (const climb of climbs.value) {
       const isSelected = climb.id === props.selectedClimbId
+      // Une montée validée est gelée : sélectionnée, elle n'affiche pas de
+      // poignées — et aucune n'est saisissable (cf. `hitHandle`).
+      if (isSelected && climb.valide) continue
       const drag =
         dragState.value?.climbId === climb.id ? dragState.value : null
       const valleyKm = drag?.handle === 'valley' ? drag.km : climb.startKm
@@ -1002,16 +1016,16 @@ function drawTunnelsOverlay(
     }
   }
 
-  // Poignées du tunnel sélectionné : uniquement s'il est isolé. Un groupe
-  // fusionné se sépare d'abord dans la liste.
-  if (selectedTunnelEditable.value && selectedTunnel.value) {
-    const tunnel = selectedTunnel.value
-    const drag =
-      dragTunnelState.value?.tunnelId === tunnel.id
-        ? dragTunnelState.value
-        : null
-    const entranceKm = drag?.handle === 'entrance' ? drag.km : tunnel.startKm
-    const exitKm = drag?.handle === 'exit' ? drag.km : tunnel.endKm
+  // Poignées de la sélection : celles de son **enveloppe**, donc valables pour
+  // un tunnel isolé comme pour un groupe fusionné. Elles disparaissent quand la
+  // sélection est validée (gel).
+  const tunnelEnvelopeView = selectedTunnelEnvelope.value
+  if (selectedTunnelEditable.value && tunnelEnvelopeView) {
+    const drag = dragTunnelState.value
+    const entranceKm =
+      drag?.handle === 'entrance' ? drag.km : tunnelEnvelopeView.startKm
+    const exitKm =
+      drag?.handle === 'exit' ? drag.km : tunnelEnvelopeView.endKm
 
     drawTunnelHandle(
       ctx,
@@ -1119,6 +1133,8 @@ function hitHandle(x: number, y: number): HandleHit | null {
 
   let best: (HandleHit & { distance: number }) | null = null
   for (const climb of climbs.value) {
+    // Une montée validée est gelée : ses poignées ne se saisissent pas.
+    if (climb.valide) continue
     const valleyX = xOfDistance(climb.startKm * 1000, currentView)
     const summitX = xOfDistance(climb.endKm * 1000, currentView)
     const valleyDistance = Math.abs(x - valleyX)
@@ -1154,7 +1170,8 @@ function hitBar(x: number, y: number): AltimetrieClimb | null {
 }
 
 function hitTunnelHandle(x: number, y: number): TunnelHandleHit | null {
-  if (!currentView || !selectedTunnelEditable.value || !selectedTunnel.value) {
+  const envelope = selectedTunnelEnvelope.value
+  if (!currentView || !selectedTunnelEditable.value || !envelope) {
     return null
   }
   if (
@@ -1164,23 +1181,30 @@ function hitTunnelHandle(x: number, y: number): TunnelHandleHit | null {
     return null
   }
 
-  const tunnel = selectedTunnel.value
-  const drag =
-    dragTunnelState.value?.tunnelId === tunnel.id
-      ? dragTunnelState.value
-      : null
-  const entranceKm = drag?.handle === 'entrance' ? drag.km : tunnel.startKm
-  const exitKm = drag?.handle === 'exit' ? drag.km : tunnel.endKm
+  const drag = dragTunnelState.value
+  const entranceKm =
+    drag?.handle === 'entrance' ? drag.km : envelope.startKm
+  const exitKm = drag?.handle === 'exit' ? drag.km : envelope.endKm
   const entranceX = xOfDistance(entranceKm * 1000, currentView)
   const exitX = xOfDistance(exitKm * 1000, currentView)
   const entranceDistance = Math.abs(x - entranceX)
   const exitDistance = Math.abs(x - exitX)
+  // Le tronçon de bout porte la borne : c'est lui que la commande déplace,
+  // l'enveloppe du groupe suivant.
+  const entranceTunnel =
+    tunnels.value.find(entry => entry.id === envelope.entranceTunnelId) ?? null
+  const exitTunnel =
+    tunnels.value.find(entry => entry.id === envelope.exitTunnelId) ?? null
 
-  if (entranceDistance <= HANDLE_HIT_X && entranceDistance <= exitDistance) {
-    return { tunnel, handle: 'entrance' }
+  if (
+    entranceTunnel &&
+    entranceDistance <= HANDLE_HIT_X &&
+    entranceDistance <= exitDistance
+  ) {
+    return { tunnel: entranceTunnel, handle: 'entrance' }
   }
-  if (exitDistance <= HANDLE_HIT_X) {
-    return { tunnel, handle: 'exit' }
+  if (exitTunnel && exitDistance <= HANDLE_HIT_X) {
+    return { tunnel: exitTunnel, handle: 'exit' }
   }
   return null
 }
@@ -1325,13 +1349,16 @@ function onPointerDown(event: PointerEvent): void {
     if (tunnelHandle) {
       emit('select-tunnel', tunnelHandle.tunnel.id)
       dragState.value = null
+      // La borne de départ est celle de l'enveloppe : pour un groupe fusionné,
+      // le portail d'entrée est celui du premier tronçon, la sortie du dernier.
+      const envelope = selectedTunnelEnvelope.value
       dragTunnelState.value = {
         tunnelId: tunnelHandle.tunnel.id,
         handle: tunnelHandle.handle,
         km:
           tunnelHandle.handle === 'entrance'
-            ? tunnelHandle.tunnel.startKm
-            : tunnelHandle.tunnel.endKm,
+            ? (envelope?.startKm ?? tunnelHandle.tunnel.startKm)
+            : (envelope?.endKm ?? tunnelHandle.tunnel.endKm),
       }
       lastDraftTunnelKm = null
       dragPointerId = event.pointerId
@@ -1468,11 +1495,13 @@ function onPointerMove(event: PointerEvent): void {
   const climb = climbs.value.find(entry => entry.id === drag.climbId)
   if (!climb) return
 
+  // Accrochage au point du profil, puis contraintes de voisinage.
+  const snapped = nearestProfileKm(profile.value, rawKm)
   const km = constrainClimbBound(
     climbs.value,
     climb.id,
     drag.handle,
-    rawKm,
+    snapped,
     totalKm.value,
   )
   dragState.value = { ...drag, km }
