@@ -225,6 +225,11 @@ export interface RoutePreview {
   bike: OrsRoute | null
   /** Les deux tracés sont identiques (radios masqués). */
   identical: boolean
+  /**
+   * Profil retenu à l'application : l'aperçu de ce tracé porte le liseré blanc.
+   * Forcé à la voiture quand les deux tracés sont identiques.
+   */
+  profile: 'driving-car' | 'cycling-road'
   /** Ancres conservées : la zone remplacée est `[start+1 .. end-1]`. */
   start: number
   end: number

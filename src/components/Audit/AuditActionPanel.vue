@@ -225,16 +225,18 @@ async function runRequest(): Promise<void> {
     return
   }
 
+  // Conserve le choix de l'utilisateur tant que son profil reste disponible.
+  if (!result.car) selectedProfile.value = 'cycling-road'
+  else if (!result.bike) selectedProfile.value = 'driving-car'
+
   auditStore.setRoutePreview({
     car: result.car,
     bike: result.bike,
     identical: result.identical,
+    profile: result.identical ? 'driving-car' : selectedProfile.value,
     start,
     end,
   })
-  // Conserve le choix de l'utilisateur tant que son profil reste disponible.
-  if (!result.car) selectedProfile.value = 'cycling-road'
-  else if (!result.bike) selectedProfile.value = 'driving-car'
 }
 
 /** Ouvre la vue de routage : pose les ancres ; la requête suit d'elle-même. */
@@ -421,6 +423,14 @@ const routePreview = computed(() =>
     ? auditStore.routePreview
     : null,
 )
+
+// Le profil coché commande le liseré blanc de l'aperçu sur la carte : le choix
+// du radio est reporté dans l'aperçu partagé.
+watch(selectedProfile, profile => {
+  const preview = routePreview.value
+  if (!preview || preview.identical || preview.profile === profile) return
+  auditStore.setRoutePreview({ ...preview, profile })
+})
 
 /** Trace d'un profil : `null` si le profil est indisponible. */
 function routeOf(profile: OrsProfile) {

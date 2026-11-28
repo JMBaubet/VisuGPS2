@@ -84,6 +84,7 @@ export const LAYER_IDS = {
   previewCasing: 'lyr-preview-casing',
   previewCar: 'lyr-preview-car',
   previewCarPts: 'lyr-preview-car-pts',
+  previewSelectionCasing: 'lyr-preview-selection-casing',
   previewBike: 'lyr-preview-bike',
   previewBikePts: 'lyr-preview-bike-pts',
   anomalyLines: 'lyr-anomaly-lines',
@@ -361,6 +362,18 @@ export function initAuditLayers(
       'circle-stroke-color': '#ffffff',
       'circle-stroke-width': 1.2,
     },
+  })
+  // Liseré du tracé **vélo** retenu : il doit passer au-dessus de la voiture
+  // (plus large, dessous) et sous le trait vélo. Vide quand c'est la voiture
+  // qui porte le liseré — celle-ci a le sien sous elle (`previewCasing`).
+  regs.preview.add(LAYER_IDS.previewSelectionCasing, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
   regs.preview.add(LAYER_IDS.previewBike, emptyFC(), {
     type: 'line',

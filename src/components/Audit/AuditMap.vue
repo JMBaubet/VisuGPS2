@@ -841,6 +841,7 @@ function clearRoutePreviewLayers(): void {
     LAYER_IDS.previewCasing,
     LAYER_IDS.previewCar,
     LAYER_IDS.previewCarPts,
+    LAYER_IDS.previewSelectionCasing,
     LAYER_IDS.previewBike,
     LAYER_IDS.previewBikePts,
   ]) {
@@ -853,8 +854,9 @@ function clearRoutePreviewLayers(): void {
  *
  * Quand les deux tracés sont identiques, un seul tracé **violet** est dessiné à
  * la **largeur de la trace**, sur un **liseré blanc** ; sinon la voiture (violet
- * clair, plus large) passe **sous** le vélo de route (violet foncé). L'aperçu
- * est empilé au-dessus des traits d'anomalie : il reste lisible.
+ * clair, plus large) passe **sous** le vélo de route (violet foncé) et le
+ * **tracé retenu** dans le panneau porte un liseré blanc. L'aperçu est empilé
+ * au-dessus des traits d'anomalie : il reste lisible.
  */
 function renderRoutePreview(): void {
   whenMapReady(() => {
@@ -904,19 +906,37 @@ function renderRoutePreview(): void {
     const car = asCoords(preview.car)
     const bike = asCoords(preview.bike)
 
+    /** Épaisseurs des deux tracés : la voiture, plus large, passe dessous. */
+    const CAR_WIDTH = 20
+    const BIKE_WIDTH = 12
+
     if (preview.identical) {
       // Tracé commun : largeur de la trace + liseré blanc.
       putLine(LAYER_IDS.previewCasing, car, '#ffffff', 9)
+      putLine(LAYER_IDS.previewSelectionCasing, null, '#ffffff', 0)
       putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.route, 5)
       putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.route, 4)
       putLine(LAYER_IDS.previewBike, null, AUDIT_COLORS.routeBike, 2)
       putPoints(LAYER_IDS.previewBikePts, null, AUDIT_COLORS.routeBike, 3)
     } else {
-      // Deux tracés : la voiture, plus large, passe **sous** le vélo.
-      putLine(LAYER_IDS.previewCasing, null, '#ffffff', 9)
-      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 18)
+      // Deux tracés : la voiture, plus large, passe **sous** le vélo. Le tracé
+      // retenu dans le panneau porte le liseré blanc.
+      const bikeSelected = preview.profile === 'cycling-road'
+      putLine(
+        LAYER_IDS.previewCasing,
+        bikeSelected ? null : car,
+        '#ffffff',
+        CAR_WIDTH + 4,
+      )
+      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, CAR_WIDTH)
       putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.routeCar, 4)
-      putLine(LAYER_IDS.previewBike, bike, AUDIT_COLORS.routeBike, 12)
+      putLine(
+        LAYER_IDS.previewSelectionCasing,
+        bikeSelected ? bike : null,
+        '#ffffff',
+        BIKE_WIDTH + 4,
+      )
+      putLine(LAYER_IDS.previewBike, bike, AUDIT_COLORS.routeBike, BIKE_WIDTH)
       putPoints(LAYER_IDS.previewBikePts, bike, AUDIT_COLORS.routeBike, 3)
     }
 
