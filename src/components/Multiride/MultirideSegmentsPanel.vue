@@ -8,7 +8,10 @@
             :key="segment"
             :active="segment === selectedSegment"
             class="mrl-segment"
-            :class="{ 'mrl-segment--fp': isFalsePositive(segment) }"
+            :class="{
+              'mrl-segment--fp': isFalsePositive(segment),
+              'mrl-segment--selected': segment === selectedSegment,
+            }"
             @click="emit('select', segment)"
           >
             <!-- Titre : la longueur et le début de l'emprunt de référence.
@@ -231,6 +234,20 @@ function railTitle(passage: MultiridePassage): string {
 .mrl-segment {
   align-items: flex-start;
   cursor: pointer;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.45);
+  border-radius: 8px;
+  margin: 4px 8px;
+  padding: 8px 10px;
+}
+
+.mrl-segment:hover {
+  border-color: rgba(156, 39, 176, 0.55);
+}
+
+/* Sélection : violet de l'édition, comme le segment sur la trace. */
+.mrl-segment--selected {
+  border-color: #9c27b0;
+  background: rgba(156, 39, 176, 0.08);
 }
 
 .mrl-segment--fp {

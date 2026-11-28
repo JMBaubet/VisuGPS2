@@ -7,6 +7,8 @@
             v-for="f in findings"
             :key="f.id"
             :active="f.id === selectedId"
+            class="audit-finding"
+            :class="{ 'audit-finding--selected': f.id === selectedId }"
             @click="emit('select', f.id)"
           >
             <template #prepend>
@@ -96,5 +98,23 @@ function statusText(f: Finding): string {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* Même présentation que les cartes d'Altimétrie : cadre par défaut, violet à
+   la sélection. */
+.audit-finding {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.45);
+  border-radius: 8px;
+  margin: 4px 8px;
+  padding: 8px 10px;
+}
+
+.audit-finding:hover {
+  border-color: rgba(156, 39, 176, 0.55);
+}
+
+.audit-finding--selected {
+  border-color: #9c27b0;
+  background: rgba(156, 39, 176, 0.08);
 }
 </style>

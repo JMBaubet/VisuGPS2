@@ -254,18 +254,20 @@ const spans = computed(() =>
 <style scoped>
 .alt-tunnel-card {
   cursor: pointer;
+  border-color: rgba(var(--v-theme-on-surface), 0.45);
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease;
 }
 
 .alt-tunnel-card:hover {
-  border-color: rgba(33, 150, 243, 0.55);
+  border-color: rgba(156, 39, 176, 0.55);
 }
 
+/* Sélection : violet de l'édition, comme le tunnel sur la trace. */
 .alt-tunnel-card--selected {
-  border-color: #2196f3;
-  background: rgba(33, 150, 243, 0.06);
+  border-color: #9c27b0;
+  background: rgba(156, 39, 176, 0.08);
 }
 
 .alt-tunnel-card__header {

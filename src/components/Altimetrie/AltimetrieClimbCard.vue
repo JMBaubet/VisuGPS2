@@ -252,18 +252,20 @@ const highlightWidth = computed(() => {
 <style scoped>
 .alt-climb-card {
   cursor: pointer;
+  border-color: rgba(var(--v-theme-on-surface), 0.45);
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease;
 }
 
 .alt-climb-card:hover {
-  border-color: rgba(var(--v-theme-primary), 0.45);
+  border-color: rgba(156, 39, 176, 0.55);
 }
 
+/* Sélection : violet de l'édition, comme le segment de tunnel sur la trace. */
 .alt-climb-card--selected {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.06);
+  border-color: #9c27b0;
+  background: rgba(156, 39, 176, 0.08);
 }
 
 .alt-climb-card__header {
