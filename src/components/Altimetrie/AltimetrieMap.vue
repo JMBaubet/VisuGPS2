@@ -44,15 +44,18 @@
  * Carte 3D de la vue Altimétrie.
  *
  * Elle superpose :
- * - les segments de pente colorés, découpés sur la géométrie d'origine de la
- *   trace nettoyée (`trace.geojson`) ;
+ * - les segments de pente colorés — ou d'un aplat indigo si le réglage
+ *   `Altimetrie.Visualisation.colorerPentes` est coupé — découpés sur la
+ *   géométrie d'origine de la trace nettoyée (`trace.geojson`), sur un liseré
+ *   blanc ;
  * - les bornes vallée/sommet des montées ;
- * - la montée sélectionnée, en halo sous les segments.
+ * - la montée sélectionnée : ses segments de pente redessinés au-dessus,
+ *   épaissis, avec leur liseré.
  *
  * En mode Tunnels, les bornes de montée sont masquées et un layer de tunnels
- * est affiché : ligne blanche bordée de noir sur la trace, halo bleu pour le
- * groupe sélectionné. Un groupe fusionné est peint en une seule bande continue,
- * du premier au dernier portail.
+ * est affiché : trait teal de la charte sur un liseré blanc, tunnel sélectionné
+ * en bleu épaissi. Un groupe fusionné est peint en une seule bande continue, du
+ * premier au dernier portail.
  *
  * En mode création, un clic près de la trace est projeté sur le segment le plus
  * proche et alimente la création d'une montée ou d'un tunnel ; les passages
@@ -65,7 +68,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import mapboxgl from 'mapbox-gl'
-import type { MapMouseEvent } from 'mapbox-gl'
+import type { ExpressionSpecification, MapMouseEvent } from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import type { AltimetrieFile } from '../../stores/altimetrie'
 import type { Tunnel } from '../../stores/tunnels'
@@ -85,7 +88,7 @@ import {
   MIN_TUNNEL_LENGTH_KM,
   tunnelRangeOverlaps,
 } from '../../utils/altimetrieTunnels'
-import { hexToRgbaString } from '../../utils/materialColors'
+import { MAP_COLORS, MAP_WIDTHS } from '../../utils/mapTheme'
 import {
   ALTIMETRIE_LAYER_IDS,
   ALTIMETRIE_MAP_STYLE,
@@ -95,7 +98,7 @@ import {
   buildCreationPickFeature,
   buildMarkerFeatures,
   buildSegmentFeatures,
-  buildSelectedClimbFeature,
+  buildSelectedClimbSegments,
   buildTunnelEndpointFeatures,
   buildTunnelFeatures,
   buildTracePath,
@@ -221,17 +224,13 @@ function getParam(path: string): unknown {
   return settingsStore.getParamDef(path)?.value
 }
 
-/** Couleur d'un paramètre convertie en rgba(), avec fallback #RRGGBBAA. */
-function getColor(path: string, fallback: string): string {
-  const value = getParam(path)
-  return hexToRgbaString(typeof value === 'string' ? value : fallback)
-}
-
 /**
  * Applique les réglages `Altimetrie.Visualisation` aux couches Mapbox.
  *
- * Les largeurs sont utilisées telles que configurées ; les liserés blancs
- * suivent avec 2 px de plus. Le halo sélectionné reste sous les segments.
+ * `colorerPentes` choisit la couleur des segments : catégorie de pente, ou
+ * aplat indigo de la charte. Les liserés blancs suivent la largeur du trait avec
+ * 4 px de plus. La montée sélectionnée est redessinée au-dessus avec sa largeur
+ * propre (`largeurTraceSelectionnee`, par défaut base + 4) et la même couleur.
  */
 function applyLayerStyle(): void {
   const instance = map.value
@@ -242,15 +241,16 @@ function applyLayerStyle(): void {
     getParam('Altimetrie.Visualisation.largeurTrace') ?? 5,
   )
   const selectionBrute = Number(
-    getParam('Altimetrie.Visualisation.largeurTraceSelectionnee') ?? 8,
+    getParam('Altimetrie.Visualisation.largeurTraceSelectionnee') ?? 9,
   )
   const largeurTrace = Number.isFinite(largeurBrute) ? largeurBrute : 5
-  const largeurSelection = Number.isFinite(selectionBrute) ? selectionBrute : 8
-  const couleurSelection = getColor(
-    'Altimetrie.Visualisation.couleurTraceSelectionnee',
-    '#607D8BFF',
-  )
+  const largeurSelection = Number.isFinite(selectionBrute) ? selectionBrute : 9
+  const pentes = getParam('Altimetrie.Visualisation.colorerPentes') !== false
+  const couleur = pentes
+    ? (['get', 'color'] as unknown as ExpressionSpecification)
+    : MAP_COLORS.trace
 
+  instance.setPaintProperty(ALTIMETRIE_LAYER_IDS.segments, 'line-color', couleur)
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.segments,
     'line-width',
@@ -259,22 +259,18 @@ function applyLayerStyle(): void {
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.segmentsCasing,
     'line-width',
-    largeurTrace + 2,
+    largeurTrace + MAP_WIDTHS.casingExtra,
   )
+  instance.setPaintProperty(ALTIMETRIE_LAYER_IDS.selected, 'line-color', couleur)
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.selected,
     'line-width',
     largeurSelection,
   )
   instance.setPaintProperty(
-    ALTIMETRIE_LAYER_IDS.selected,
-    'line-color',
-    couleurSelection,
-  )
-  instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.selectedCasing,
     'line-width',
-    largeurSelection + 2,
+    largeurSelection + MAP_WIDTHS.casingExtra,
   )
 }
 
@@ -784,7 +780,7 @@ function render(fit = false): void {
           buildMarkerFeatures(file, props.selectedClimbId, path),
         )
         selectedSource?.setData(
-          buildSelectedClimbFeature(file, props.selectedClimbId, path),
+          buildSelectedClimbSegments(file, props.selectedClimbId, path),
         )
       } else {
         markersSource?.setData(emptyFC())

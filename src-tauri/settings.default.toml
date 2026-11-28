@@ -1293,29 +1293,19 @@ icon = "mdi-gradient-horizontal"
 [Altimetrie.Visualisation.largeurTraceSelectionnee]
 description = "Largeur du tracé sélectionné (px)"
 documentation = """
-Épaisseur, en pixels, du halo gris qui entoure la montée sélectionnée. Il est
-tracé sous les segments colorés : pour rester visible, il doit être plus large
-qu'eux.
+Épaisseur, en pixels, des segments redessinés de la montée sélectionnée. Ils sont
+posés au-dessus des segments de la trace, sur un liseré blanc, et doivent rester
+plus larges qu'eux pour se distinguer.
 
-Valeur par défaut : 8 px, pour un tracé coloré de 5 px.
+Valeur par défaut : 9 px, soit le tracé coloré de 5 px épaissi de 4 px.
 """
 type = "int"
-default = 8
+default = 9
 min = 4
 max = 12
 step = 1
 unit = "px"
 icon = "mdi-format-line-weight"
-
-[Altimetrie.Visualisation.couleurTraceSelectionnee]
-description = "Couleur du tracé sélectionné"
-documentation = """
-Couleur du halo de la montée sélectionnée, tracé sous les segments colorés.
-Bleu gris base (#607D8BFF) par défaut.
-"""
-type = "material_extended"
-default = "#607D8BFF"
-icon = "mdi-palette"
 
 # ---------------------------------------------------------------------------
 # Données OSM partagées (tunnels, communes).

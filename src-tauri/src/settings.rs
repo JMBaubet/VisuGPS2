@@ -1103,17 +1103,17 @@ mod tests {
             .find(|d| d.path == "Altimetrie.Visualisation.largeurTraceSelectionnee")
             .expect("paramètre `largeurTraceSelectionnee` déclaré");
         assert_eq!(largeur_selection.setting_type, "int");
-        assert_eq!(largeur_selection.default.as_i64(), Some(8));
+        assert_eq!(largeur_selection.default.as_i64(), Some(9));
         assert_eq!(largeur_selection.min, Some(4.0));
         assert_eq!(largeur_selection.max, Some(12.0));
         assert_eq!(largeur_selection.unit.as_deref(), Some("px"));
 
-        let couleur_selection = altimetrie_defs
+        let colorer_pentes = altimetrie_defs
             .iter()
-            .find(|d| d.path == "Altimetrie.Visualisation.couleurTraceSelectionnee")
-            .expect("paramètre `couleurTraceSelectionnee` déclaré");
-        assert_eq!(couleur_selection.setting_type, "material_extended");
-        assert_eq!(couleur_selection.default.as_str(), Some("#607D8BFF"));
+            .find(|d| d.path == "Altimetrie.Visualisation.colorerPentes")
+            .expect("paramètre `colorerPentes` déclaré");
+        assert_eq!(colorer_pentes.setting_type, "bool");
+        assert_eq!(colorer_pentes.default.as_bool(), Some(true));
 
         // 6. Les valeurs 0 qui désactivent une étape sont admises.
         for path in [
