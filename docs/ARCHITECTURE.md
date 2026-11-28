@@ -1582,9 +1582,13 @@ manque (`loadOrDetect`).
   métriques, normalisation des groupes. Les **bornes demandées** sont
   conservées telles quelles — elles peuvent tomber entre deux échantillons,
   puisque le front les accroche aux points de la trace ; seules les métriques
-  se lisent sur les échantillons encadrants. L'enveloppe d'une montée fusionnée
-  entraîne sa première et sa dernière sous-montée (front), et la moyenne de
-  pente utilise la longueur demandée.
+  se lisent sur les échantillons encadrants. La moyenne de pente utilise la
+  longueur demandée. Pour une **montée fusionnée**, `rebuild` rogne les
+  sous-montées sur l'enveloppe : celles qui en sortent sont écartées, les deux
+  parties extrêmes reprennent les bornes de l'enveloppe — l'union des parties
+  vaut donc exactement `startKm..endKm` —, et une fusion qui n'en garde qu'une
+  cesse d'être fusionnée (`isMerged = false`). C'est ce qui rend la séparation
+  puis la refusion idempotentes (mêmes bornes au retour).
 
 Les arrondis sont fixés (km 4 décimales, progression 5, D+ entier, pente 2,
 altitude 1, lat/lon 6). Les tests couvrent le profil plat, une montée unique,
@@ -1958,4 +1962,4 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 
 **Note** : Cette architecture est conçue pour être simple et extensible. Suivez ces patterns pour maintenir la cohérence du projet.
 
-**Dernière mise à jour** : 2026-11-27
+**Dernière mise à jour** : 2026-11-28

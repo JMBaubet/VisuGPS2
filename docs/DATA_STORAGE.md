@@ -531,6 +531,12 @@ restaurable de la vue `/altimetrie`.
   métriques (`dPlusM`, `avgSlopePct`, `altStartM`/`altEndM`) se lisent sur les
   échantillons de 50 m encadrants. Une borne déplacée ne revient donc pas sur la
   grille d'analyse.
+- Les `mergedParts` sont toujours **dans** l'enveloppe et leur union vaut
+  `startKm`..`endKm` : la reconstruction rogne les parties sortantes, écarte les
+  vides et aligne les deux parties extrêmes sur les bornes de la montée. Une
+  fusion ramenée à une seule partie (fallback, édition) cesse d'être fusionnée
+  (`isMerged = false`, `mergedParts` absent) — séparation et refusion redonnent
+  alors les mêmes bornes.
 - `valide` : **marqueur d'examen** de la montée, indépendant de
   `altimetrie_validated` (validation globale du registre). Il alimente le
   compteur d'avancement de la barre et **fige les bornes** jusqu'à son retrait.
@@ -830,4 +836,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-11-27
+**Dernière mise à jour** : 2026-11-28
