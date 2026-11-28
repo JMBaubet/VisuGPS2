@@ -1038,18 +1038,19 @@ mod tests {
             assert!(g.label.is_some(), "groupe `{}` sans libellé", group);
         }
 
-        // 3. Les 14 paramètres de traitement et les 3 de visualisation, tous
+        // 3. Les 14 paramètres de traitement et les 2 de visualisation, tous
         //    rattachés à un groupe affiché. (Le pas de déplacement des bornes a
         //    disparu avec le glissement en pixels : la carte projette désormais
-        //    le curseur sur la trace.)
+        //    le curseur sur la trace. La largeur du tracé sélectionné a suivi :
+        //    la sélection reprend la largeur de la trace, le liseré en plus.)
         let altimetrie_defs: Vec<_> = defs
             .iter()
             .filter(|d| d.path.starts_with("Altimetrie."))
             .collect();
         assert_eq!(
             altimetrie_defs.len(),
-            17,
-            "17 paramètres `Altimetrie.*` attendus : {:?}",
+            16,
+            "16 paramètres `Altimetrie.*` attendus : {:?}",
             altimetrie_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &altimetrie_defs {
@@ -1097,16 +1098,6 @@ mod tests {
         assert_eq!(largeur.min, Some(2.0));
         assert_eq!(largeur.max, Some(10.0));
         assert_eq!(largeur.unit.as_deref(), Some("px"));
-
-        let largeur_selection = altimetrie_defs
-            .iter()
-            .find(|d| d.path == "Altimetrie.Visualisation.largeurTraceSelectionnee")
-            .expect("paramètre `largeurTraceSelectionnee` déclaré");
-        assert_eq!(largeur_selection.setting_type, "int");
-        assert_eq!(largeur_selection.default.as_i64(), Some(9));
-        assert_eq!(largeur_selection.min, Some(4.0));
-        assert_eq!(largeur_selection.max, Some(12.0));
-        assert_eq!(largeur_selection.unit.as_deref(), Some("px"));
 
         let colorer_pentes = altimetrie_defs
             .iter()

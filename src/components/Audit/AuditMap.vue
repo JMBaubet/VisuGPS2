@@ -30,10 +30,10 @@ import {
   type LabelItem,
 } from '../../stores/audit'
 import { useSettingsStore } from '../../stores/settings'
+import MapStyleWidget from '../map/MapStyleWidget.vue'
 import {
   AUDIT_COLORS,
   AUDIT_MAP_CENTER,
-  AUDIT_MAP_STYLE,
   AUDIT_MAP_ZOOM,
   LAYER_IDS,
   attachRegistries,
@@ -52,7 +52,8 @@ import {
   type CorrectionKind,
 } from '../../utils/auditRanges'
 import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
-import { MAP_WIDTHS, framePadding } from '../../utils/mapTheme'
+import { MAP_3D_PITCH, MAP_WIDTHS, applyMapRelief, framePadding } from '../../utils/mapTheme'
+import { DEFAULT_MAP_STYLE_ID, styleUrlFor } from '../../utils/mapStyles'
 
 /**
  * Place occupée par le panneau d'action, en haut à gauche de la carte
@@ -76,6 +77,8 @@ const regs = createRegistries()
 
 let currentPopup: mapboxgl.Popup | null = null
 let resizeObserver: ResizeObserver | null = null
+/** URL du style actuellement posé sur la carte (compare les changements). */
+let currentStyleUrl = ''
 
 /** Étiquette affichée : marqueur DOM, offset courant et trait de liaison. */
 interface LabelMarker {
@@ -146,21 +149,74 @@ function showPopupAt(e: mapboxgl.MapLayerMouseEvent): void {
 
 // ─── Cycle de vie de la carte ─────────────────────────────────────────
 
+/** Identifiant de style réglé pour la vue (`Carte.Style.audit.style`). */
+function styleSettingId(): string {
+  const value = settingsStore.getParamDef('Carte.Style.audit.style')?.value
+  return typeof value === 'string' ? value : DEFAULT_MAP_STYLE_ID
+}
+
+/** Relief 3D réglé pour la vue (`Carte.Style.audit.mode3D`). */
+function mode3DSetting(): boolean {
+  return settingsStore.getParamDef('Carte.Style.audit.mode3D')?.value === true
+}
+
+/** Applique le style réglé s'il diffère de celui de la carte. */
+function applyBaseStyle(): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+  const url = styleUrlFor(styleSettingId())
+  if (url === currentStyleUrl) return
+  currentStyleUrl = url
+  // `diff: false` : toutes les sources et couches personnalisées sont retirées
+  // puis recréées par `style.load` — aucun état résiduel. Les deux propriétés de
+  // police locales sont requises par le type de Mapbox.
+  instance.setStyle(url, {
+    diff: false,
+    localFontFamily: undefined,
+    localIdeographFontFamily: undefined,
+  })
+}
+
+/**
+ * Reconstruit les couches après un changement de style et rejoue les données.
+ *
+ * `setStyle` efface sources et couches personnalisées : les registres sont
+ * réinitialisés puis réattachés, les couches recréées sans réattacher leurs
+ * écouteurs (ils survivent à `setStyle`), le relief est réappliqué et l'état
+ * courant redessiné — sans recadrer la carte, l'utilisateur n'a changé que le
+ * fond.
+ */
+function rebootstrapLayers(): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+
+  detachRegistries(regs)
+  attachRegistries(regs, instance)
+  initAuditLayers(instance, regs, showPopupAt, false)
+  applyMapRelief(instance, mode3DSetting(), 0)
+  replayCurrentState(false)
+}
+
 async function initializeMap(token: string): Promise<void> {
   if (!mapContainer.value) return
 
   mapboxgl.accessToken = token
+  const styleId = styleSettingId()
+  const mode3D = mode3DSetting()
   const instance = new mapboxgl.Map({
     container: mapContainer.value,
-    style: AUDIT_MAP_STYLE,
+    style: styleUrlFor(styleId),
     center: AUDIT_MAP_CENTER,
     zoom: AUDIT_MAP_ZOOM,
+    pitch: mode3D ? MAP_3D_PITCH : 0,
+    antialias: true,
   })
+  currentStyleUrl = styleUrlFor(styleId)
   map.value = instance
 
   instance.addControl(
-    new mapboxgl.NavigationControl({ showCompass: false }),
-    'bottom-right',
+    new mapboxgl.NavigationControl({ showCompass: true, visualizePitch: true }),
+    'top-right',
   )
 
   instance.on('error', (e) => {
@@ -176,6 +232,7 @@ async function initializeMap(token: string): Promise<void> {
     mapReady.value = true
     attachRegistries(regs, instance)
     initAuditLayers(instance, regs, showPopupAt)
+    applyMapRelief(instance, mode3DSetting(), 0)
 
     const queue = readyQueue.splice(0)
     for (const fn of queue) {
@@ -191,13 +248,20 @@ async function initializeMap(token: string): Promise<void> {
     instance.on('zoom', updateLabelLines)
     instance.on('resize', updateLabelLines)
   })
+
+  // Après un changement de style (le premier `style.load` précède `load`).
+  instance.on('style.load', () => {
+    if (!mapReady.value) return
+    if (instance.getSource(LAYER_IDS.trace)) return
+    rebootstrapLayers()
+  })
 }
 
 /** Rejoue l'état courant après (re)chargement de la carte. */
-function replayCurrentState(): void {
+function replayCurrentState(fit = true): void {
   if (!map.value || !mapReady.value) return
   if (auditStore.working.length === 0) return
-  renderBaseTrace(true)
+  renderBaseTrace(fit)
   renderAnalysis()
   renderLabels()
   renderRoutePreview()
@@ -320,7 +384,6 @@ function clearAnalysis(): void {
   crossMarkers = []
   clearDeleteHandles()
   if (map.value) {
-    regs.anomaly.update(LAYER_IDS.anomalyCasing, emptyFC())
     regs.anomaly.update(LAYER_IDS.anomalyLines, emptyFC())
     regs.anomaly.update(LAYER_IDS.anomalyPoints, emptyFC())
   }
@@ -404,14 +467,12 @@ function renderAnalysis(): void {
       }
     }
 
-    // Le liseré et les traits partagent les mêmes features : la sélection y est
-    // déjà arbitrée (teal ou couleur d'état, épaisseur de sélection).
-    const anomalyLines: GeoJSON.FeatureCollection = {
+    // La sélection est déjà arbitrée dans les features (teal ou couleur
+    // d'état, épaisseur de sélection).
+    regs.anomaly.update(LAYER_IDS.anomalyLines, {
       type: 'FeatureCollection',
       features: lineFeatures,
-    }
-    regs.anomaly.update(LAYER_IDS.anomalyCasing, anomalyLines)
-    regs.anomaly.update(LAYER_IDS.anomalyLines, anomalyLines)
+    })
     regs.applied.update(LAYER_IDS.applied, {
       type: 'FeatureCollection',
       features: appliedFeatures,
@@ -1333,11 +1394,31 @@ watch(
 )
 
 const placeholderVisible = computed(() => !hasMapboxKey.value)
+
+// Style et relief de la carte : le widget écrit les réglages de la vue, la
+// carte les suit. Les deux observateurs ne se déclenchent que sur un vrai
+// changement de valeur (le rechargement des réglages remplace la liste, pas les
+// valeurs).
+watch(
+  () => settingsStore.getParamDef('Carte.Style.audit.style')?.value,
+  () => whenMapReady(() => applyBaseStyle()),
+)
+
+watch(
+  () => settingsStore.getParamDef('Carte.Style.audit.mode3D')?.value,
+  value => {
+    whenMapReady(() => {
+      if (map.value) applyMapRelief(map.value, value === true)
+    })
+  },
+)
 </script>
 
 <template>
   <div class="audit-map-wrapper">
     <div ref="mapContainer" class="audit-map-canvas" />
+
+    <MapStyleWidget v-if="!placeholderVisible" view="audit" />
 
     <v-empty-state
       v-if="placeholderVisible"

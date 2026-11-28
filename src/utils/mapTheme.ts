@@ -2,8 +2,9 @@
 //
 // Une même lecture d'une vue à l'autre : la **trace GPX de fond** est en
 // indigo ; les **portions en examen** (anomalie, emprunt, montée, tunnel) sont
-// en teal avec un liseré blanc ; la portion **en édition** reprend la couleur
-// de son édition et s'épaissit de 4 px, dessinée au-dessus.
+// en teal **sans liseré** ; la portion **en édition** reprend la couleur de son
+// édition, s'épaissit de 4 px et reçoit un **liseré blanc** qui la détache du
+// fond, dessinée au-dessus.
 //
 // Exception assumée à la règle des utilitaires purs : `applyMapRelief` manipule
 // la carte Mapbox qui lui est passée, comme `mapPins.ts` fabrique un canvas.
@@ -17,36 +18,34 @@ export const MAP_COLORS = {
   trace: '#3F51B5',
   /** Portion en examen non sélectionnée — teal 500. */
   segment: '#009688',
-  /** Liseré des portions — blanc. */
-  casing: '#FFFFFF',
   /** Édition Multiride — emprunt de référence (vert 500). */
   reference: '#4CAF50',
   /** Édition Multiride — emprunt de même sens (jaune ambre, lisible en libellé). */
   aller: '#F9A825',
   /** Édition Multiride — emprunt en sens inverse (rouge 500). */
   retour: '#F44336',
-  /** Édition Altimétrie — tunnel sélectionné (bleu 500). */
-  tunnel: '#2196F3',
+  /** Édition Altimétrie — tunnel sélectionné (violet 500). */
+  edition: '#9C27B0',
 } as const
 
 /** Épaisseurs de la charte. */
 export const MAP_WIDTHS = {
   /** Trace GPX de fond. */
   trace: 5,
-  /** Débord du liseré de chaque côté du trait, en pixels. */
-  casingExtra: 4,
   /** Épaississement d'une portion en édition. */
   selectionExtra: 4,
+  /** Débord du liseré blanc de la portion en édition, en pixels. */
+  casingExtra: 4,
 } as const
-
-/** Épaisseur du liseré blanc d'un trait de cette épaisseur (trait + 4 px). */
-export function casingWidth(width: number): number {
-  return width + MAP_WIDTHS.casingExtra
-}
 
 /** Épaisseur d'une portion en édition, de cette épaisseur nominale. */
 export function selectionWidth(width: number): number {
   return width + MAP_WIDTHS.selectionExtra
+}
+
+/** Épaisseur du liseré blanc de la portion en édition (trait + 4 px). */
+export function casingWidth(width: number): number {
+  return width + MAP_WIDTHS.casingExtra
 }
 
 /** Marge laissée de chaque côté : 10 % → la sélection occupe 80 % du cadre. */

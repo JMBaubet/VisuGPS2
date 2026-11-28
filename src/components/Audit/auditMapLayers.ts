@@ -6,16 +6,16 @@
 // `source.setData()`.
 //
 // Charte commune aux trois cartes (`utils/mapTheme`) : la trace de travail est
-// en indigo sans liseré ; une portion d'anomalie non sélectionnée est en teal
-// avec un liseré blanc ; la portion sélectionnée reprend la couleur d'état de
-// l'anomalie, s'épaissit de 4 px et son liseré suit. Les **points** gardent les
-// couleurs d'état : le statut (en attente, faux positif, corrigé) reste lisible
-// même quand la ligne repasse en teal.
+// en indigo ; une portion d'anomalie non sélectionnée est en teal **sans
+// liseré** ; la portion sélectionnée reprend la couleur d'état de l'anomalie et
+// s'épaissit de 4 px. Les **points** gardent les couleurs d'état : le statut
+// (en attente, faux positif, corrigé) reste lisible même quand la ligne repasse
+// en teal.
 //
 // Ordre d'empilement (bas → haut) :
-//   routage appliqué, trace de travail, bornes Départ/Arrivée,
-//   liseré des anomalies, aperçus de routage voiture/vélo, traits des
-//   anomalies, aperçu de suppression, points des anomalies, traits de liaison.
+//   routage appliqué, trace de travail, bornes Départ/Arrivée, aperçus de
+//   routage voiture/vélo, traits des anomalies, aperçu de suppression, points
+//   des anomalies, traits de liaison.
 //
 // Les cinq registres remplacent les `layerGroup` du HTML de référence ; le
 // contrat de `remove()` (retirer le layer **avant** la source, sinon Mapbox
@@ -46,8 +46,6 @@ export const AUDIT_COLORS = {
   trace: MAP_COLORS.trace,
   /** Portion d'anomalie non sélectionnée — teal 500 de la charte partagée. */
   segment: MAP_COLORS.segment,
-  /** Liseré des portions — blanc de la charte partagée. */
-  casing: MAP_COLORS.casing,
   warn: '#dd3327',
   ctx: '#3ecf8e',
   fp: '#6ea8ff',
@@ -70,8 +68,7 @@ export const AUDIT_COLORS = {
   kasasCross: '#f0d24a',
 } as const
 
-/** Style de carte et vue de repli (IHM §19.6). */
-export const AUDIT_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12'
+/** Vue de repli (IHM §19.6) : le style, lui, vient des réglages `Carte.Style`. */
 export const AUDIT_MAP_CENTER: [number, number] = [2.6, 46.6]
 export const AUDIT_MAP_ZOOM = 6
 
@@ -80,7 +77,6 @@ export const LAYER_IDS = {
   applied: 'lyr-applied',
   trace: 'lyr-trace',
   traceEnds: 'lyr-trace-ends',
-  anomalyCasing: 'lyr-anomaly-casing',
   previewCar: 'lyr-preview-car',
   previewCarPts: 'lyr-preview-car-pts',
   previewBike: 'lyr-preview-bike',
@@ -207,12 +203,19 @@ const CLICKABLE_IDS: string[] = [
  *
  * `showPopupAt` reçoit le HTML porté par la feature cliquée (`popupHtml`) : un
  * seul popup est actif à la fois, aucune feature ne porte de popup en propre.
+ *
+ * `bindHandlers` est faux lors d'une **reconstruction après changement de
+ * style** : les écouteurs Mapbox sont indexés par identifiant de couche et
+ * survivent à `setStyle`, les réattacher les dupliquerait.
  */
 export function initAuditLayers(
   map: Map,
   regs: AuditRegistries,
   showPopupAt: (e: MapLayerMouseEvent) => void,
+  bindHandlers = true,
 ): void {
+  const clickHandler = bindHandlers ? showPopupAt : undefined
+
   // 1. Routage appliqué — sous la trace.
   regs.applied.add(
     LAYER_IDS.applied,
@@ -226,7 +229,7 @@ export function initAuditLayers(
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     },
-    showPopupAt,
+    clickHandler,
   )
 
   // 2. Trace de base — indigo de la charte, sans liseré.
@@ -253,23 +256,10 @@ export function initAuditLayers(
         'circle-stroke-width': 2,
       },
     },
-    showPopupAt,
+    clickHandler,
   )
 
-  // 4. Liseré blanc des portions d'anomalie. Il est **sous les aperçus de
-  // routage** : le tracé OpenRouteService reste visible au-dessus du liseré.
-  // Son épaisseur suit celle de la portion, sélection comprise (`casingWidth`).
-  regs.anomaly.add(LAYER_IDS.anomalyCasing, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': AUDIT_COLORS.casing,
-      'line-width': ['get', 'casingWidth'],
-      'line-opacity': 0.9,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
-
-  // 5-6. Aperçu de routage voiture. Les traits sont data-driven : leur couleur
+  // 4-5. Aperçu de routage voiture. Les traits sont data-driven : leur couleur
   // et leur largeur suivent la feature, pour rester plus larges que la portion
   // d'anomalie sélectionnée (qui s'épaissit de 4 px).
   regs.preview.add(LAYER_IDS.previewCar, emptyFC(), {
@@ -291,7 +281,7 @@ export function initAuditLayers(
     },
   })
 
-  // 7-8. Aperçu de routage vélo de route (même rendu data-driven).
+  // 6-7. Aperçu de routage vélo de route (même rendu data-driven).
   regs.preview.add(LAYER_IDS.previewBike, emptyFC(), {
     type: 'line',
     paint: {
@@ -311,7 +301,7 @@ export function initAuditLayers(
     },
   })
 
-  // 9. Traits des anomalies — data-driven : un layer unique porte des features
+  // 8. Traits des anomalies — data-driven : un layer unique porte des features
   // hétérogènes, chacune décrivant sa couleur et sa taille. La couleur de ligne
   // est déjà arbitrée par la feature (teal ou couleur d'état).
   regs.anomaly.add(
@@ -326,10 +316,10 @@ export function initAuditLayers(
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     },
-    showPopupAt,
+    clickHandler,
   )
 
-  // 10-12. Prévisualisation de suppression — tracé gris des points supprimés,
+  // 9-11. Prévisualisation de suppression — tracé gris des points supprimés,
   // pièces bleues des points conservés, vecteur jaune du substituant au-dessus.
   // Le tracé gris est plus large que la portion sélectionnée (épaissie de 4 px)
   // pour la recouvrir entièrement ; les **points** sont posés après lui (13),
@@ -362,7 +352,7 @@ export function initAuditLayers(
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
 
-  // 13. Points des anomalies — au-dessus de l'aperçu de suppression.
+  // 12. Points des anomalies — au-dessus de l'aperçu de suppression.
   regs.anomaly.add(
     LAYER_IDS.anomalyPoints,
     emptyFC(),
@@ -375,10 +365,10 @@ export function initAuditLayers(
         'circle-stroke-width': ['get', 'strokeWidth'],
       },
     },
-    showPopupAt,
+    clickHandler,
   )
 
-  // 14. Traits de liaison des étiquettes.
+  // 13. Traits de liaison des étiquettes.
   map.addSource(LAYER_IDS.labelLeaders, { type: 'geojson', data: emptyFC() })
   map.addLayer({
     id: LAYER_IDS.labelLeaders,
@@ -398,9 +388,11 @@ export function initAuditLayers(
   const clearPointer = () => {
     map.getCanvas().style.cursor = ''
   }
-  for (const id of CLICKABLE_IDS) {
-    map.on('mouseenter', id, setPointer)
-    map.on('mouseleave', id, clearPointer)
+  if (bindHandlers) {
+    for (const id of CLICKABLE_IDS) {
+      map.on('mouseenter', id, setPointer)
+      map.on('mouseleave', id, clearPointer)
+    }
   }
 }
 

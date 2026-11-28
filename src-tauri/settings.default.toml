@@ -1290,23 +1290,6 @@ type = "bool"
 default = true
 icon = "mdi-gradient-horizontal"
 
-[Altimetrie.Visualisation.largeurTraceSelectionnee]
-description = "Largeur du tracé sélectionné (px)"
-documentation = """
-Épaisseur, en pixels, des segments redessinés de la montée sélectionnée. Ils sont
-posés au-dessus des segments de la trace, sur un liseré blanc, et doivent rester
-plus larges qu'eux pour se distinguer.
-
-Valeur par défaut : 9 px, soit le tracé coloré de 5 px épaissi de 4 px.
-"""
-type = "int"
-default = 9
-min = 4
-max = 12
-step = 1
-unit = "px"
-icon = "mdi-format-line-weight"
-
 # ---------------------------------------------------------------------------
 # Données OSM partagées (tunnels, communes).
 # `regions.json` et les `.osm.pbf` vivent sur le support externe configuré

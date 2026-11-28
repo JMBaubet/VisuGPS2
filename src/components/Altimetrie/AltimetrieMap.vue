@@ -2,6 +2,8 @@
   <div class="alt-map">
     <div ref="mapContainer" class="alt-map__canvas" />
 
+    <MapStyleWidget v-if="hasMapboxKey" view="altimetrie" slope />
+
     <v-card
       v-if="candidates.length > 0 && candidatePoint"
       class="alt-map__candidates"
@@ -46,16 +48,16 @@
  * Elle superpose :
  * - les segments de pente colorés — ou d'un aplat indigo si le réglage
  *   `Altimetrie.Visualisation.colorerPentes` est coupé — découpés sur la
- *   géométrie d'origine de la trace nettoyée (`trace.geojson`), sur un liseré
- *   blanc ;
+ *   géométrie d'origine de la trace nettoyée (`trace.geojson`), sans liseré ;
+ * - les montées non sélectionnées en teal ;
  * - les bornes vallée/sommet des montées ;
- * - la montée sélectionnée : ses segments de pente redessinés au-dessus,
- *   épaissis, avec leur liseré.
+ * - la montée sélectionnée : ses segments de pente redessinés au-dessus et
+ *   épaissis.
  *
  * En mode Tunnels, les bornes de montée sont masquées et un layer de tunnels
- * est affiché : trait teal de la charte sur un liseré blanc, tunnel sélectionné
- * en bleu épaissi. Un groupe fusionné est peint en une seule bande continue, du
- * premier au dernier portail.
+ * est affiché : trait teal de la charte, tunnel sélectionné en bleu épaissi. Un
+ * groupe fusionné est peint en une seule bande continue, du premier au dernier
+ * portail.
  *
  * En mode création, un clic près de la trace est projeté sur le segment le plus
  * proche et alimente la création d'une montée ou d'un tunnel ; les passages
@@ -88,13 +90,20 @@ import {
   MIN_TUNNEL_LENGTH_KM,
   tunnelRangeOverlaps,
 } from '../../utils/altimetrieTunnels'
-import { MAP_COLORS, MAP_WIDTHS, framePadding } from '../../utils/mapTheme'
+import MapStyleWidget from '../map/MapStyleWidget.vue'
+import {
+  MAP_3D_PITCH,
+  MAP_COLORS,
+  applyMapRelief,
+  casingWidth,
+  framePadding,
+} from '../../utils/mapTheme'
+import { DEFAULT_MAP_STYLE_ID, styleUrlFor } from '../../utils/mapStyles'
 import {
   ALTIMETRIE_LAYER_IDS,
-  ALTIMETRIE_MAP_STYLE,
   ALTIMETRIE_SOURCE_IDS,
-  ALTIMETRIE_TERRAIN_SOURCE,
   addAltimetrieLayers,
+  buildClimbFeatures,
   buildCreationPickFeature,
   buildMarkerFeatures,
   buildSegmentFeatures,
@@ -212,6 +221,8 @@ const readyQueue: Array<() => void> = []
 let resizeObserver: ResizeObserver | null = null
 /** Premier cadrage : la carte s'ouvre sur la trace entière, une seule fois. */
 let framed = false
+/** URL du style actuellement posé sur la carte (compare les changements). */
+let currentStyleUrl = ''
 
 const mapLoading = computed(() => hasMapboxKey.value && !mapReady.value)
 
@@ -227,13 +238,42 @@ function getParam(path: string): unknown {
   return settingsStore.getParamDef(path)?.value
 }
 
+/** Identifiant de style réglé pour la vue (`Carte.Style.altimetrie.style`). */
+function styleSettingId(): string {
+  const value = settingsStore.getParamDef('Carte.Style.altimetrie.style')?.value
+  return typeof value === 'string' ? value : DEFAULT_MAP_STYLE_ID
+}
+
+/** Relief 3D réglé pour la vue (`Carte.Style.altimetrie.mode3D`). */
+function mode3DSetting(): boolean {
+  return settingsStore.getParamDef('Carte.Style.altimetrie.mode3D')?.value === true
+}
+
+/** Applique le style réglé s'il diffère de celui de la carte. */
+function applyBaseStyle(): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+  const url = styleUrlFor(styleSettingId())
+  if (url === currentStyleUrl) return
+  currentStyleUrl = url
+  // `diff: false` : les sources et couches personnalisées sont toutes retirées
+  // puis recréées par l'écouteur `style.load` — aucun état résiduel. Les deux
+  // propriétés de police locales sont requises par le type de Mapbox.
+  instance.setStyle(url, {
+    diff: false,
+    localFontFamily: undefined,
+    localIdeographFontFamily: undefined,
+  })
+}
+
 /**
  * Applique les réglages `Altimetrie.Visualisation` aux couches Mapbox.
  *
  * `colorerPentes` choisit la couleur des segments : catégorie de pente, ou
- * aplat indigo de la charte. Les liserés blancs suivent la largeur du trait avec
- * 4 px de plus. La montée sélectionnée est redessinée au-dessus avec sa largeur
- * propre (`largeurTraceSelectionnee`, par défaut base + 4) et la même couleur.
+ * aplat indigo de la charte. Les montées non sélectionnées (teal) restent plus
+ * larges que la trace pour la recouvrir. La montée sélectionnée est redessinée
+ * au-dessus **à la largeur de la trace**, avec un liseré blanc ; elle garde ses
+ * couleurs de pente en mode « pentes » et prend le violet d'édition en mode uni.
  */
 function applyLayerStyle(): void {
   const instance = map.value
@@ -243,37 +283,44 @@ function applyLayerStyle(): void {
   const largeurBrute = Number(
     getParam('Altimetrie.Visualisation.largeurTrace') ?? 5,
   )
-  const selectionBrute = Number(
-    getParam('Altimetrie.Visualisation.largeurTraceSelectionnee') ?? 9,
-  )
   const largeurTrace = Number.isFinite(largeurBrute) ? largeurBrute : 5
-  const largeurSelection = Number.isFinite(selectionBrute) ? selectionBrute : 9
   const pentes = getParam('Altimetrie.Visualisation.colorerPentes') !== false
-  const couleur = pentes
+  const couleurSegments = pentes
     ? (['get', 'color'] as unknown as ExpressionSpecification)
     : MAP_COLORS.trace
+  const couleurSelection = pentes
+    ? (['get', 'color'] as unknown as ExpressionSpecification)
+    : MAP_COLORS.edition
 
-  instance.setPaintProperty(ALTIMETRIE_LAYER_IDS.segments, 'line-color', couleur)
+  instance.setPaintProperty(
+    ALTIMETRIE_LAYER_IDS.segments,
+    'line-color',
+    couleurSegments,
+  )
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.segments,
     'line-width',
     largeurTrace,
   )
   instance.setPaintProperty(
-    ALTIMETRIE_LAYER_IDS.segmentsCasing,
+    ALTIMETRIE_LAYER_IDS.climbs,
     'line-width',
-    largeurTrace + MAP_WIDTHS.casingExtra,
+    largeurTrace + 2,
   )
-  instance.setPaintProperty(ALTIMETRIE_LAYER_IDS.selected, 'line-color', couleur)
+  instance.setPaintProperty(
+    ALTIMETRIE_LAYER_IDS.selected,
+    'line-color',
+    couleurSelection,
+  )
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.selected,
     'line-width',
-    largeurSelection,
+    largeurTrace,
   )
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.selectedCasing,
     'line-width',
-    largeurSelection + MAP_WIDTHS.casingExtra,
+    casingWidth(largeurTrace),
   )
 }
 
@@ -725,6 +772,7 @@ function render(fit = false): void {
       instance,
       ALTIMETRIE_SOURCE_IDS.segments,
     )
+    const climbsSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.climbs)
     const markersSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.markers)
     const selectedSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.selected)
     const tunnelsSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.tunnels)
@@ -775,6 +823,7 @@ function render(fit = false): void {
       )
       markersSource?.setData(emptyFC())
       selectedSource?.setData(emptyFC())
+      climbsSource?.setData(emptyFC())
     } else {
       tunnelsSource?.setData(emptyFC())
       tunnelEndpointsSource?.setData(emptyFC())
@@ -785,9 +834,13 @@ function render(fit = false): void {
         selectedSource?.setData(
           buildSelectedClimbSegments(file, props.selectedClimbId, path),
         )
+        climbsSource?.setData(
+          buildClimbFeatures(file, props.selectedClimbId, path),
+        )
       } else {
         markersSource?.setData(emptyFC())
         selectedSource?.setData(emptyFC())
+        climbsSource?.setData(emptyFC())
       }
     }
 
@@ -911,6 +964,24 @@ function centerOnDistance(distanceM: number): void {
   instance.easeTo({ center: [point.lon, point.lat], duration: 500 })
 }
 
+/**
+ * (Re)crée le relief, les sources et les couches, puis applique les réglages de
+ * visualisation. Appelée au `load` et après chaque changement de style.
+ */
+function prepareLayers(): void {
+  const instance = map.value
+  if (!instance) return
+  // Les sources sont (re)créées vides : la géométrie des segments doit être
+  // recalculée même si le fichier n'a pas changé, sinon `render` la croirait
+  // déjà poussée et la trace resterait invisible après un changement de style.
+  lastSegmentsSource = null
+  lastSegmentsPath = null
+  applyMapRelief(instance, mode3DSetting(), 0)
+  addAltimetrieLayers(instance)
+  applyLayerStyle()
+  updateCursor()
+}
+
 async function initializeMap(token: string): Promise<void> {
   if (!mapContainer.value) return
 
@@ -919,16 +990,19 @@ async function initializeMap(token: string): Promise<void> {
   const center: [number, number] = firstProfilePoint
     ? [firstProfilePoint.lon, firstProfilePoint.lat]
     : [2.6, 46.6]
+  const styleId = styleSettingId()
+  const mode3D = mode3DSetting()
 
   const instance = new mapboxgl.Map({
     container: mapContainer.value,
-    style: ALTIMETRIE_MAP_STYLE,
+    style: styleUrlFor(styleId),
     center,
     zoom: 11,
-    pitch: 60,
+    pitch: mode3D ? MAP_3D_PITCH : 0,
     bearing: 0,
     antialias: true,
   })
+  currentStyleUrl = styleUrlFor(styleId)
   map.value = instance
 
   instance.on('click', onMapClick)
@@ -955,23 +1029,7 @@ async function initializeMap(token: string): Promise<void> {
 
   instance.on('load', () => {
     mapReady.value = true
-
-    if (!instance.getSource(ALTIMETRIE_TERRAIN_SOURCE)) {
-      instance.addSource(ALTIMETRIE_TERRAIN_SOURCE, {
-        type: 'raster-dem',
-        url: 'mapbox://mapbox.terrain-rgb',
-        tileSize: 512,
-        maxzoom: 14,
-      })
-    }
-    instance.setTerrain({
-      source: ALTIMETRIE_TERRAIN_SOURCE,
-      exaggeration: 1.5,
-    })
-
-    addAltimetrieLayers(instance)
-    applyLayerStyle()
-    updateCursor()
+    prepareLayers()
 
     const queue = readyQueue.splice(0)
     for (const fn of queue) {
@@ -982,6 +1040,16 @@ async function initializeMap(token: string): Promise<void> {
       }
     }
     render(true)
+  })
+
+  // Après un changement de style (le premier `style.load` précède `load`) : les
+  // couches sont recréées et les données rejouées, sans recadrer la carte. Si
+  // nos sources sont encore là, il n'y a rien à refaire.
+  instance.on('style.load', () => {
+    if (!mapReady.value) return
+    if (instance.getSource(ALTIMETRIE_SOURCE_IDS.segments)) return
+    prepareLayers()
+    render(false)
   })
 }
 
@@ -1099,6 +1167,23 @@ watch(
   () => settingsStore.settings,
   () => applyLayerStyle(),
   { deep: true },
+)
+
+// Style et relief de la carte : le widget écrit les réglages de la vue, la
+// carte les suit. Les observateurs ne se déclenchent que sur un vrai
+// changement de valeur.
+watch(
+  () => settingsStore.getParamDef('Carte.Style.altimetrie.style')?.value,
+  () => whenMapReady(() => applyBaseStyle()),
+)
+
+watch(
+  () => settingsStore.getParamDef('Carte.Style.altimetrie.mode3D')?.value,
+  value => {
+    whenMapReady(() => {
+      if (map.value) applyMapRelief(map.value, value === true)
+    })
+  },
 )
 
 defineExpose({

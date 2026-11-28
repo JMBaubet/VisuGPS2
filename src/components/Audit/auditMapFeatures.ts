@@ -5,12 +5,12 @@
 // charge de les publier dans les registres de couches.
 //
 // Les géométries sont hétérogènes dans un layer unique : chaque feature porte
-// ses propriétés visuelles (`color`, `width`, `casingWidth`, `opacity`,
-// `radius`, `fill`, `stroke`, `strokeWidth`) et son `popupHtml`, conformément au
-// rendu data-driven de la référence.
+// ses propriétés visuelles (`color`, `width`, `opacity`, `radius`, `fill`,
+// `stroke`, `strokeWidth`) et son `popupHtml`, conformément au rendu
+// data-driven de la référence.
 
 import type { AuditPoint, Finding, MapOverlay } from '../../stores/audit'
-import { casingWidth, MAP_COLORS, selectionWidth } from '../../utils/mapTheme'
+import { MAP_COLORS, selectionWidth } from '../../utils/mapTheme'
 import { AUDIT_COLORS } from './auditMapLayers'
 
 /** Propriétés visuelles et popup portées par une feature. */
@@ -88,9 +88,8 @@ export interface FindingRender {
 /**
  * Propriétés d'un trait de portion d'anomalie.
  *
- * Une portion non sélectionnée est en teal avec son liseré ; la sélection
- * reprend la couleur d'état de l'anomalie (`color`) et s'épaissit de 4 px. Le
- * liseré suit toujours l'épaisseur du trait (`casingWidth`).
+ * Une portion non sélectionnée est en teal ; la sélection reprend la couleur
+ * d'état de l'anomalie (`color`) et s'épaissit de 4 px. Aucun liseré.
  */
 function segmentLineProps(
   color: string,
@@ -99,11 +98,9 @@ function segmentLineProps(
   opacity: number,
   popup: string,
 ): FeatureProps {
-  const paintedWidth = selected ? selectionWidth(width) : width
   return {
     color: selected ? color : MAP_COLORS.segment,
-    width: paintedWidth,
-    casingWidth: casingWidth(paintedWidth),
+    width: selected ? selectionWidth(width) : width,
     opacity,
     popupHtml: popup,
   }

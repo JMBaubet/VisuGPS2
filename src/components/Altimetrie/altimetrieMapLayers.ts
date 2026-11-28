@@ -4,18 +4,18 @@
 // La carte affiche :
 // - les segments de pente colorés (ou d'un aplat indigo si
 //   `Altimetrie.Visualisation.colorerPentes` est coupé), découpés sur la
-//   géométrie d'origine de la trace nettoyée (`trace.geojson`), sur un liseré
-//   blanc ;
+//   géométrie d'origine de la trace nettoyée (`trace.geojson`) ;
+// - les montées **non sélectionnées** en teal, sans liseré ;
 // - les bornes vallée/sommet de chaque montée ;
 // - la montée sélectionnée : ses segments de pente **redessinés au-dessus**,
-//   épaissis de 4 px, avec leur liseré ;
-// - en mode Tunnels, les tunnels en **teal** sur un liseré blanc, le groupe
-//   sélectionné en **bleu** épaissi. Un groupe fusionné est peint comme une
-//   seule bande continue : l'écart n'est pas dessiné comme du tunnel dans
+//   épaissis de 4 px, sur un liseré blanc ;
+// - en mode Tunnels, les tunnels en **teal**, le groupe sélectionné en
+//   **violet** épaissi, sur un liseré blanc. Un groupe fusionné est peint comme
+//   une seule bande continue : l'écart n'est pas dessiné comme du tunnel dans
 //   `tunnels.json`, mais il l'est à l'écran pour donner une représentation
 //   unique de la fusion.
 //
-// La charte (indigo, teal, liseré blanc, +4 px de sélection) vient de
+// La charte (indigo, teal, +4 px de sélection, sans liseré) vient de
 // `utils/mapTheme`. Les couleurs de pente viennent de `altimetrieCategories` :
 // elles sont identiques dans la liste, le graphe et la carte.
 
@@ -38,11 +38,9 @@ import { haversineMeters } from '../../utils/geo'
 import { PIN_COLORS, createPinImage } from '../../utils/mapPins'
 import { MAP_COLORS } from '../../utils/mapTheme'
 
-export const ALTIMETRIE_MAP_STYLE = 'mapbox://styles/mapbox/standard-satellite'
-export const ALTIMETRIE_TERRAIN_SOURCE = 'altimetrie-terrain'
-
 export const ALTIMETRIE_SOURCE_IDS = {
   segments: 'altimetrie-segments',
+  climbs: 'altimetrie-climbs',
   markers: 'altimetrie-markers',
   selected: 'altimetrie-selected',
   tunnels: 'altimetrie-tunnels',
@@ -51,11 +49,10 @@ export const ALTIMETRIE_SOURCE_IDS = {
 } as const
 
 export const ALTIMETRIE_LAYER_IDS = {
-  segmentsCasing: 'altimetrie-segments-casing',
+  segments: 'altimetrie-segments-line',
+  climbs: 'altimetrie-climbs-line',
   selectedCasing: 'altimetrie-selected-casing',
   selected: 'altimetrie-selected-line',
-  segments: 'altimetrie-segments-line',
-  tunnelsCasing: 'altimetrie-tunnels-casing',
   tunnels: 'altimetrie-tunnels-line',
   selectedTunnelsCasing: 'altimetrie-tunnels-selected-casing',
   selectedTunnels: 'altimetrie-tunnels-selected',
@@ -91,6 +88,7 @@ export function addAltimetrieLayers(map: Map): void {
   const empty = emptyFC()
 
   map.addSource(ALTIMETRIE_SOURCE_IDS.segments, { type: 'geojson', data: empty })
+  map.addSource(ALTIMETRIE_SOURCE_IDS.climbs, { type: 'geojson', data: empty })
   map.addSource(ALTIMETRIE_SOURCE_IDS.markers, { type: 'geojson', data: empty })
   map.addSource(ALTIMETRIE_SOURCE_IDS.selected, { type: 'geojson', data: empty })
   map.addSource(ALTIMETRIE_SOURCE_IDS.tunnels, { type: 'geojson', data: empty })
@@ -105,22 +103,9 @@ export function addAltimetrieLayers(map: Map): void {
 
   addPinImages(map)
 
-  // Ordre d'empilement (bas → haut) : liseré et segments de trace, montée
-  // sélectionnée redessinée au-dessus, puis tunnels et tunnel sélectionné,
-  // enfin bornes, portails et repère de création.
-  const segmentsCasing: LineLayerSpecification = {
-    id: ALTIMETRIE_LAYER_IDS.segmentsCasing,
-    type: 'line',
-    source: ALTIMETRIE_SOURCE_IDS.segments,
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': '#ffffff',
-      'line-width': 9,
-      'line-opacity': 0.75,
-    },
-  }
-  map.addLayer(segmentsCasing)
-
+  // Ordre d'empilement (bas → haut) : segments de trace, montées non
+  // sélectionnées (teal), montée sélectionnée (ses pentes, épaissie), puis
+  // tunnels et tunnel sélectionné, enfin bornes, portails et repère de création.
   const segments: LineLayerSpecification = {
     id: ALTIMETRIE_LAYER_IDS.segments,
     type: 'line',
@@ -136,9 +121,26 @@ export function addAltimetrieLayers(map: Map): void {
   }
   map.addLayer(segments)
 
-  // Montée sélectionnée : mêmes segments de pente, redessinés **au-dessus** et
-  // épaissis, sur un liseré blanc. `AltimetrieMap` applique la largeur et la
-  // couleur après le `load` (réglages `Altimetrie.Visualisation`).
+  // Montées non sélectionnées : trait teal sur la trace, sans liseré. Il est
+  // plus large que la trace pour la recouvrir franchement. La sélection est
+  // dessinée à part, avec ses couleurs de pente.
+  const climbs: LineLayerSpecification = {
+    id: ALTIMETRIE_LAYER_IDS.climbs,
+    type: 'line',
+    source: ALTIMETRIE_SOURCE_IDS.climbs,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': MAP_COLORS.segment,
+      'line-width': 7,
+      'line-opacity': 0.95,
+    },
+  }
+  map.addLayer(climbs)
+
+  // Montée sélectionnée : mêmes segments de pente, redessinés **au-dessus** à
+  // la **largeur de la trace**, sur un **liseré blanc** — seule la portion en
+  // édition en porte un. `AltimetrieMap` applique la largeur après le `load`
+  // (réglage `Altimetrie.Visualisation.largeurTrace`).
   const selectedCasing: LineLayerSpecification = {
     id: ALTIMETRIE_LAYER_IDS.selectedCasing,
     type: 'line',
@@ -146,7 +148,7 @@ export function addAltimetrieLayers(map: Map): void {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': '#ffffff',
-      'line-width': 13,
+      'line-width': 9,
       'line-opacity': 0.9,
     },
   }
@@ -159,29 +161,16 @@ export function addAltimetrieLayers(map: Map): void {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': ['get', 'color'] as unknown as ExpressionSpecification,
-      'line-width': 9,
+      'line-width': 5,
       'line-opacity': 0.95,
     },
   }
   map.addLayer(selected)
 
-  // Tunnels : trait teal de la charte sur un liseré blanc. Ils sont au-dessus
-  // des segments de pente et sous les bornes de montée (vides en mode Tunnels).
-  // Les tronçons d'un groupe fusionné restent des LineString distinctes :
-  // l'écart n'est jamais peint.
-  const tunnelsCasing: LineLayerSpecification = {
-    id: ALTIMETRIE_LAYER_IDS.tunnelsCasing,
-    type: 'line',
-    source: ALTIMETRIE_SOURCE_IDS.tunnels,
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': '#ffffff',
-      'line-width': 9,
-      'line-opacity': 0.9,
-    },
-  }
-  map.addLayer(tunnelsCasing)
-
+  // Tunnels : trait teal de la charte, sans liseré. Ils sont au-dessus des
+  // segments de pente et sous les bornes de montée (vides en mode Tunnels). Les
+  // tronçons d'un groupe fusionné restent des LineString distinctes : l'écart
+  // n'est jamais peint.
   const tunnels: LineLayerSpecification = {
     id: ALTIMETRIE_LAYER_IDS.tunnels,
     type: 'line',
@@ -189,13 +178,14 @@ export function addAltimetrieLayers(map: Map): void {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': MAP_COLORS.segment,
-      'line-width': 5,
+      'line-width': 6,
       'line-opacity': 1,
     },
   }
   map.addLayer(tunnels)
 
-  // Tunnel sélectionné : bleu de la charte, épaissi de 4 px, avec son liseré.
+  // Tunnel sélectionné : **violet** de la charte, à la largeur de la trace, sur
+  // un liseré blanc — seule la portion en édition en porte un.
   const selectedTunnelsCasing: LineLayerSpecification = {
     id: ALTIMETRIE_LAYER_IDS.selectedTunnelsCasing,
     type: 'line',
@@ -204,7 +194,7 @@ export function addAltimetrieLayers(map: Map): void {
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': '#ffffff',
-      'line-width': 13,
+      'line-width': 9,
       'line-opacity': 0.9,
     },
   }
@@ -217,8 +207,8 @@ export function addAltimetrieLayers(map: Map): void {
     filter: ['==', ['get', 'selected'], true] as unknown as ExpressionSpecification,
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color': MAP_COLORS.tunnel,
-      'line-width': 9,
+      'line-color': MAP_COLORS.edition,
+      'line-width': 5,
       'line-opacity': 1,
     },
   }
@@ -507,6 +497,39 @@ export function buildSegmentFeatures(
     features.push({
       type: 'Feature',
       properties: { color: colorForCategoryId(segment.categoryId) },
+      geometry: { type: 'LineString', coordinates },
+    })
+  }
+
+  return { type: 'FeatureCollection', features }
+}
+
+/**
+ * Traits des montées **non sélectionnées** : la portion de trace de chaque
+ * montée, dessinée en teal au-dessus des segments de pente. La montée
+ * sélectionnée est exclue — elle est dessinée à part, avec ses couleurs de
+ * pente et son épaisseur de sélection.
+ */
+export function buildClimbFeatures(
+  file: AltimetrieFile,
+  selectedClimbId: number | null,
+  path: TracePath | null = null,
+): GeoJSON.FeatureCollection {
+  const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
+
+  for (const climb of file.climbs) {
+    if (climb.id === selectedClimbId) continue
+    const coordinates = sliceCoordinates(
+      file,
+      path,
+      climb.startKm * 1000,
+      climb.endKm * 1000,
+    )
+    if (coordinates.length < 2) continue
+
+    features.push({
+      type: 'Feature',
+      properties: { climbId: climb.id },
       geometry: { type: 'LineString', coordinates },
     })
   }

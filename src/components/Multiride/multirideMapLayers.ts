@@ -6,11 +6,11 @@
 // définie ici une fois pour les deux.
 //
 // Charte commune aux trois cartes (`utils/mapTheme`) : la trace de fond est en
-// indigo, sans liseré ; un emprunt **non sélectionné** est en **teal** avec un
-// liseré blanc ; le segment **en édition** reprend les couleurs de sens de son
-// édition — vert pour la référence, jaune pour l'aller, rouge pour le retour —
-// et s'épaissit de 4 px. C'est aussi la palette du ruban et des libellés du
-// panneau, qui annoncent donc ce que l'on verra en sélectionnant.
+// indigo ; un emprunt **non sélectionné** est en **teal**, sans liseré ; le
+// segment **en édition** reprend les couleurs de sens de son édition — vert
+// pour la référence, jaune pour l'aller, rouge pour le retour —, s'épaissit de
+// 4 px et reçoit un **liseré blanc**. C'est aussi la palette du ruban et des
+// libellés du panneau, qui annoncent donc ce que l'on verra en sélectionnant.
 //
 // Mapbox GL n'a pas de « panes » nommés : l'empilement est déterminé par
 // l'**ordre d'ajout** des couches (bas → haut). C'est ce qui impose **trois
@@ -41,8 +41,6 @@ export const MULTIRIDE_COLORS = {
   trace: MAP_COLORS.trace,
   /** Emprunt non sélectionné — teal de la charte partagée. */
   segment: MAP_COLORS.segment,
-  /** Liseré des emprunts — blanc de la charte partagée. */
-  casing: MAP_COLORS.casing,
   /** Édition — emprunt de référence (vert 500). */
   reference: MAP_COLORS.reference,
   /** Édition — emprunt de même sens (jaune 500). */
@@ -56,16 +54,16 @@ export const MULTIRIDE_COLORS = {
 } as const
 
 /**
- * Épaisseurs et opacités de la spécification (§F-11) : la référence est le
- * trait le plus épais, et l'épaisseur décroissante distingue les sens même sur
- * une capture sans légende. Toutes dépassent la trace de fond (5 px) pour
- * rester visibles par-dessus.
+ * Épaisseurs et opacités : la référence est le trait le plus épais, et
+ * l'épaisseur décroissante distingue les sens. **Aucune portion non
+ * sélectionnée ne dépasse la trace de fond** (5 px) ; seule la portion en
+ * édition s'épaissit de 4 px.
  */
 export const MULTIRIDE_STYLE = {
   traceWidth: MAP_WIDTHS.trace,
-  referenceWidth: 9,
-  allerWidth: 7,
-  retourWidth: 6,
+  referenceWidth: 5,
+  allerWidth: 4,
+  retourWidth: 3,
   referenceOpacity: 0.85,
   passageOpacity: 0.95,
   /** Opacité d'un segment écarté par l'utilisateur (faux positif). */
@@ -81,7 +79,7 @@ export const SOURCE_IDS = {
 /** Identifiants des couches, dans l'ordre d'empilement (bas → haut). */
 export const LAYER_IDS = {
   trace: 'mrl-trace-line',
-  passagesCasing: 'mrl-passages-casing',
+  selectionCasing: 'mrl-selection-casing',
   reference: 'mrl-passage-reference',
   aller: 'mrl-passage-aller',
   retour: 'mrl-passage-retour',
@@ -95,8 +93,7 @@ export const PASSAGE_LAYER_IDS: string[] = [
   LAYER_IDS.retour,
 ]
 
-/** Style de carte et vue de repli (comme les autres cartes de l'application). */
-export const MULTIRIDE_MAP_STYLE = 'mapbox://styles/mapbox/outdoors-v12'
+/** Vue de repli : le style, lui, vient des réglages `Carte.Style`. */
 export const MULTIRIDE_MAP_CENTER: [number, number] = [2.6, 46.6]
 export const MULTIRIDE_MAP_ZOOM = 6
 
@@ -153,27 +150,16 @@ function paintColorExpression(sens: MultirideSens): ExpressionSpecification {
 }
 
 /**
- * Épaisseur réactive de la couche : la portion sélectionnée s'épaissit de 4 px,
- * et le survol ajoute 3 px de plus (spécification §F-13), via l'état de feature
- * — la donnée n'est pas retouchée.
+ * Épaisseur de la couche : la portion sélectionnée s'épaissit de 4 px
+ * (`selectedWidth`), les autres gardent leur largeur nominale. Pas de
+ * d'épaississement au survol : il ferait dépasser la trace de fond.
  */
 function paintWidthExpression(): ExpressionSpecification {
-  const selected = ['get', 'selectedWidth']
-  const nominal = ['get', 'width']
-  return [
-    '+',
-    ['case', ['boolean', ['get', 'selected'], false], selected, nominal],
-    ['case', ['boolean', ['feature-state', 'hover'], false], 3, 0],
-  ] as unknown as ExpressionSpecification
-}
-
-/** Épaisseur du liseré : il suit la largeur de la portion, sélection comprise. */
-function casingWidthExpression(): ExpressionSpecification {
   return [
     'case',
     ['boolean', ['get', 'selected'], false],
-    ['get', 'selectedCasingWidth'],
-    ['get', 'casingWidth'],
+    ['get', 'selectedWidth'],
+    ['get', 'width'],
   ] as unknown as ExpressionSpecification
 }
 
@@ -184,7 +170,7 @@ const LINE_LAYOUT = { 'line-cap': 'round', 'line-join': 'round' } as const
 export interface MultirideMapHandlers {
   /** Clic sur un emprunt : popup et sélection du segment. */
   onClick: (e: MapLayerMouseEvent) => void
-  /** Entrée du pointeur : épaississement. */
+  /** Entrée du pointeur : curseur main (pas d'épaississement). */
   onEnter: (e: MapLayerMouseEvent) => void
   /** Sortie du pointeur : retour au trait nominal. */
   onLeave: (e: MapLayerMouseEvent) => void
@@ -192,12 +178,18 @@ export interface MultirideMapHandlers {
 
 /**
  * Crée les sources et les couches de la carte, dans l'ordre d'empilement :
- * trace de fond, puis référence, aller et retour, puis les bornes de la trace.
+ * trace de fond, liseré, puis référence, aller et retour, puis les bornes.
  *
  * Idempotente : un second appel après un `load` sans destruction préalable est
- * sans effet.
+ * sans effet. `bindHandlers` est faux lors d'une **reconstruction après
+ * changement de style** : les écouteurs Mapbox sont indexés par identifiant de
+ * couche et survivent à `setStyle`.
  */
-export function initMultirideLayers(map: Map, handlers: MultirideMapHandlers): void {
+export function initMultirideLayers(
+  map: Map,
+  handlers: MultirideMapHandlers,
+  bindHandlers = true,
+): void {
   if (map.getSource(SOURCE_IDS.trace)) return
 
   map.addSource(SOURCE_IDS.trace, { type: 'geojson', data: emptyFC() })
@@ -217,21 +209,23 @@ export function initMultirideLayers(map: Map, handlers: MultirideMapHandlers): v
   }
   map.addLayer(traceLayer)
 
-  // Liseré blanc commun aux emprunts : **une seule couche**, sous les trois
-  // couches de sens, dont l'épaisseur suit chaque portion (sélection comprise)
-  // et l'opacité celle du segment — un faux positif est estompé, liseré compris.
-  const casingLayer: LineLayerSpecification = {
-    id: LAYER_IDS.passagesCasing,
+  // Liseré blanc de la portion **en édition** : une seule couche, sous les trois
+  // couches de sens, dont l'épaisseur suit la portion. Il n'apparaît que sur
+  // l'emprunt dont les bornes sont en cours d'édition — ni sur une simple
+  // sélection de segment, ni sur les autres emprunts.
+  const selectionCasing: LineLayerSpecification = {
+    id: LAYER_IDS.selectionCasing,
     type: 'line',
     source: SOURCE_IDS.passages,
+    filter: ['==', ['get', 'editing'], true] as unknown as FilterSpecification,
     layout: LINE_LAYOUT,
     paint: {
-      'line-color': MULTIRIDE_COLORS.casing,
-      'line-width': casingWidthExpression(),
+      'line-color': '#ffffff',
+      'line-width': ['get', 'selectedCasingWidth'],
       'line-opacity': opacityExpression(0.9),
     },
   }
-  map.addLayer(casingLayer)
+  map.addLayer(selectionCasing)
 
   // Les emprunts, du plus épais au plus fin : la référence passe **sous** les
   // emprunts qui la recouvrent.
@@ -285,10 +279,12 @@ export function initMultirideLayers(map: Map, handlers: MultirideMapHandlers): v
   }
   map.addLayer(endsLayer)
 
-  for (const layerId of PASSAGE_LAYER_IDS) {
-    map.on('click', layerId, handlers.onClick)
-    map.on('mouseenter', layerId, handlers.onEnter)
-    map.on('mouseleave', layerId, handlers.onLeave)
+  if (bindHandlers) {
+    for (const layerId of PASSAGE_LAYER_IDS) {
+      map.on('click', layerId, handlers.onClick)
+      map.on('mouseenter', layerId, handlers.onEnter)
+      map.on('mouseleave', layerId, handlers.onLeave)
+    }
   }
 }
 

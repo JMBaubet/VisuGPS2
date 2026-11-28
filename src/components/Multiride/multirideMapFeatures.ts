@@ -78,17 +78,25 @@ export function passageCoords(
 
 /**
  * Feature d'un emprunt : sa portion complète, son sens, son popup et ses
- * épaisseurs (nominale et de sélection), pour que la couche arbitre seule la
- * couleur et l'épaisseur à peindre.
+ * épaisseurs (nominale, de sélection et de liseré), pour que la couche arbitre
+ * seule la couleur et l'épaisseur à peindre.
+ *
+ * `editingPassage` désigne l'emprunt dont les bornes sont en cours d'édition :
+ * lui seul porte le liseré blanc.
  */
 function passageFeature(
   passage: MultiridePassage,
   tracePoints: TracePoint[],
   selectedSegment: number | null,
+  editingPassage: { segment: number; passage: number } | null,
 ): GeoJSON.Feature | null {
   const coords = passageCoords(passage, tracePoints)
   if (coords.length < 2) return null
   const width = sensWidth(passage.sens)
+  const editing =
+    editingPassage !== null &&
+    passage.segment === editingPassage.segment &&
+    passage.passage === editingPassage.passage
   return {
     type: 'Feature',
     id: passageFeatureId(passage),
@@ -98,8 +106,8 @@ function passageFeature(
       sens: passage.sens,
       fauxPositif: passage.fauxPositif,
       selected: passage.segment === selectedSegment,
+      editing,
       width,
-      casingWidth: casingWidth(width),
       selectedWidth: selectionWidth(width),
       selectedCasingWidth: casingWidth(selectionWidth(width)),
       popupHtml: passagePopupHtml(passage),
@@ -114,12 +122,14 @@ function passageFeature(
  * La trace de fond et ses bornes sont émises même sans emprunt : la vue montre
  * toujours la trace sur laquelle la détection a porté. `selectedSegment` marque
  * les emprunts du segment suivi, pour que la couche leur applique la couleur et
- * l'épaisseur d'édition.
+ * l'épaisseur d'édition ; `editingPassage` marque celui dont les bornes sont en
+ * cours d'édition, seul à porter le liseré blanc.
  */
 export function buildMultirideRender(
   passages: MultiridePassage[],
   tracePoints: TracePoint[],
   selectedSegment: number | null = null,
+  editingPassage: { segment: number; passage: number } | null = null,
 ): MultirideRender {
   const traceCoords: [number, number][] = tracePoints.map((p) => [p.lon, p.lat])
 
@@ -160,7 +170,7 @@ export function buildMultirideRender(
         }
 
   const passageFeatures = passages
-    .map((p) => passageFeature(p, tracePoints, selectedSegment))
+    .map(p => passageFeature(p, tracePoints, selectedSegment, editingPassage))
     .filter((f): f is GeoJSON.Feature => f !== null)
 
   return {

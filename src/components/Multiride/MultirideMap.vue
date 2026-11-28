@@ -26,9 +26,9 @@ import type { TracePoint } from '../../stores/traces'
 import { useSettingsStore } from '../../stores/settings'
 import { snapToPoint } from '../../algorithms/segmentBounds'
 import type { MultirideBoundsDraft, MultirideEditTarget } from './multirideFormat'
+import MapStyleWidget from '../map/MapStyleWidget.vue'
 import {
   MULTIRIDE_MAP_CENTER,
-  MULTIRIDE_MAP_STYLE,
   MULTIRIDE_MAP_ZOOM,
   SOURCE_IDS,
   initMultirideLayers,
@@ -37,7 +37,8 @@ import {
 } from './multirideMapLayers'
 import { buildMultirideRender, passageCoords, segmentBounds } from './multirideMapFeatures'
 import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
-import { framePadding, type FrameInsets } from '../../utils/mapTheme'
+import { MAP_3D_PITCH, applyMapRelief, framePadding, type FrameInsets } from '../../utils/mapTheme'
+import { DEFAULT_MAP_STYLE_ID, styleUrlFor } from '../../utils/mapStyles'
 
 /**
  * Place occupée par la fenêtre d'action, en haut à gauche de la carte
@@ -77,8 +78,8 @@ const readyQueue: Array<() => void> = []
 
 let currentPopup: mapboxgl.Popup | null = null
 let resizeObserver: ResizeObserver | null = null
-/** Emprunt actuellement survolé, pour ne remettre à zéro que celui-là. */
-let hoveredId: string | null = null
+/** URL du style actuellement posé sur la carte (compare les changements). */
+let currentStyleUrl = ''
 /** Premier cadrage : la vue s'ouvre sur la trace entière, une seule fois. */
 let framed = false
 
@@ -145,28 +146,15 @@ function onPassageClick(e: mapboxgl.MapLayerMouseEvent): void {
   if (typeof segment === 'number') emit('select-segment', segment)
 }
 
-/** Survol d'un emprunt : épaississement, par l'état de feature. */
-function onPassageEnter(e: mapboxgl.MapLayerMouseEvent): void {
-  if (props.editing || !map.value) return
-  const feature = e.features?.[0]
-  if (feature === undefined || feature.id === undefined) return
-  if (hoveredId !== null && hoveredId !== feature.id) clearHover()
-  hoveredId = String(feature.id)
-  map.value.setFeatureState({ source: SOURCE_IDS.passages, id: feature.id }, { hover: true })
+/** Survol d'un emprunt : curseur main. Aucun épaississement (il dépasserait la trace). */
+function onPassageEnter(_e: mapboxgl.MapLayerMouseEvent): void {
+  if (props.editing) return
   if (mapContainer.value) mapContainer.value.style.cursor = 'pointer'
 }
 
-/** Sortie du pointeur : retour au trait nominal. */
+/** Sortie du pointeur : curseur normal. */
 function onPassageLeave(): void {
-  clearHover()
   if (mapContainer.value) mapContainer.value.style.cursor = ''
-}
-
-/** Retire l'état de survol de l'emprunt pointé. */
-function clearHover(): void {
-  if (!map.value || hoveredId === null) return
-  map.value.setFeatureState({ source: SOURCE_IDS.passages, id: hoveredId }, { hover: false })
-  hoveredId = null
 }
 
 // ─── Rendu ────────────────────────────────────────────────────────────
@@ -181,6 +169,7 @@ function render(fit = false): void {
       displayedPassages.value,
       props.tracePoints,
       props.selectedSegment,
+      props.editing,
     )
     setTraceData(instance, built.trace, built.ends)
     setPassageData(instance, built.passages)
@@ -408,21 +397,77 @@ function resetDraft(): void {
 
 // ─── Cycle de vie de la carte ─────────────────────────────────────────
 
+/** Identifiant de style réglé pour la vue (`Carte.Style.multiride.style`). */
+function styleSettingId(): string {
+  const value = settingsStore.getParamDef('Carte.Style.multiride.style')?.value
+  return typeof value === 'string' ? value : DEFAULT_MAP_STYLE_ID
+}
+
+/** Relief 3D réglé pour la vue (`Carte.Style.multiride.mode3D`). */
+function mode3DSetting(): boolean {
+  return settingsStore.getParamDef('Carte.Style.multiride.mode3D')?.value === true
+}
+
+/** Applique le style réglé s'il diffère de celui de la carte. */
+function applyBaseStyle(): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+  const url = styleUrlFor(styleSettingId())
+  if (url === currentStyleUrl) return
+  currentStyleUrl = url
+  // `diff: false` : toutes les sources et couches personnalisées sont retirées
+  // puis recréées par `style.load` — aucun état résiduel. Les deux propriétés de
+  // police locales sont requises par le type de Mapbox.
+  instance.setStyle(url, {
+    diff: false,
+    localFontFamily: undefined,
+    localIdeographFontFamily: undefined,
+  })
+}
+
+/** Écouteurs des emprunts, liés une fois et conservés après `setStyle`. */
+const passageHandlers = {
+  onClick: (e: mapboxgl.MapLayerMouseEvent) => onPassageClick(e),
+  onEnter: (e: mapboxgl.MapLayerMouseEvent) => onPassageEnter(e),
+  onLeave: () => onPassageLeave(),
+}
+
+/**
+ * Reconstruit les couches après un changement de style et rejoue les données.
+ *
+ * `initMultirideLayers` est idempotente : après `setStyle` les sources ont
+ * disparu, elle les recrée. Les écouteurs ne sont pas réattachés — ils
+ * survivent au changement de style.
+ */
+function rebootstrapLayers(): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+  initMultirideLayers(instance, passageHandlers, false)
+  applyMapRelief(instance, mode3DSetting(), 0)
+  render(false)
+  ensureHandles()
+}
+
 async function initializeMap(token: string): Promise<void> {
   if (!mapContainer.value) return
 
   mapboxgl.accessToken = token
+  const styleId = styleSettingId()
+  const mode3D = mode3DSetting()
   const instance = new mapboxgl.Map({
     container: mapContainer.value,
-    style: MULTIRIDE_MAP_STYLE,
+    style: styleUrlFor(styleId),
     center: MULTIRIDE_MAP_CENTER,
     zoom: MULTIRIDE_MAP_ZOOM,
+    pitch: mode3D ? MAP_3D_PITCH : 0,
+    antialias: true,
   })
+  currentStyleUrl = styleUrlFor(styleId)
   map.value = instance
 
   instance.addControl(
-    new mapboxgl.NavigationControl({ showCompass: false }),
-    'bottom-right',
+    new mapboxgl.NavigationControl({ showCompass: true, visualizePitch: true }),
+    'top-right',
   )
 
   instance.on('error', (e) => {
@@ -436,11 +481,8 @@ async function initializeMap(token: string): Promise<void> {
 
   instance.on('load', () => {
     mapReady.value = true
-    initMultirideLayers(instance, {
-      onClick: onPassageClick,
-      onEnter: onPassageEnter,
-      onLeave: onPassageLeave,
-    })
+    initMultirideLayers(instance, passageHandlers)
+    applyMapRelief(instance, mode3DSetting(), 0)
     // Une édition ouverte avant le chargement de la carte retrouve ses poignées.
     ensureHandles()
 
@@ -453,6 +495,13 @@ async function initializeMap(token: string): Promise<void> {
       }
     }
   })
+
+  // Après un changement de style (le premier `style.load` précède `load`).
+  instance.on('style.load', () => {
+    if (!mapReady.value) return
+    if (instance.getSource(SOURCE_IDS.trace)) return
+    rebootstrapLayers()
+  })
 }
 
 function destroyMap(): void {
@@ -464,7 +513,6 @@ function destroyMap(): void {
   draft.value = null
   draggingHandle = false
   projectedTrace = []
-  hoveredId = null
   framed = false
   if (map.value) {
     try {
@@ -511,13 +559,15 @@ onUnmounted(() => {
 watch(() => props.tracePoints, () => render(true))
 watch(displayedPassages, () => render(!framed))
 
-// Entrée en édition ou changement d'emprunt édité : les poignées suivent, la
-// carte se cadre sur l'emprunt, et tout disparaît dès que l'édition se referme.
+// Entrée en édition ou changement d'emprunt édité : les poignées suivent, le
+// liseré blanc passe sur le seul emprunt en cours d'édition, la carte se cadre
+// sur l'emprunt, et tout disparaît dès que l'édition se referme.
 watch(
   () => [props.editing?.segment ?? null, props.editing?.passage ?? null],
   () => {
     draft.value = null
     removeHandles()
+    render(false)
     whenMapReady(() => {
       ensureHandles()
       const passage = editedPassage()
@@ -578,11 +628,30 @@ watch(
     }
   },
 )
+
+// Style et relief de la carte : le widget écrit les réglages de la vue, la
+// carte les suit. Les observateurs ne se déclenchent que sur un vrai
+// changement de valeur.
+watch(
+  () => settingsStore.getParamDef('Carte.Style.multiride.style')?.value,
+  () => whenMapReady(() => applyBaseStyle()),
+)
+
+watch(
+  () => settingsStore.getParamDef('Carte.Style.multiride.mode3D')?.value,
+  value => {
+    whenMapReady(() => {
+      if (map.value) applyMapRelief(map.value, value === true)
+    })
+  },
+)
 </script>
 
 <template>
   <div class="mrl-map-wrapper">
     <div ref="mapContainer" class="mrl-map-canvas" />
+
+    <MapStyleWidget v-if="!placeholderVisible" view="multiride" />
 
     <v-empty-state
       v-if="placeholderVisible"
