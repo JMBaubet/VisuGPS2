@@ -21,8 +21,8 @@ export const MAP_COLORS = {
   casing: '#FFFFFF',
   /** Édition Multiride — emprunt de référence (vert 500). */
   reference: '#4CAF50',
-  /** Édition Multiride — emprunt de même sens (jaune 500). */
-  aller: '#FFEB3B',
+  /** Édition Multiride — emprunt de même sens (jaune ambre, lisible en libellé). */
+  aller: '#F9A825',
   /** Édition Multiride — emprunt en sens inverse (rouge 500). */
   retour: '#F44336',
   /** Édition Altimétrie — tunnel sélectionné (bleu 500). */

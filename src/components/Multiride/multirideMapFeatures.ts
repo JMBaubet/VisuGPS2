@@ -12,7 +12,8 @@
 
 import type { MultiridePassage } from '../../stores/multiride'
 import type { TracePoint } from '../../stores/traces'
-import { sensLabel } from './multirideMapLayers'
+import { casingWidth, selectionWidth } from '../../utils/mapTheme'
+import { sensLabel, sensWidth } from './multirideMapLayers'
 
 /** Rendu complet de la vue : trace de fond, bornes et emprunts. */
 export interface MultirideRender {
@@ -75,13 +76,19 @@ export function passageCoords(
   return tracePoints.slice(from, to).map((p) => [p.lon, p.lat])
 }
 
-/** Feature d'un emprunt : sa portion complète, son sens et son popup. */
+/**
+ * Feature d'un emprunt : sa portion complète, son sens, son popup et ses
+ * épaisseurs (nominale et de sélection), pour que la couche arbitre seule la
+ * couleur et l'épaisseur à peindre.
+ */
 function passageFeature(
   passage: MultiridePassage,
   tracePoints: TracePoint[],
+  selectedSegment: number | null,
 ): GeoJSON.Feature | null {
   const coords = passageCoords(passage, tracePoints)
   if (coords.length < 2) return null
+  const width = sensWidth(passage.sens)
   return {
     type: 'Feature',
     id: passageFeatureId(passage),
@@ -90,6 +97,11 @@ function passageFeature(
       passage: passage.passage,
       sens: passage.sens,
       fauxPositif: passage.fauxPositif,
+      selected: passage.segment === selectedSegment,
+      width,
+      casingWidth: casingWidth(width),
+      selectedWidth: selectionWidth(width),
+      selectedCasingWidth: casingWidth(selectionWidth(width)),
       popupHtml: passagePopupHtml(passage),
     },
     geometry: { type: 'LineString', coordinates: coords },
@@ -100,11 +112,14 @@ function passageFeature(
  * Construit le rendu complet de la vue.
  *
  * La trace de fond et ses bornes sont émises même sans emprunt : la vue montre
- * toujours la trace sur laquelle la détection a porté.
+ * toujours la trace sur laquelle la détection a porté. `selectedSegment` marque
+ * les emprunts du segment suivi, pour que la couche leur applique la couleur et
+ * l'épaisseur d'édition.
  */
 export function buildMultirideRender(
   passages: MultiridePassage[],
   tracePoints: TracePoint[],
+  selectedSegment: number | null = null,
 ): MultirideRender {
   const traceCoords: [number, number][] = tracePoints.map((p) => [p.lon, p.lat])
 
@@ -145,7 +160,7 @@ export function buildMultirideRender(
         }
 
   const passageFeatures = passages
-    .map((p) => passageFeature(p, tracePoints))
+    .map((p) => passageFeature(p, tracePoints, selectedSegment))
     .filter((f): f is GeoJSON.Feature => f !== null)
 
   return {

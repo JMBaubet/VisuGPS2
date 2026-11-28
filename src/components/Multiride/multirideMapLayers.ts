@@ -5,16 +5,12 @@
 // identifie le même emprunt dans le ruban et la liste. La palette est donc
 // définie ici une fois pour les deux.
 //
-// **Palette Material Design** (nuances 500), qui s'écarte des trois couleurs de
-// la spécification : le bleu du thème y habille la trace de fond, la référence
-// est passée au vert (`#4CAF50`) et l'aller au vert-lime (`#CDDC39`) ; le rouge
-// reste le retour — la couleur « écarté » du reste de l'application. Voir la
-// note de portage : la bibliothèque Material n'a pas de noir absolu, l'arrivée
-// est donc en `grey 900`.
-//
-// Cette palette habille aussi les **libellés de sens** du panneau des segments,
-// posés sur la surface du thème — **claire par défaut** : le vert-lime et le
-// vert y sont nettement moins lisibles qu'en trait sur la carte.
+// Charte commune aux trois cartes (`utils/mapTheme`) : la trace de fond est en
+// indigo, sans liseré ; un emprunt **non sélectionné** est en **teal** avec un
+// liseré blanc ; le segment **en édition** reprend les couleurs de sens de son
+// édition — vert pour la référence, jaune pour l'aller, rouge pour le retour —
+// et s'épaissit de 4 px. C'est aussi la palette du ruban et des libellés du
+// panneau, qui annoncent donc ce que l'on verra en sélectionnant.
 //
 // Mapbox GL n'a pas de « panes » nommés : l'empilement est déterminé par
 // l'**ordre d'ajout** des couches (bas → haut). C'est ce qui impose **trois
@@ -32,6 +28,7 @@ import type {
   MapLayerMouseEvent,
 } from 'mapbox-gl'
 import type { MultirideSens } from '../../stores/multiride'
+import { MAP_COLORS, MAP_WIDTHS } from '../../utils/mapTheme'
 
 /** Collection de features vide (source neutre avant tout rendu). */
 export function emptyFC(): GeoJSON.FeatureCollection {
@@ -40,14 +37,18 @@ export function emptyFC(): GeoJSON.FeatureCollection {
 
 /** Palette des emprunts et de la trace de fond. */
 export const MULTIRIDE_COLORS = {
-  /** Trace de fond — `blue 500`, le bleu de l'application (primaire du thème sombre). */
-  trace: '#2196F3',
-  /** Emprunt de référence — `vert 500`, le vert de l'application (validation, valeurs par défaut). */
-  reference: '#4CAF50',
-  /** Emprunt de même sens — `lime 500`. */
-  aller: '#CDDC39',
-  /** Emprunt en sens inverse — `red 500`. */
-  retour: '#F44336',
+  /** Trace de fond — indigo de la charte partagée. */
+  trace: MAP_COLORS.trace,
+  /** Emprunt non sélectionné — teal de la charte partagée. */
+  segment: MAP_COLORS.segment,
+  /** Liseré des emprunts — blanc de la charte partagée. */
+  casing: MAP_COLORS.casing,
+  /** Édition — emprunt de référence (vert 500). */
+  reference: MAP_COLORS.reference,
+  /** Édition — emprunt de même sens (jaune 500). */
+  aller: MAP_COLORS.aller,
+  /** Édition — emprunt en sens inverse (rouge 500). */
+  retour: MAP_COLORS.retour,
   /** Départ — blanc. */
   start: '#FFFFFF',
   /** Arrivée — `grey 900` (la palette Material n'a pas de noir absolu). */
@@ -57,14 +58,14 @@ export const MULTIRIDE_COLORS = {
 /**
  * Épaisseurs et opacités de la spécification (§F-11) : la référence est le
  * trait le plus épais, et l'épaisseur décroissante distingue les sens même sur
- * une capture sans légende. La trace de fond est à l'épaisseur du retour, le
- * plus fin des emprunts.
+ * une capture sans légende. Toutes dépassent la trace de fond (5 px) pour
+ * rester visibles par-dessus.
  */
 export const MULTIRIDE_STYLE = {
-  traceWidth: 4,
-  referenceWidth: 8,
-  allerWidth: 6,
-  retourWidth: 4,
+  traceWidth: MAP_WIDTHS.trace,
+  referenceWidth: 9,
+  allerWidth: 7,
+  retourWidth: 6,
   referenceOpacity: 0.85,
   passageOpacity: 0.95,
   /** Opacité d'un segment écarté par l'utilisateur (faux positif). */
@@ -80,6 +81,7 @@ export const SOURCE_IDS = {
 /** Identifiants des couches, dans l'ordre d'empilement (bas → haut). */
 export const LAYER_IDS = {
   trace: 'mrl-trace-line',
+  passagesCasing: 'mrl-passages-casing',
   reference: 'mrl-passage-reference',
   aller: 'mrl-passage-aller',
   retour: 'mrl-passage-retour',
@@ -138,16 +140,40 @@ function opacityExpression(defaultOpacity: number): ExpressionSpecification {
 }
 
 /**
- * Épaisseur réactive de la couche : le survol épaissit l'emprunt pointé
- * (spécification §F-13), via l'état de feature — la donnée n'est pas retouchée.
+ * Couleur d'une couche d'emprunts : teal tant que le segment n'est pas
+ * sélectionné, couleur de sens de son édition quand il l'est.
  */
-function widthExpression(sens: MultirideSens): ExpressionSpecification {
-  const width = sensWidth(sens)
+function paintColorExpression(sens: MultirideSens): ExpressionSpecification {
   return [
     'case',
-    ['boolean', ['feature-state', 'hover'], false],
-    width + 3,
-    width,
+    ['boolean', ['get', 'selected'], false],
+    sensColor(sens),
+    MULTIRIDE_COLORS.segment,
+  ] as unknown as ExpressionSpecification
+}
+
+/**
+ * Épaisseur réactive de la couche : la portion sélectionnée s'épaissit de 4 px,
+ * et le survol ajoute 3 px de plus (spécification §F-13), via l'état de feature
+ * — la donnée n'est pas retouchée.
+ */
+function paintWidthExpression(): ExpressionSpecification {
+  const selected = ['get', 'selectedWidth']
+  const nominal = ['get', 'width']
+  return [
+    '+',
+    ['case', ['boolean', ['get', 'selected'], false], selected, nominal],
+    ['case', ['boolean', ['feature-state', 'hover'], false], 3, 0],
+  ] as unknown as ExpressionSpecification
+}
+
+/** Épaisseur du liseré : il suit la largeur de la portion, sélection comprise. */
+function casingWidthExpression(): ExpressionSpecification {
+  return [
+    'case',
+    ['boolean', ['get', 'selected'], false],
+    ['get', 'selectedCasingWidth'],
+    ['get', 'casingWidth'],
   ] as unknown as ExpressionSpecification
 }
 
@@ -191,6 +217,22 @@ export function initMultirideLayers(map: Map, handlers: MultirideMapHandlers): v
   }
   map.addLayer(traceLayer)
 
+  // Liseré blanc commun aux emprunts : **une seule couche**, sous les trois
+  // couches de sens, dont l'épaisseur suit chaque portion (sélection comprise)
+  // et l'opacité celle du segment — un faux positif est estompé, liseré compris.
+  const casingLayer: LineLayerSpecification = {
+    id: LAYER_IDS.passagesCasing,
+    type: 'line',
+    source: SOURCE_IDS.passages,
+    layout: LINE_LAYOUT,
+    paint: {
+      'line-color': MULTIRIDE_COLORS.casing,
+      'line-width': casingWidthExpression(),
+      'line-opacity': opacityExpression(0.9),
+    },
+  }
+  map.addLayer(casingLayer)
+
   // Les emprunts, du plus épais au plus fin : la référence passe **sous** les
   // emprunts qui la recouvrent.
   for (const layerId of PASSAGE_LAYER_IDS) {
@@ -207,8 +249,8 @@ export function initMultirideLayers(map: Map, handlers: MultirideMapHandlers): v
       filter: sensFilter(sens),
       layout: LINE_LAYOUT,
       paint: {
-        'line-color': sensColor(sens),
-        'line-width': widthExpression(sens),
+        'line-color': paintColorExpression(sens),
+        'line-width': paintWidthExpression(),
         'line-opacity': opacityExpression(
           sens === 'reference'
             ? MULTIRIDE_STYLE.referenceOpacity

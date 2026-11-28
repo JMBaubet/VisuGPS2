@@ -3,10 +3,12 @@
  * Quatrième instance Mapbox GL de l'application, dédiée à la restitution des
  * passages multiples.
  *
- * Elle porte le contrat de rendu de la spécification : la trace de fond, puis
- * les emprunts détectés — la **référence** en bleu épais et **sous** les autres,
- * les allers en orange et les retours en rouge — et les bornes de la trace. Un
- * segment écarté par l'utilisateur est rendu à faible opacité.
+ * Elle porte le contrat de rendu de la spécification : la trace de fond en
+ * indigo, puis les emprunts détectés en teal avec un liseré blanc — la
+ * **référence** la plus épaisse et **sous** les autres — et les bornes de la
+ * trace. Le segment suivi reprend les couleurs de son édition (vert pour la
+ * référence, jaune pour l'aller, rouge pour le retour) et s'épaissit. Un segment
+ * écarté par l'utilisateur est rendu à faible opacité.
  *
  * Le fichier de description ne stocke que les **bornes** des emprunts : la
  * portion complète est reconstituée ici en joignant `pointEntree` /
@@ -167,7 +169,11 @@ function render(fit = false): void {
     const instance = map.value
     if (!instance) return
 
-    const built = buildMultirideRender(displayedPassages.value, props.tracePoints)
+    const built = buildMultirideRender(
+      displayedPassages.value,
+      props.tracePoints,
+      props.selectedSegment,
+    )
     setTraceData(instance, built.trace, built.ends)
     setPassageData(instance, built.passages)
 
@@ -231,6 +237,8 @@ function createHandle(
     role === 'start' ? "Début de l'emprunt" : "Fin de l'emprunt",
   )
   if (!element) return null
+  // Même rang que les poignées de l'audit : au-dessus des étiquettes.
+  element.style.zIndex = '2400'
 
   const marker = new mapboxgl.Marker({ element, draggable: true, anchor: 'bottom' })
     .setLngLat([point.lon, point.lat])
@@ -509,10 +517,13 @@ watch(
 )
 
 // Le suivi d'un segment cadre la carte sur son étendue — c'est aussi ce que
-// produit un clic sur un emprunt, qui remonte la sélection au parent.
+// produit un clic sur un emprunt, qui remonte la sélection au parent. Le rendu
+// est rejoué : les emprunts du segment prennent la couleur et l'épaisseur
+// d'édition, les autres restent en teal.
 watch(
   () => props.selectedSegment,
   (segment) => {
+    render(false)
     if (segment !== null) frameOnSegment(segment)
   },
 )
