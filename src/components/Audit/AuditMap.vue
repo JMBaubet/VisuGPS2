@@ -52,7 +52,14 @@ import {
   type CorrectionKind,
 } from '../../utils/auditRanges'
 import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
-import { MAP_WIDTHS } from '../../utils/mapTheme'
+import { MAP_WIDTHS, framePadding } from '../../utils/mapTheme'
+
+/**
+ * Place occupée par le panneau d'action, en haut à gauche de la carte
+ * (320 px de large, posé à 16 px). Le cadrage d'une anomalie réserve cette
+ * largeur pour que la portion ne passe pas dessous.
+ */
+const ACTION_PANEL_RESERVE = 336
 
 const auditStore = useAuditStore()
 const settingsStore = useSettingsStore()
@@ -297,7 +304,10 @@ function renderBaseTrace(fit = false): void {
     if (fit && map.value) {
       const b = new mapboxgl.LngLatBounds(coords[0], coords[0])
       for (const c of coords) b.extend(c)
-      map.value.fitBounds(b, { padding: 40, duration: 0 })
+      map.value.fitBounds(b, {
+        padding: framePadding(map.value.getContainer()),
+        duration: 0,
+      })
     }
   })
 }
@@ -838,7 +848,12 @@ function renderRoutePreview(): void {
     }
 
     if (bounds && map.value) {
-      map.value.fitBounds(bounds, { padding: 60, maxZoom: 18, duration: 500 })
+      map.value.fitBounds(bounds, {
+        padding: framePadding(map.value.getContainer(), {
+          left: ACTION_PANEL_RESERVE,
+        }),
+        duration: 600,
+      })
     }
   })
 }
@@ -1172,7 +1187,12 @@ function centerOnSelected(): void {
 
   const b = new mapboxgl.LngLatBounds(coords[0], coords[0])
   for (const c of coords) b.extend(c)
-  m.fitBounds(b, { padding: 80, maxZoom: 18, duration: 500 })
+  // 80 % de l'espace utile (panneau d'action réservé), sans plafond de zoom :
+  // une anomalie courte doit occuper la même part de la carte qu'une longue.
+  m.fitBounds(b, {
+    padding: framePadding(m.getContainer(), { left: ACTION_PANEL_RESERVE }),
+    duration: 600,
+  })
 }
 
 // ─── Réactivité ───────────────────────────────────────────────────────

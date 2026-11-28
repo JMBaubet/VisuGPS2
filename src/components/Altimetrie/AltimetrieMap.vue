@@ -88,7 +88,7 @@ import {
   MIN_TUNNEL_LENGTH_KM,
   tunnelRangeOverlaps,
 } from '../../utils/altimetrieTunnels'
-import { MAP_COLORS, MAP_WIDTHS } from '../../utils/mapTheme'
+import { MAP_COLORS, MAP_WIDTHS, framePadding } from '../../utils/mapTheme'
 import {
   ALTIMETRIE_LAYER_IDS,
   ALTIMETRIE_MAP_STYLE,
@@ -167,6 +167,9 @@ const hasMapboxKey = ref(false)
 
 /** Rayon écran de sélection d'un passage autour du clic (pixels). */
 const PICK_RADIUS_PX = 24
+
+/** Hauteur réservée au widget de profil, en bas de la carte. */
+const PROFILE_RESERVE = 320
 
 /** Premier point de la création en cours, en kilomètres. */
 const creationKm = ref<number | null>(null)
@@ -823,9 +826,8 @@ function fitTrace(): boolean {
   const bounds = new mapboxgl.LngLatBounds(first, first)
   for (const coordinate of coordinates) bounds.extend(coordinate)
   instance.fitBounds(bounds, {
-    padding: { top: 40, bottom: 300, left: 40, right: 40 },
+    padding: framePadding(instance.getContainer(), { bottom: PROFILE_RESERVE }),
     duration: 0,
-    maxZoom: 14,
   })
   return true
 }
@@ -853,9 +855,8 @@ function fitSelectedClimb(id: number): void {
     const bounds = new mapboxgl.LngLatBounds(first, first)
     for (const coordinate of coordinates) bounds.extend(coordinate)
     instance.fitBounds(bounds, {
-      padding: { top: 60, bottom: 320, left: 60, right: 60 },
+      padding: framePadding(instance.getContainer(), { bottom: PROFILE_RESERVE }),
       duration: 600,
-      maxZoom: 15,
     })
   })
 }
@@ -885,9 +886,8 @@ function fitSelectedTunnels(): void {
     const bounds = new mapboxgl.LngLatBounds(first, first)
     for (const coordinate of coordinates) bounds.extend(coordinate)
     instance.fitBounds(bounds, {
-      padding: { top: 60, bottom: 320, left: 60, right: 60 },
+      padding: framePadding(instance.getContainer(), { bottom: PROFILE_RESERVE }),
       duration: 600,
-      maxZoom: 15,
     })
   })
 }

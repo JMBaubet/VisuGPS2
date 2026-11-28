@@ -37,6 +37,14 @@ import {
 } from './multirideMapLayers'
 import { buildMultirideRender, passageCoords, segmentBounds } from './multirideMapFeatures'
 import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
+import { framePadding, type FrameInsets } from '../../utils/mapTheme'
+
+/**
+ * Place occupée par la fenêtre d'action, en haut à gauche de la carte
+ * (320 px de large, posée à 16 px). Le cadrage d'un segment réserve cette
+ * largeur pour que la portion ne passe pas dessous.
+ */
+const ACTION_PANEL_RESERVE = 336
 
 const props = defineProps<{
   /** Emprunts détectés, tous segments confondus. */
@@ -184,20 +192,33 @@ function render(fit = false): void {
   })
 }
 
-/** Cadre la carte sur une emprise. */
-function frameOn(coords: [number, number][]): void {
+/**
+ * Cadre la carte sur une emprise.
+ *
+ * Le padding place l'emprise à **80 %** de l'espace utile : 10 % de marge de
+ * chaque côté, après réservation des panneaux fixes (`insets`). Aucun plafond de
+ * zoom : une portion courte doit occuper la même part de la carte qu'une longue.
+ */
+function frameOn(
+  coords: [number, number][],
+  insets: FrameInsets = {},
+  duration = 600,
+): void {
   const instance = map.value
   if (!instance || coords.length < 2) return
   const bounds = new mapboxgl.LngLatBounds(coords[0], coords[0])
   for (const c of coords) bounds.extend(c)
-  instance.fitBounds(bounds, { padding: 48, duration: 600, maxZoom: 16 })
+  instance.fitBounds(bounds, {
+    padding: framePadding(instance.getContainer(), insets),
+    duration,
+  })
 }
 
 /** Cadre la carte sur l'étendue d'un segment (clic dans la liste ou la carte). */
 function frameOnSegment(segment: number): void {
   whenMapReady(() => {
     const coords = segmentBounds(props.passages, props.tracePoints, segment)
-    if (coords) frameOn(coords)
+    if (coords) frameOn(coords, { left: ACTION_PANEL_RESERVE })
   })
 }
 
@@ -500,7 +521,11 @@ watch(
     whenMapReady(() => {
       ensureHandles()
       const passage = editedPassage()
-      if (passage) frameOn(passageCoords(passage, props.tracePoints))
+      if (passage) {
+        frameOn(passageCoords(passage, props.tracePoints), {
+          left: ACTION_PANEL_RESERVE,
+        })
+      }
     })
   },
 )
