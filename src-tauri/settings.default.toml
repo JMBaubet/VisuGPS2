@@ -61,12 +61,13 @@ groups = [
   "Audit.AR",
   "Audit.RP",
   "Audit.Application",
+  "Carte.Style",
 ]
 
 [_meta.views.multiride]
 label = "Passages multiples"
 icon = "mdi-repeat"
-groups = ["Multiride.Detection"]
+groups = ["Multiride.Detection", "Carte.Style"]
 
 [_meta.views.altimetrie]
 label = "Altimétrie"
@@ -77,6 +78,7 @@ groups = [
   "Altimetrie.Detection",
   "Altimetrie.Segments",
   "Altimetrie.Visualisation",
+  "Carte.Style",
   "Tunnels.Detection",
   "Tunnels.Support",
 ]
@@ -143,6 +145,10 @@ icon = "mdi-gradient-horizontal"
 [_meta.groups."Carte.Clusters"]
 label = "Carte — Clusters"
 icon = "mdi-format-list-numbered"
+
+[_meta.groups."Carte.Style"]
+label = "Carte — Style et relief"
+icon = "mdi-palette-outline"
 
 [_meta.groups."Edition.Generation"]
 label = "Édition — Génération"
@@ -425,6 +431,83 @@ max = 2000
 step = 100
 unit = "ms"
 icon = "mdi-timer-outline"
+
+# --- Style et relief des cartes d'analyse ---
+# Un style et un relief par vue (Audit, Multiride, Altimétrie), réglables
+# depuis le widget de la carte, placé à gauche de la boussole. Changer de style
+# dans une vue ne touche pas les deux autres : l'Altimétrie reste par exemple en
+# satellite quand l'Audit travaille sur un fond clair.
+
+[Carte.Style.audit.style]
+description = "Style de la carte — vue Audit"
+documentation = """
+Style Mapbox par défaut de la carte d'audit. Le widget de la carte en change à
+tout moment et enregistre aussitôt le choix.
+Identifiants : `outdoors` (extérieur), `streets` (rues), `satellite`,
+`standard`, `light` (clair), `dark` (sombre).
+"""
+type = "list"
+default = "outdoors"
+choices = ["outdoors", "streets", "satellite", "standard", "light", "dark"]
+icon = "mdi-palette"
+
+[Carte.Style.audit.mode3D]
+description = "Relief 3D — vue Audit"
+documentation = """
+Active le relief Mapbox (tuiles `terrain-rgb`, inclinaison de 60°) sur la carte
+d'audit. Le widget de la carte porte la même bascule.
+"""
+type = "bool"
+default = false
+icon = "mdi-rotate-3d-variant"
+
+[Carte.Style.multiride.style]
+description = "Style de la carte — vue Multiride"
+documentation = """
+Style Mapbox par défaut de la carte des passages multiples. Le widget de la
+carte en change à tout moment et enregistre aussitôt le choix.
+Identifiants : `outdoors` (extérieur), `streets` (rues), `satellite`,
+`standard`, `light` (clair), `dark` (sombre).
+"""
+type = "list"
+default = "outdoors"
+choices = ["outdoors", "streets", "satellite", "standard", "light", "dark"]
+icon = "mdi-palette"
+
+[Carte.Style.multiride.mode3D]
+description = "Relief 3D — vue Multiride"
+documentation = """
+Active le relief Mapbox (tuiles `terrain-rgb`, inclinaison de 60°) sur la carte
+des passages multiples. Le widget de la carte porte la même bascule.
+"""
+type = "bool"
+default = false
+icon = "mdi-rotate-3d-variant"
+
+[Carte.Style.altimetrie.style]
+description = "Style de la carte — vue Altimétrie"
+documentation = """
+Style Mapbox par défaut de la carte altimétrique. Le satellite est le fond
+naturel du relief ; le widget de la carte en change à tout moment et enregistre
+aussitôt le choix.
+Identifiants : `outdoors` (extérieur), `streets` (rues), `satellite`,
+`standard`, `light` (clair), `dark` (sombre).
+"""
+type = "list"
+default = "satellite"
+choices = ["outdoors", "streets", "satellite", "standard", "light", "dark"]
+icon = "mdi-palette"
+
+[Carte.Style.altimetrie.mode3D]
+description = "Relief 3D — vue Altimétrie"
+documentation = """
+Active le relief Mapbox (tuiles `terrain-rgb`, inclinaison de 60°) sur la carte
+altimétrique. Coupé, la carte redevient plane tout en conservant segments,
+bornes et tunnels. Le widget de la carte porte la même bascule.
+"""
+type = "bool"
+default = true
+icon = "mdi-rotate-3d-variant"
 
 # --- Vue carte mémorisée (centrage / zoom) ---
 # Paramètres **cachés** du drawer : le groupe `Carte.Vue` n'est listé dans
@@ -1194,6 +1277,18 @@ max = 10
 step = 1
 unit = "px"
 icon = "mdi-format-line-weight"
+
+[Altimetrie.Visualisation.colorerPentes]
+description = "Colorer la trace par les pentes"
+documentation = """
+Si activé, la trace de la carte altimétrique est colorée par catégorie de pente
+(8 catégories, du bleu de la descente raide au noir de la montée très raide).
+Si désactivé, elle est dessinée d'un seul aplat indigo, comme la trace de fond
+des autres vues. Les tunnels restent en teal dans les deux modes.
+"""
+type = "bool"
+default = true
+icon = "mdi-gradient-horizontal"
 
 [Altimetrie.Visualisation.largeurTraceSelectionnee]
 description = "Largeur du tracé sélectionné (px)"
