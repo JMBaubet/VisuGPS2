@@ -216,8 +216,8 @@ ne seraient possibles.
 | Validation (`audit_validate`), après la réécriture du GPX | `audit_save_state` | `true` |
 
 L'écriture à l'import est **best-effort** : un échec est loggé et n'empêche pas l'import ; la
-vue `/audit` relance alors la détection si l'archive manque. Les **aperçus** — réglage continu
-des curseurs de suppression ou de routage — n'écrivent **jamais** : seuls les traitements
+vue `/audit` relance alors la détection si l'archive manque. Les **aperçus** — réglage des poignées de
+suppression ou de routage — n'écrivent **jamais** : seuls les traitements
 effectifs sont archivés.
 
 **Format** (JSON en camelCase, miroir TS `AuditArchive` dans `src/stores/audit.ts`) :
@@ -243,6 +243,11 @@ effectifs sont archivés.
 - `findings` porte les statuts (`pending` / `corrected` / `fp`) et les corrections, ainsi que les
   **enregistrements d'annulation** — ces derniers conservent les points supprimés et le tracé ORS
   remplaçant, seule source du « avant / après » lors d'une consultation.
+- `parts` reste l'**emprise de la détection** : elle n'est jamais modifiée. Une correction peut la
+  **déborder** — l'opérateur étend la plage jusqu'aux anomalies voisines (le domaine vit côté
+  front, `utils/auditRanges.ts`) — et c'est la plage **réellement corrigée** que porte l'undo
+  (`origPts`, `firstNo`, ancres gauche/droite), pas l'emprise. Pour une suppression, cette plage
+  est l'**intérieur** des deux curseurs : les curseurs eux-mêmes restent dans la trace.
 - Les **paramètres du détecteur** voyagent avec l'archive : aperçus et éléments de rendu de la
   carte sont reconstruits à l'identique.
 
@@ -825,4 +830,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-10-23
+**Dernière mise à jour** : 2026-11-27

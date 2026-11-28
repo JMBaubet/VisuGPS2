@@ -380,7 +380,7 @@ pub fn run() {
 
 > ⚠️ **Ne pas modifier `main.rs`** : il se contente d'appeler `tauri_app_lib::run()`. Les commandes sont enregistrées dans **`lib.rs`** (ou dans un module déclaré via `mod mon_module;` dans `lib.rs`). Voir [COMMANDS.md](./COMMANDS.md) pour la procédure complète.
 >
-> **Exemple dans le projet** : le catalogue compte actuellement **60 commandes**. Le module **`gpx_audit`** illustre le pattern complet — module déclaré (`mod gpx_audit;` dans `lib.rs`), commandes exposées par un sous-module dédié (`gpx_audit::commands::*` : 12 commandes enregistrées dans `invoke_handler`, de `audit_run_detection` à `audit_load_archive`), appelées depuis `src/stores/audit.ts` via `invoke()`. Le module sépare volontairement les **commandes** (`commands.rs`, seules à recevoir un `AppHandle`) des **implémentations testables** (`detection_impl`, `validate_impl`) et des **calculs purs** (`audit_map_overlay`, `audit_delete_preview`, `audit_routes_identical`).
+> **Exemple dans le projet** : le catalogue compte actuellement **93 commandes**. Le module **`gpx_audit`** illustre le pattern complet — module déclaré (`mod gpx_audit;` dans `lib.rs`), commandes exposées par un sous-module dédié (`gpx_audit::commands::*` : 12 commandes enregistrées dans `invoke_handler`, de `audit_run_detection` à `audit_load_archive`), appelées depuis `src/stores/audit.ts` via `invoke()`. Le module sépare volontairement les **commandes** (`commands.rs`, seules à recevoir un `AppHandle`) des **implémentations testables** (`detection_impl`, `validate_impl`) et des **calculs purs** (`audit_map_overlay`, `audit_delete_preview`, `audit_routes_identical`).
 
 ### Côté Frontend
 
@@ -813,7 +813,9 @@ Un algorithme est un module de **logique métier isolée, sans dépendance UI** 
 
 Exemple : `src/algorithms/keyframeGenerator.ts` génère un jeu de keyframes caméra à partir d'une Feature LineString. Il est conçu pour être remplaçable : l'algorithme **`simple`** (échantillonnage régulier) et l'algorithme **`frustum`** (spec §3.3, `src/algorithms/frustum.ts` — placement récursif par visibilité) coexistent et produisent le même format de sortie ; les stores, la carte ou le HUD n'ont pas à changer quand on en ajoute un nouveau. Les dépendances externes (comme l'échantillonnage du relief Mapbox) sont injectées via des types porteurs (`TerrainSampler`), ce qui maintient le module pur (spec §3.2).
 
-Second exemple : `src/algorithms/segmentBounds.ts` — les **bornes d'un segment le long d'une trace** : accrochage au point ou sur la trace, ordre des bornes, conversion kilomètres ↔ position, découpe de la polyligne. La projection à l'écran est **injectée** par l'appelant (`map.project`), si bien que le module ignore Mapbox ; il sert aujourd'hui à l'édition des bornes des passages multiples, et le même besoin est prévu pour les tunnels, les montées et les audits.
+Second exemple : `src/algorithms/segmentBounds.ts` — les **bornes d'un segment le long d'une trace** : accrochage au point ou sur la trace, ordre des bornes, conversion kilomètres ↔ position, découpe de la polyligne. La projection à l'écran est **injectée** par l'appelant (`map.project`), si bien que le module ignore Mapbox ; il sert aujourd'hui aux **quatre** éditions de bornes de l'application — passages multiples (au point), montées (au point), tunnels (sur la trace) et corrections d'audit (au point, avec les poignées Début/Fin).
+
+Complément côté utilitaires : `src/utils/auditRanges.ts` exprime, **une seule fois**, le domaine des plages de correction (écart jusqu'aux anomalies voisines non corrigées ; deux curseurs conservés pour une suppression, deux ancres distinctes pour un routage) — partagé par le panneau et la carte de l'audit ; `src/utils/mapPins.ts` est la fabrique du **pin de borne** (vert début, rouge fin) commun aux cartes Altimétrie, Multiride et Audit.
 
 ### Étape 1 : Créer le module
 
@@ -955,4 +957,4 @@ const monParam = computed(() => {
 
 ---
 
-**Dernière mise à jour** : 2026-10-23
+**Dernière mise à jour** : 2026-11-27

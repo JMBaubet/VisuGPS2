@@ -253,7 +253,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            // 60 commandes : voir COMMANDS.md pour le catalogue complet
+            // 93 commandes : voir COMMANDS.md pour le catalogue complet
             exit_app, get_displays, open_second_window, close_second_window,
             gestionMode::*, settings::*, import_gpx::*, gpx_audit::commands::*,
             gpx_multiride::commands::*, gpx_communes::commands::*,
@@ -357,6 +357,8 @@ src/
 ├── utils/            # Fonctions utilitaires (named exports)
 │   ├── format.ts     # Helpers de formatage (distance, élévation, durée)
 │   ├── geo.ts        # Utilitaires géographiques (Haversine, bearing, cap)
+│   ├── auditRanges.ts          # Domaine des plages de correction de l'audit (voisines, écarts minimaux)
+│   ├── mapPins.ts              # Pins de borne (vert début / rouge fin) partagés par les cartes
 │   ├── altimetrieCategories.ts # Catégories et couleurs de pente
 │   ├── altimetrieClimbs.ts     # Contraintes de bornes, segments minimaux, projections
 │   ├── altimetrieDiagnostics.ts # Diagnostic de cohérence des paramètres
@@ -972,8 +974,8 @@ avec le résultat de la détection qui a posé `needs_review`), puis écrit sur 
 des actions**, dans `traces/{trace_id}/audit.json` (commande `audit_save_state`, écriture
 atomique). Il n'est donc **plus volatil** : la sortie de la vue, ou la fermeture de
 l'application, ne perd plus le travail. L'écriture à l'import est **best-effort** : un échec
-est loggé et la vue relancera la détection. Les **aperçus** (réglage continu des curseurs de
-suppression et de routage) n'écrivent jamais — seuls les traitements effectifs sont archivés.
+est loggé et la vue relancera la détection. Les **aperçus** (réglage des poignées de suppression
+et de routage) n'écrivent jamais — seuls les traitements effectifs sont archivés.
 
 L'archive porte la **trace de travail**, ce qui restitue la carte, la liste et les zones
 d'anomalie telles qu'elles étaient, **sans réexécuter la détection** ; elle conserve en outre les
@@ -1009,6 +1011,37 @@ resynchronisés à chaque édition par `sync_indexes` ; les `*_ids` (identifiant
 qui survit à une suppression. C'est ce qui permet à l'annulation (`audit_undo_correction`) et à
 l'absorption des faux positifs imbriqués de rester cohérentes après plusieurs corrections.
 
+### Étendue des corrections et poignées de borne
+
+Une correction — suppression ou routage — ne se limite plus à l'emprise détectée : `parts[0]`
+reste **l'emprise de la détection** et ne bouge jamais, mais l'opérateur peut étendre la plage
+**avant le début** et **après la fin**, jusqu'aux anomalies voisines non corrigées, qu'il ne doit
+pas mordre. Le domaine est calculé **une seule fois** par `src/utils/auditRanges.ts` (écart
+jusqu'aux anomalies voisines `pending` ou `fp`, bornes de la trace), partagé par le panneau et la
+carte ; la garde d'imbrication du backend le rejoue en défense en profondeur.
+
+Deux **poignées** — verte pour le début, rouge pour la fin — sont posées sur la carte dès
+l'ouverture de la vue de suppression ou de routage. Leur représentation est celle des bornes de
+la vue Altimétrie : le **pin Material** partagé de `src/utils/mapPins.ts` (pointe sur la
+coordonnée, 24×30 px), le même que celui des portails de tunnel et des bornes de montée. Elles
+sont ancrées aux **points de la trace** (`algorithms/segmentBounds`, départage des passages
+superposés par l'indice courant — même moteur que Multiride) ; le glissement publie la plage
+dans le store (`deleteRange` / `routeRange`), l'aperçu est recalculé au **pas de point** et non
+au pixel.
+
+- **Suppression** : les deux curseurs **restent** dans la trace, pour l'aller-retour comme pour
+  la boucle. Seule la plage strictement entre eux (`[début+1, fin−1]`) est supprimée ; le bouton
+  est désactivé quand aucun point ne les sépare. L'aperçu colore les conservés en bleu, dessine
+  en **gris** la partie de trace qui disparaît et en **jaune** le vecteur qui la relie de bout en
+  bout.
+- **Routage** : les deux poignées sont les **ancres conservées** ; les points strictement entre
+  elles sont remplacés par le tracé OpenRouteService.
+- Le panneau d'action ne porte plus de curseurs : il affiche les pastilles Début/Fin et renvoie
+  à la carte pour le réglage.
+- Les étiquettes de points ne sont saisissables que par leur libellé visible : la boîte du
+  marqueur, centrée sur le point, ne capte plus le geste destiné à une poignée posée au même
+  endroit.
+
 ### Architecture
 
 1. **Module backend** (`src-tauri/src/gpx_audit/`) — 15 fichiers :
@@ -1023,7 +1056,7 @@ l'absorption des faux positifs imbriqués de rester cohérentes après plusieurs
    | `anchor.rs` | Ancres d'accès d'une boucle RP (`rpAnchorIndices`, ANALYSE §13) — calcul dérivé et lazy. |
    | `pipeline.rs` | Orchestration de la détection : chargement GPX → consolidation → géométrie → AR → RP → fusion et renumérotation des findings (pendant de `runAudit()`). |
    | `corrections.rs` | Moteur de correction : `sync_indexes`, `apply_delete`, `apply_route`, `mark_fp` / `unmark_fp`, `undo_correction`, garde d'imbrication, absorption des faux positifs (CORRECTIONS §3 à §9). |
-   | `preview.rs` | Aperçu **prospectif** d'une suppression (IHM §8.2 / §9.2), recalculé à chaque mouvement de curseur. |
+   | `preview.rs` | Aperçu **prospectif** d'une suppression : points conservés (bleu) / supprimés (gris), tronçons bleus des conservés, tracé gris et vecteur jaune de la plage supprimée. Les curseurs restent dans la trace ; la plage n'est bornée qu'à la trace. Recalculé à chaque pas de point. |
    | `overlay.rs` | Éléments de rendu : étiquettes des points et ancres de routage (IHM §5.1 / §5.4) — calculs métriques côté Rust, création des marqueurs côté front. |
    | `routing.rs` | Contrat d'échange avec OpenRouteService, partie algorithmique : test d'identité des deux tracés (longueurs à 2 %, Hausdorff ≤ 15 m). Le réseau vit côté front (`useAuditOrs.ts`). |
    | `export.rs` | Réécriture du GPX après audit (CORRECTIONS §5.4, IHM §20) : la trace de travail est écrite **telle quelle** (invariant C10), l'entête du source n'est pas reconstruite. |
@@ -1043,11 +1076,11 @@ l'absorption des faux positifs imbriqués de rester cohérentes après plusieurs
    - Garde-fou : sans `traceId` en query, retour à l'accueil avec notification.
    - `onBeforeRouteLeave` : en consultation, sortie **silencieuse** ; sinon **confirmation** si un travail existe (`pendingCount > 0` ou au moins un traitement), avec deux messages — anomalies encore à traiter, ou fichier GPX non créé alors que tout est traité. Puis `auditStore.reset()` (décision 9).
 
-4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue`, `AuditSynthesis.vue`, `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
+4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue`, `AuditSynthesis.vue`, `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les pastilles Début/Fin et les poignées de la carte), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
 
 5. **Composable réseau** (`src/composables/useAuditOrs.ts`) : requêtes OpenRouteService (profils voiture et vélo, deux clés en bascule automatique sur quota épuisé — `Systeme.Key.openRouteServiceClePrimaire` / `Systeme.Key.openRouteServiceCleSecondaire`, chiffrées en AES-256-GCM).
 
-6. **Carte** (`AuditMap.vue`) : 3ᵉ instance Mapbox GL, **distincte** de `Accueil/Map.vue` et de `Edition/EditionMap.vue`. Elle affiche la trace de travail, les zones d'anomalie, les aperçus de suppression et les ancres de routage. Chaque vue monte et détruit sa propre instance (`onUnmounted` → `map.remove()`).
+6. **Carte** (`AuditMap.vue`) : 3ᵉ instance Mapbox GL, **distincte** de `Accueil/Map.vue` et de `Edition/EditionMap.vue`. Elle affiche la trace de travail, les zones d'anomalie, les aperçus (points restylés, tracé gris des points supprimés, vecteur jaune) et les **poignées draggables** de suppression et de routage — pins vert/rouge partagés avec Multiride et Altimétrie. Chaque vue monte et détruit sa propre instance (`onUnmounted` → `map.remove()`).
 
 ### Migration et purge (D1 / D2c)
 
@@ -1080,7 +1113,7 @@ l'absorption des faux positifs imbriqués de rester cohérentes après plusieurs
 | `audit_save_state(trace_id, params, total_distance_m, points, findings, validated)` | Écrit l'**archive d'audit** (`audit.json`, écriture atomique) et retourne son horodatage. Appelée après la détection puis après **chaque** traitement ; `validated = true` après une validation réussie. Jamais appelée par les aperçus. |
 | `audit_load_archive(trace_id)` | Relit l'archive d'une trace (`None` si absente, illisible, d'une version inconnue ou d'une autre trace) — reprise d'une session interrompue et consultation d'un audit appliqué. |
 
-> Référence complète des **60 commandes** Tauri dans [COMMANDS.md](./COMMANDS.md).
+> Référence complète des **93 commandes** Tauri dans [COMMANDS.md](./COMMANDS.md).
 
 ### Paramètres (`Audit.*`)
 
@@ -1272,7 +1305,8 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
      instance. La couche des bornes porte un **filtre explicite sur `kind`**
      (`start` / `end`) : Mapbox pose sinon un cercle à **chaque sommet** de la
      trace, la source mêlant la LineString et ses deux Point. En édition, deux
-     **poignées** `Marker` draggables (verte = début, rouge = fin) s'accrochent aux
+     **poignées** `Marker` draggables — les **pins** vert (début) et rouge (fin)
+     de `utils/mapPins`, communs aux trois vues cartographiques — s'accrochent aux
      points de la trace via `algorithms/segmentBounds` ; le glissement publie un
      brouillon, redessine le trait de l'emprunt et coupe le panoramique de la
      carte.
@@ -1602,8 +1636,10 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
    Mapbox GL, style `standard-satellite`, relief `terrain-rgb` et pitch 60. Les
    segments de pente sont découpés sur la **géométrie d'origine** de
    `trace.geojson` (distances 2D recalculées côté front, repli sur le profil),
-   la montée sélectionnée est un halo sous les segments et les bornes
-   vallée/sommet sont des marqueurs. Le **glissement** n'est plus un pas
+   la montée sélectionnée est un halo sous les segments et ses bornes
+   vallée/sommet sont des **pins** Material vert/rouge (`utils/mapPins`, les
+   mêmes qu'en Multiride et Audit ; simples cercles de 4 px hors sélection). Le
+   **glissement** n'est plus un pas
    horizontal en pixels : les points de la trace sont projetés une fois au début
    du geste, puis le curseur est projeté sur le tracé — une montée s'accroche au
    point le plus proche, un tunnel se place entre deux points. Le panoramique
@@ -1916,10 +1952,10 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 | `get_keyframes` | Charge les keyframes persistés d'une trace pour un ratio (`None` si absent). |
 | `delete_keyframes` | Supprime le fichier keyframes d'un ratio (tolérant si absent). |
 
-> Référence complète des 60 commandes Tauri dans [COMMANDS.md](./COMMANDS.md).
+> Référence complète des 93 commandes Tauri dans [COMMANDS.md](./COMMANDS.md).
 
 ---
 
 **Note** : Cette architecture est conçue pour être simple et extensible. Suivez ces patterns pour maintenir la cohérence du projet.
 
-**Dernière mise à jour** : 2026-10-23
+**Dernière mise à jour** : 2026-11-27

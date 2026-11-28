@@ -538,10 +538,12 @@ Les fonctions utilitaires sont regroupées dans `src/utils/` par thème. Chaque 
 Fichiers existants :
 - `format.ts` : formatage d'affichage (`formatDistance`, `formatElevation`, `formatDuration`, `formatCoordinate`, `formatAltitude`)
 - `geo.ts` : calculs géographiques (`toRadians`, `haversineMeters`, `bearing`, `bearingDelta`)
+- `auditRanges.ts` : domaine des plages de correction de l'audit (`correctionDomain`, `clampCorrectionRange`) — partagé par le panneau et la carte
+- `mapPins.ts` : fabrique du **pin de borne** des cartes (`PIN_COLORS`, `createPinCanvas`, `createPinImage`, `createPinElement`) — exception assumée à la règle de pureté : elle dessine un canvas, sans accès à l'état ni au réseau
 
 **Règles** :
 - Named exports uniquement (pas de `export default`)
-- Fonctions pures (pas d'effets de bord ni de dépendance à l'état global)
+- Fonctions pures (pas d'effets de bord ni de dépendance à l'état global) — la seule exception est `mapPins.ts`, qui fabrique des éléments DOM de rendu
 - Typage strict : paramètres et retours typés, JSDoc pour les fonctions publiques
 - Imports relatifs depuis le consommateur (pas d'alias `@/`)
 
