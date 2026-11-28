@@ -51,26 +51,14 @@
               </template>
             </template>
 
-            <!-- Ruban multi-rails : un rail par emprunt, positionné sur la
-                 trace entière et coloré selon son sens. -->
-            <div class="mrl-ribbon">
-              <div
-                v-for="passage in segmentPassages(segment)"
-                :key="passage.passage"
-                class="mrl-rail"
-              >
-                <div
-                  class="mrl-rail-bar"
-                  :style="{
-                    left: railLeft(passage),
-                    width: railWidth(passage),
-                    background: sensColor(passage.sens),
-                    opacity: passage.fauxPositif ? 0.3 : 1,
-                  }"
-                  :title="railTitle(passage)"
-                />
-              </div>
-            </div>
+            <!-- Profil altimétrique lissé de la trace, avec une bande par
+                 emprunt dans la couleur de son sens. -->
+            <ProfileSparkline
+              class="mrl-profile"
+              :profile="altitudeProfile"
+              :ranges="profileRanges(segment)"
+              :total-distance-m="altitudeDistanceM"
+            />
 
             <!-- Emprunts répétés — les Aller et les Retour —, par leur seul
                  début : la référence est portée par le titre, la longueur et
@@ -136,6 +124,8 @@
  * l'étendue du segment.
  */
 import type { MultirideParams, MultiridePassage } from '../../stores/multiride'
+import type { ProfilePoint, ProfileRange } from '../../utils/altitudeProfile'
+import ProfileSparkline from '../ProfileSparkline.vue'
 import MultirideSynthesis from './MultirideSynthesis.vue'
 import { sensColor, sensLabel } from './multirideMapLayers'
 import { formatSegmentTitle, formatStart } from './multirideFormat'
@@ -147,8 +137,10 @@ const props = defineProps<{
   segmentNumbers: number[]
   /** Segment mis en avant (`null` : aucun). */
   selectedSegment: number | null
-  /** Longueur totale de la trace analysée (km). */
-  traceLengthKm: number
+  /** Profil altimétrique **lissé** de la trace (distance cumulée + altitude). */
+  altitudeProfile: ProfilePoint[]
+  /** Longueur de référence du profil (m). */
+  altitudeDistanceM: number
   /** Longueur cumulée des portions répétées, faux positifs exclus (km). */
   repeatedKm: number
   /** Durée de la dernière détection jouée (ms). */
@@ -197,23 +189,13 @@ function titleOf(segment: number): string {
   return formatSegmentTitle(segment, reference)
 }
 
-/** Position d'un emprunt sur la trace entière, en pourcentage. */
-function railLeft(passage: MultiridePassage): string {
-  if (props.traceLengthKm <= 0) return '0%'
-  return `${Math.max(0, (passage.kmEntree / props.traceLengthKm) * 100).toFixed(3)}%`
-}
-
-/** Largeur d'un emprunt sur la trace entière, en pourcentage. */
-function railWidth(passage: MultiridePassage): string {
-  if (props.traceLengthKm <= 0) return '0%'
-  const ratio = (passage.longueurKm / props.traceLengthKm) * 100
-  // Un emprunt très court reste visible : le ruban doit signaler sa présence.
-  return `${Math.max(0.4, ratio).toFixed(3)}%`
-}
-
-/** Info-bulle d'un rail : bornes kilométriques et sens. */
-function railTitle(passage: MultiridePassage): string {
-  return `${sensLabel(passage.sens)} — km ${passage.kmEntree.toFixed(2)} → ${passage.kmSortie.toFixed(2)}`
+/** Plages d'un segment sur le profil : une bande par emprunt, sa couleur. */
+function profileRanges(segment: number): ProfileRange[] {
+  return segmentPassages(segment).map(passage => ({
+    startM: passage.kmEntree * 1000,
+    endM: passage.kmSortie * 1000,
+    color: sensColor(passage.sens),
+  }))
 }
 </script>
 
@@ -258,27 +240,9 @@ function railTitle(passage: MultiridePassage): string {
   text-decoration: line-through;
 }
 
-/* Ruban : une piste sombre, un rail par emprunt, la barre positionnée en
-   pourcentage de la trace. */
-.mrl-ribbon {
-  position: relative;
-  width: 100%;
+/* Profil altimétrique du segment, à la place du ruban multi-rails. */
+.mrl-profile {
   margin-top: 6px;
-}
-
-.mrl-rail {
-  position: relative;
-  height: 6px;
-  margin-bottom: 2px;
-  background: rgba(127, 127, 127, 0.25);
-  border-radius: 2px;
-}
-
-.mrl-rail-bar {
-  position: absolute;
-  top: 0;
-  height: 6px;
-  border-radius: 2px;
 }
 
 .mrl-passages {

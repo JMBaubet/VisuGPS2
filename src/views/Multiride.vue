@@ -19,7 +19,8 @@
         :passages="multirideStore.passages"
         :segment-numbers="multirideStore.segmentNumbers"
         :selected-segment="multirideStore.selectedSegment"
-        :trace-length-km="archive?.traceLengthKm ?? 0"
+        :altitude-profile="altitudeProfile"
+        :altitude-distance-m="altitudeDistanceM"
         :repeated-km="multirideStore.repeatedKm"
         :analysis-duration-ms="multirideStore.analysisDurationMs"
         :params="archive?.params ?? null"
@@ -110,10 +111,12 @@
  */
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from '../stores/app'
 import { useMultirideStore, type MultirideParams } from '../stores/multiride'
 import { useSettingsStore } from '../stores/settings'
 import { useTracesStore, type TracePoint } from '../stores/traces'
+import type { AltimetrieFile } from '../stores/altimetrie'
 import { useUiStore } from '../stores/ui'
 import MultirideToolbar from '../components/Multiride/MultirideToolbar.vue'
 import MultirideMap from '../components/Multiride/MultirideMap.vue'
@@ -125,6 +128,7 @@ import type {
 } from '../components/Multiride/multirideFormat'
 import ConfirmExitDialog from '../components/Multiride/dialogs/ConfirmExitDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
+import { fromTracePoints, type ProfilePoint } from '../utils/altitudeProfile'
 
 const route = useRoute()
 const router = useRouter()
@@ -147,6 +151,10 @@ const boundsDraft = ref<MultirideBoundsDraft | null>(null)
 let boundsCommitQueue: Promise<void> = Promise.resolve()
 /** Points de la trace, pour le tracé de fond et le découpage des emprunts. */
 const tracePoints = ref<TracePoint[]>([])
+/** Profil altimétrique lissé de la trace, pour les cartes du panneau. */
+const altitudeProfile = ref<ProfilePoint[]>([])
+/** Longueur de référence du profil (m). */
+const altitudeDistanceM = ref(0)
 /**
  * Paramètres ayant produit la détection affichée, en une chaîne comparable.
  * `null` tant qu'aucune détection n'est chargée : c'est ce qui distingue
@@ -202,6 +210,40 @@ function paramsKeyOf(params: MultirideParams | null | undefined): string | null 
 async function loadTracePoints(): Promise<void> {
   if (!traceId.value) return
   tracePoints.value = await tracesStore.getTracePoints(traceId.value)
+  await loadAltitudeProfile()
+}
+
+/**
+ * Charge le profil altimétrique **lissé** de la trace (`altimetrie.json`).
+ *
+ * Le Multiride n'est atteignable qu'après un audit validé : la trace est propre
+ * et l'analyse altimétrique a été générée. Si le fichier manque malgré tout
+ * (génération best-effort), on retombe sur les altitudes brutes de la trace.
+ */
+async function loadAltitudeProfile(): Promise<void> {
+  if (!traceId.value) return
+  try {
+    const file = await invoke<AltimetrieFile | null>('altimetrie_load', {
+      traceId: traceId.value,
+    })
+    if (file && file.profile.length >= 2) {
+      altitudeProfile.value = file.profile.map(point => ({
+        d: point.d,
+        ele: point.ele,
+      }))
+      altitudeDistanceM.value =
+        file.trace.totalDistanceM ||
+        altitudeProfile.value[altitudeProfile.value.length - 1]?.d ||
+        0
+      return
+    }
+  } catch {
+    /* repli sur le profil brut */
+  }
+
+  altitudeProfile.value = fromTracePoints(tracePoints.value)
+  altitudeDistanceM.value =
+    tracePoints.value[tracePoints.value.length - 1]?.distance_m ?? 0
 }
 
 /**
