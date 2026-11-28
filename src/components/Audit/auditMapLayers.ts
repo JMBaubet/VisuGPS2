@@ -55,8 +55,12 @@ export const AUDIT_COLORS = {
   selB: '#ec9c11',
   anchorA: '#c084fc',
   anchorB: '#7e22ce',
-  routeCar: '#f0d24a',
-  routeBike: '#ec9c11',
+  /** Tracé ORS commun voiture/vélo — violet 500. */
+  route: '#9C27B0',
+  /** Tracé ORS voiture — violet clair (purple-lighten-2). */
+  routeCar: '#BA68C8',
+  /** Tracé ORS vélo de route — violet foncé (purple-darken-2). */
+  routeBike: '#7B1FA2',
   delDrop: '#d9dde3',
   delKeep: '#8fc1ff',
   delJoin: MAP_COLORS.trace,

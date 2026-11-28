@@ -79,6 +79,12 @@ let currentPopup: mapboxgl.Popup | null = null
 let resizeObserver: ResizeObserver | null = null
 /** URL du style actuellement posé sur la carte (compare les changements). */
 let currentStyleUrl = ''
+/**
+ * Anomalie dont l'aperçu de routage a déjà recadré la carte. Les requêtes
+ * suivantes (déplacement d'ancre) ne recadrent plus : la carte ne doit pas
+ * bouger sous le curseur pendant le réglage.
+ */
+let routeFitFor: string | null = null
 
 /** Étiquette affichée : marqueur DOM, offset courant et trait de liaison. */
 interface LabelMarker {
@@ -283,6 +289,7 @@ function destroyMap(): void {
   handleDrag = null
   handleProjected = []
   handleDomain = null
+  routeFitFor = null
   detachRegistries(regs)
   if (map.value) {
     try {
@@ -843,10 +850,10 @@ function clearRoutePreviewLayers(): void {
 /**
  * Publie l'aperçu de routage (IHM §7.5).
  *
- * Quand les deux tracés sont identiques, un seul tracé jaune est dessiné
- * (largeur 15) ; sinon la voiture (largeur 16) et le vélo (largeur 14) sont
- * superposés, et la carte cadre l'union des deux. Ces traits restent plus larges
- * que la portion d'anomalie sélectionnée — sinon ils disparaîtraient dessous.
+ * Quand les deux tracés sont identiques, un seul tracé **violet** est dessiné
+ * (largeur 15) ; sinon la voiture (violet clair, largeur 16) et le vélo (violet
+ * foncé, largeur 14) sont superposés. Ces traits restent plus larges que la
+ * portion d'anomalie sélectionnée — sinon ils disparaîtraient dessous.
  */
 function renderRoutePreview(): void {
   whenMapReady(() => {
@@ -897,8 +904,8 @@ function renderRoutePreview(): void {
     const bike = asCoords(preview.bike)
 
     if (preview.identical) {
-      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 15)
-      putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.routeCar, 4)
+      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.route, 15)
+      putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.route, 4)
       putLine(LAYER_IDS.previewBike, null, AUDIT_COLORS.routeBike, 6)
       putPoints(LAYER_IDS.previewBikePts, null, AUDIT_COLORS.routeBike, 3)
     } else {
@@ -908,7 +915,11 @@ function renderRoutePreview(): void {
       putPoints(LAYER_IDS.previewBikePts, bike, AUDIT_COLORS.routeBike, 3)
     }
 
-    if (bounds && map.value) {
+    // Recadrage sur l'union des tracés : une seule fois par anomalie, pour ne
+    // pas déplacer la carte pendant le réglage des ancres.
+    const findingId = auditStore.selectedFindingId
+    if (bounds && map.value && findingId && routeFitFor !== findingId) {
+      routeFitFor = findingId
       map.value.fitBounds(bounds, {
         padding: framePadding(map.value.getContainer(), {
           left: ACTION_PANEL_RESERVE,
@@ -1290,6 +1301,8 @@ watch(
 watch(
   () => auditStore.selectedFindingId,
   () => {
+    // Nouvelle anomalie : son premier aperçu de routage pourra recadrer.
+    routeFitFor = null
     // La sélection change la couleur et l'épaisseur de la ligne de l'anomalie :
     // les traits sont reconstruits avant le recentrage.
     renderAnalysis()
