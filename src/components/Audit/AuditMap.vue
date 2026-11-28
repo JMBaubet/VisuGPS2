@@ -838,6 +838,7 @@ function renderRouteSliders(): void {
 /** Vide les quatre couches d'aperçu de routage. */
 function clearRoutePreviewLayers(): void {
   for (const id of [
+    LAYER_IDS.previewCasing,
     LAYER_IDS.previewCar,
     LAYER_IDS.previewCarPts,
     LAYER_IDS.previewBike,
@@ -850,10 +851,10 @@ function clearRoutePreviewLayers(): void {
 /**
  * Publie l'aperçu de routage (IHM §7.5).
  *
- * Quand les deux tracés sont identiques, un seul tracé **violet** est dessiné
- * (largeur 15) ; sinon la voiture (violet clair, largeur 16) et le vélo (violet
- * foncé, largeur 14) sont superposés. Ces traits restent plus larges que la
- * portion d'anomalie sélectionnée — sinon ils disparaîtraient dessous.
+ * Quand les deux tracés sont identiques, un seul tracé **violet** est dessiné à
+ * la **largeur de la trace**, sur un **liseré blanc** ; sinon la voiture (violet
+ * clair, plus large) passe **sous** le vélo de route (violet foncé). L'aperçu
+ * est empilé au-dessus des traits d'anomalie : il reste lisible.
  */
 function renderRoutePreview(): void {
   whenMapReady(() => {
@@ -904,14 +905,18 @@ function renderRoutePreview(): void {
     const bike = asCoords(preview.bike)
 
     if (preview.identical) {
-      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.route, 15)
+      // Tracé commun : largeur de la trace + liseré blanc.
+      putLine(LAYER_IDS.previewCasing, car, '#ffffff', 9)
+      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.route, 5)
       putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.route, 4)
-      putLine(LAYER_IDS.previewBike, null, AUDIT_COLORS.routeBike, 6)
+      putLine(LAYER_IDS.previewBike, null, AUDIT_COLORS.routeBike, 2)
       putPoints(LAYER_IDS.previewBikePts, null, AUDIT_COLORS.routeBike, 3)
     } else {
-      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 16)
+      // Deux tracés : la voiture, plus large, passe **sous** le vélo.
+      putLine(LAYER_IDS.previewCasing, null, '#ffffff', 9)
+      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 18)
       putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.routeCar, 4)
-      putLine(LAYER_IDS.previewBike, bike, AUDIT_COLORS.routeBike, 14)
+      putLine(LAYER_IDS.previewBike, bike, AUDIT_COLORS.routeBike, 12)
       putPoints(LAYER_IDS.previewBikePts, bike, AUDIT_COLORS.routeBike, 3)
     }
 

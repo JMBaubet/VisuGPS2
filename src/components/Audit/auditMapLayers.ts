@@ -13,9 +13,9 @@
 // en teal.
 //
 // Ordre d'empilement (bas → haut) :
-//   routage appliqué, trace de travail, bornes Départ/Arrivée, aperçus de
-//   routage voiture/vélo, traits des anomalies, aperçu de suppression, points
-//   des anomalies, traits de liaison.
+//   routage appliqué, trace de travail, bornes Départ/Arrivée, traits des
+//   anomalies, aperçu de suppression, points des anomalies, aperçu de routage
+//   (liseré, voiture, vélo), traits de liaison.
 //
 // Les cinq registres remplacent les `layerGroup` du HTML de référence ; le
 // contrat de `remove()` (retirer le layer **avant** la source, sinon Mapbox
@@ -81,6 +81,7 @@ export const LAYER_IDS = {
   applied: 'lyr-applied',
   trace: 'lyr-trace',
   traceEnds: 'lyr-trace-ends',
+  previewCasing: 'lyr-preview-casing',
   previewCar: 'lyr-preview-car',
   previewCarPts: 'lyr-preview-car-pts',
   previewBike: 'lyr-preview-bike',
@@ -263,49 +264,7 @@ export function initAuditLayers(
     clickHandler,
   )
 
-  // 4-5. Aperçu de routage voiture. Les traits sont data-driven : leur couleur
-  // et leur largeur suivent la feature, pour rester plus larges que la portion
-  // d'anomalie sélectionnée (qui s'épaissit de 4 px).
-  regs.preview.add(LAYER_IDS.previewCar, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': ['get', 'color'],
-      'line-width': ['get', 'width'],
-      'line-opacity': ['get', 'opacity'],
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
-  regs.preview.add(LAYER_IDS.previewCarPts, emptyFC(), {
-    type: 'circle',
-    paint: {
-      'circle-radius': 4,
-      'circle-color': AUDIT_COLORS.routeCar,
-      'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 1.2,
-    },
-  })
-
-  // 6-7. Aperçu de routage vélo de route (même rendu data-driven).
-  regs.preview.add(LAYER_IDS.previewBike, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': ['get', 'color'],
-      'line-width': ['get', 'width'],
-      'line-opacity': ['get', 'opacity'],
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
-  regs.preview.add(LAYER_IDS.previewBikePts, emptyFC(), {
-    type: 'circle',
-    paint: {
-      'circle-radius': 3,
-      'circle-color': AUDIT_COLORS.routeBike,
-      'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 1.2,
-    },
-  })
-
-  // 8. Traits des anomalies — data-driven : un layer unique porte des features
+  // 4. Traits des anomalies — data-driven : un layer unique porte des features
   // hétérogènes, chacune décrivant sa couleur et sa taille. La couleur de ligne
   // est déjà arbitrée par la feature (teal ou couleur d'état).
   regs.anomaly.add(
@@ -323,10 +282,10 @@ export function initAuditLayers(
     clickHandler,
   )
 
-  // 9-11. Prévisualisation de suppression — tracé gris des points supprimés,
+  // 5-7. Prévisualisation de suppression — tracé gris des points supprimés,
   // pièces bleues des points conservés, vecteur jaune du substituant au-dessus.
   // Le tracé gris est plus large que la portion sélectionnée (épaissie de 4 px)
-  // pour la recouvrir entièrement ; les **points** sont posés après lui (13),
+  // pour la recouvrir entièrement ; les **points** sont posés après lui (8),
   // sinon la bande grise les masquerait.
   regs.del.add(LAYER_IDS.delRemoved, emptyFC(), {
     type: 'line',
@@ -356,7 +315,7 @@ export function initAuditLayers(
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
 
-  // 12. Points des anomalies — au-dessus de l'aperçu de suppression.
+  // 8. Points des anomalies — au-dessus de l'aperçu de suppression.
   regs.anomaly.add(
     LAYER_IDS.anomalyPoints,
     emptyFC(),
@@ -372,7 +331,57 @@ export function initAuditLayers(
     clickHandler,
   )
 
-  // 13. Traits de liaison des étiquettes.
+  // 9-13. Aperçu de routage — **au-dessus** des traits d'anomalie : c'est la
+  // proposition qui doit rester lisible. Le liseré blanc n'est servi qu'au
+  // tracé commun (largeur de la trace) ; quand les deux tracés diffèrent, la
+  // voiture est plus large et passe **sous** le vélo.
+  regs.preview.add(LAYER_IDS.previewCasing, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.preview.add(LAYER_IDS.previewCar, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.preview.add(LAYER_IDS.previewCarPts, emptyFC(), {
+    type: 'circle',
+    paint: {
+      'circle-radius': 4,
+      'circle-color': AUDIT_COLORS.routeCar,
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 1.2,
+    },
+  })
+  regs.preview.add(LAYER_IDS.previewBike, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.preview.add(LAYER_IDS.previewBikePts, emptyFC(), {
+    type: 'circle',
+    paint: {
+      'circle-radius': 3,
+      'circle-color': AUDIT_COLORS.routeBike,
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 1.2,
+    },
+  })
+
+  // 14. Traits de liaison des étiquettes.
   map.addSource(LAYER_IDS.labelLeaders, { type: 'geojson', data: emptyFC() })
   map.addLayer({
     id: LAYER_IDS.labelLeaders,

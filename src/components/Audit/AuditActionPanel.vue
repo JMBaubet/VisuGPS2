@@ -2,25 +2,26 @@
 /**
  * Panneau d'action contextuel de l'anomalie sélectionnée (IHM §6).
  *
- * Six vues exclusives, déterminées par le statut de l'anomalie :
- * - `main` (à traiter) : routage, suppression de points, faux positif ;
- * - `routeSel` / `choice` : correction par routage OpenRouteService —
- *   intégrées à la sous-étape 4.4 (message d'attente en attendant) ;
- * - `delSel` : réglage de la plage à supprimer, avec **aperçu** sur la carte ;
- * - `fpMode` : retrait du marqueur faux positif ;
- * - `undoMode` : annulation de la correction.
+ * La vue principale est la **demande de routage** : dès qu'une anomalie `pending`
+ * est sélectionnée, les deux ancres sont posées sur la carte et la requête
+ * OpenRouteService part automatiquement. Elle est relancée à chaque déplacement
+ * d'une ancre sur un nouveau point (anti-rebond court), et le panneau affiche :
+ * - un tracé commun voiture/vélo → bouton « Appliquer le routage » ;
+ * - deux tracés différents → radios Voiture / Vélo de route et bouton
+ *   « Appliquer ».
  *
- * L'aperçu de suppression est **prospectif** : il ne modifie jamais la trace de
- * travail et est abandonné à toute sortie de vue (`delClose` de la référence).
+ * Un séparateur ferme la section avec les actions secondaires : faux positif,
+ * suppression de points (dont le comportement sera revu plus tard), annuler.
  *
- * En **consultation** (`readonly`), le panneau conserve les descriptions — ce
- * qui a été corrigé et comment — mais masque toutes les actions : une
- * correction archivée n'est plus annulable.
+ * Les vues `delSel`, `fpMode` et `undoMode` conservent leur fonctionnement. En
+ * **consultation** (`readonly`), le panneau décrit l'anomalie sans ancrage ni
+ * requête ni action.
  */
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useAuditStore, type Finding, type LatLon } from '../../stores/audit'
 import { useUiStore } from '../../stores/ui'
 import { useAuditOrs, type OrsProfile } from '../../composables/useAuditOrs'
+import { AUDIT_COLORS } from './auditMapLayers'
 import {
   clampCorrectionRange,
   correctionDomain,
@@ -41,15 +42,25 @@ const auditStore = useAuditStore()
 const ui = useUiStore()
 const ors = useAuditOrs()
 
-type PanelView =
-  | 'main'
-  | 'routeSel'
-  | 'choice'
-  | 'delSel'
-  | 'fpMode'
-  | 'undoMode'
+type PanelView = 'route' | 'delSel' | 'fpMode' | 'undoMode'
 
-const currentView = ref<PanelView>('main')
+/** Délai laissé à l'utilisateur entre deux points d'une même ancre. */
+const ROUTE_DEBOUNCE_MS = 300
+/** Couleurs des tracés ORS, identiques à celles de la carte. */
+const CAR_COLOR = AUDIT_COLORS.routeCar
+const BIKE_COLOR = AUDIT_COLORS.routeBike
+
+const currentView = ref<PanelView>('route')
+/** Profil retenu quand les deux tracés diffèrent (défaut : voiture). */
+const selectedProfile = ref<OrsProfile>('driving-car')
+/** Calcul en cours (anti-rebond compris) — pilote l'indicateur du panneau. */
+const requestPending = ref(false)
+/** Échec du dernier calcul (les requêtes remplacées, elles, sont muettes). */
+const routeError = ref<string | null>(null)
+
+let debounceTimer: number | null = null
+/** Numéro de la requête courante : un résultat dépassé est ignoré. */
+let requestSeq = 0
 
 /**
  * Bornes de la vue de routage : les ancres conservées. Comme la plage de
@@ -59,8 +70,6 @@ const currentView = ref<PanelView>('main')
 const routeRange = computed<[number, number]>(
   () => auditStore.routeRange ?? [zoneStart.value, zoneEnd.value],
 )
-/** Profil retenu dans la vue de choix (défaut : voiture). */
-const selectedProfile = ref<OrsProfile>('driving-car')
 
 /** Emprise détectée de l'anomalie — le point de départ du réglage. */
 const zoneStart = computed(() => props.finding.parts[0]?.s ?? 0)
@@ -130,28 +139,155 @@ const undoNote = computed(() => {
 
 // ─── Cycle de vue ─────────────────────────────────────────────────────
 
-/** Place la vue et le réglage selon le statut de l'anomalie. */
+/** Place la vue selon le statut de l'anomalie. */
 function syncView(): void {
   const f = props.finding
-  if (f.status === 'pending') {
-    currentView.value = 'main'
-  } else if (f.status === 'fp') {
-    currentView.value = 'fpMode'
-  } else {
-    currentView.value = 'undoMode'
-  }
+  if (f.status === 'pending') currentView.value = 'route'
+  else if (f.status === 'fp') currentView.value = 'fpMode'
+  else currentView.value = 'undoMode'
 }
 
-watch(() => [props.finding.id, props.finding.status], syncView, {
-  immediate: true,
-})
+// ─── Routage OpenRouteService (IHM §7) ────────────────────────────────
 
-// Toute sortie de la vue de suppression abandonne l'aperçu et la plage (delClose).
-watch(currentView, (view) => {
+/** Coordonnée d'ancrage : la trace de travail, jamais un point snapé (§18.2). */
+function anchorAt(index: number): LatLon {
+  const p = auditStore.working[index]
+  return { lat: p?.lat ?? 0, lon: p?.lon ?? 0 }
+}
+
+/**
+ * Ancres par défaut : les points de contexte sain (AR) ou les ancres radiales
+ * (RP), bornées par les anomalies voisines.
+ */
+function defaultAnchors(): [number, number] {
+  const f = props.finding
+  const domain = correctionBounds.value
+  let u = f.parts[0]?.s ?? domain.startMin
+  let v = f.parts[0]?.e ?? domain.endMax
+  if (f.kind === 'rp') {
+    const anchors = auditStore.overlayOf(f.id)?.anchors
+    if (anchors) {
+      u = anchors.up
+      v = anchors.dn
+    }
+  } else {
+    u = f.ctx.up ?? u
+    v = f.ctx.dn ?? v
+  }
+  return clampCorrectionRange('route', [u, v], domain)
+}
+
+/** Arrête le minuteur et invalide la requête éventuellement en vol. */
+function cancelPending(): void {
+  if (debounceTimer !== null) {
+    window.clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  requestSeq++
+  requestPending.value = false
+  ors.cancel()
+}
+
+/**
+ * Demande l'itinéraire après un court délai : un glissement d'ancre traverse
+ * plusieurs points, on ne lance la requête qu'une fois le curseur reposé.
+ */
+function scheduleRequest(): void {
+  requestSeq++
+  requestPending.value = true
+  routeError.value = null
+  auditStore.clearRoutePreview()
+  if (debounceTimer !== null) window.clearTimeout(debounceTimer)
+  debounceTimer = window.setTimeout(() => {
+    debounceTimer = null
+    void runRequest()
+  }, ROUTE_DEBOUNCE_MS)
+}
+
+/** Lance (ou relance) la requête pour les ancres courantes. */
+async function runRequest(): Promise<void> {
+  if (currentView.value !== 'route' || props.readonly) return
+  const range = auditStore.routeRange
+  if (!range) return
+
+  const seq = ++requestSeq
+  const [start, end] = range
+  requestPending.value = true
+  routeError.value = null
+
+  const result = await ors.requestRoutes(anchorAt(start), anchorAt(end))
+  if (seq !== requestSeq) return // remplacée : la nouvelle requête gère l'état
+
+  requestPending.value = false
+  if (!result) {
+    routeError.value =
+      'Routage indisponible : vérifiez la connexion ou les clés OpenRouteService, puis réessayez.'
+    return
+  }
+
+  auditStore.setRoutePreview({
+    car: result.car,
+    bike: result.bike,
+    identical: result.identical,
+    start,
+    end,
+  })
+  // Conserve le choix de l'utilisateur tant que son profil reste disponible.
+  if (!result.car) selectedProfile.value = 'cycling-road'
+  else if (!result.bike) selectedProfile.value = 'driving-car'
+}
+
+/** Ouvre la vue de routage : pose les ancres ; la requête suit d'elle-même. */
+function beginRouting(): void {
+  if (props.readonly || props.finding.status !== 'pending') return
+  cancelPending()
+  auditStore.clearRoutePreview()
+  auditStore.setRouteRange(defaultAnchors())
+  scheduleRequest()
+}
+
+// Les changements d'ancres (glissement sur la carte) relancent la requête.
+watch(
+  () => auditStore.routeRange,
+  range => {
+    if (currentView.value !== 'route' || props.readonly) return
+    if (!range) return
+    scheduleRequest()
+  },
+)
+
+// Changement d'anomalie ou de statut : on repositionne la vue et les ancres.
+watch(
+  () => [props.finding.id, props.finding.status] as const,
+  () => {
+    syncView()
+    if (currentView.value === 'route') {
+      beginRouting()
+    } else {
+      cancelPending()
+      auditStore.clearRoutePreview()
+      auditStore.setRouteRange(null)
+    }
+  },
+  { immediate: true },
+)
+
+// Toute sortie d'une vue abandonne son état transitoire.
+watch(currentView, view => {
   if (view !== 'delSel') {
     auditStore.clearDeletePreview()
     auditStore.setDeleteRange(null)
   }
+  if (view !== 'route') {
+    cancelPending()
+    auditStore.clearRoutePreview()
+    auditStore.setRouteRange(null)
+  }
+})
+
+onUnmounted(() => {
+  cancelPending()
+  clearPreviews()
 })
 
 /** Abandonne tous les aperçus en cours (suppression et routage). */
@@ -161,10 +297,6 @@ function clearPreviews(): void {
   auditStore.setRouteRange(null)
   auditStore.setDeleteRange(null)
 }
-
-onUnmounted(() => {
-  clearPreviews()
-})
 
 // ─── Suppression de points ────────────────────────────────────────────
 
@@ -176,6 +308,9 @@ async function openDeleteSel(): Promise<void> {
     ui.showError('Emprise trop courte pour une suppression de points.')
     return
   }
+  cancelPending()
+  auditStore.clearRoutePreview()
+  auditStore.setRouteRange(null)
   auditStore.setDeleteRange(
     clampCorrectionRange(
       deleteKind.value,
@@ -237,10 +372,12 @@ async function doDelete(): Promise<void> {
   }
 }
 
+/** Revient au routage : les ancres sont reposées, la requête repart. */
 function cancelDelSel(): void {
   auditStore.clearDeletePreview()
   auditStore.setDeleteRange(null)
-  currentView.value = 'main'
+  currentView.value = 'route'
+  beginRouting()
 }
 
 // ─── Faux positif ─────────────────────────────────────────────────────
@@ -257,7 +394,7 @@ async function markFp(): Promise<void> {
 async function unmarkFp(): Promise<void> {
   try {
     await auditStore.unmarkFp(props.finding.id)
-    currentView.value = 'main'
+    currentView.value = 'route'
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Retrait impossible.'
     ui.showError(msg)
@@ -269,18 +406,14 @@ async function unmarkFp(): Promise<void> {
 async function undo(): Promise<void> {
   try {
     await auditStore.undoCorrection(props.finding.id)
-    currentView.value = 'main'
+    currentView.value = 'route'
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Annulation impossible.'
     ui.showError(msg)
   }
 }
 
-// ─── Routage OpenRouteService (IHM §7) ────────────────────────────────
-
-/** Note d'aide de la vue de sélection des ancres. */
-const ROUTE_NOTE =
-  "La zone sélectionnée sera remplacée par le tracé routier entre les points Début et Fin (conservés). Points proposés par défaut : les ancres de l'anomalie. La plage peut déborder l'emprise, jusqu'aux anomalies voisines sans les mordre. Une zone plus courte donne une réponse plus rapide."
+// ─── Résultat du routage ──────────────────────────────────────────────
 
 /** Aperçu de routage courant, s'il porte sur l'anomalie affichée. */
 const routePreview = computed(() =>
@@ -288,59 +421,6 @@ const routePreview = computed(() =>
     ? auditStore.routePreview
     : null,
 )
-
-/**
- * Ouvre la vue de sélection des ancres (IHM §7.1).
- *
- * Le domaine des curseurs est borné par les anomalies voisines **non
- * corrigées** : impossible de mordre leur emprise. Les ancres par défaut sont
- * les points de contexte sain (AR) ou les ancres radiales (RP).
- */
-function openRouteSel(): void {
-  const f = props.finding
-  if (f.status !== 'pending') return
-
-  const domain = correctionBounds.value
-  let u = f.parts[0]?.s ?? domain.startMin
-  let v = f.parts[0]?.e ?? domain.endMax
-  if (f.kind === 'rp') {
-    const anchors = auditStore.overlayOf(f.id)?.anchors
-    if (anchors) {
-      u = anchors.up
-      v = anchors.dn
-    }
-  } else {
-    u = f.ctx.up ?? u
-    v = f.ctx.dn ?? v
-  }
-
-  auditStore.setRouteRange(clampCorrectionRange('route', [u, v], domain))
-  currentView.value = 'routeSel'
-}
-
-/** Coordonnée d'ancrage : la trace de travail, jamais un point snapé (§18.2). */
-function anchorAt(index: number): LatLon {
-  const p = auditStore.working[index]
-  return { lat: p?.lat ?? 0, lon: p?.lon ?? 0 }
-}
-
-/** Demande les deux tracés, ou annule la demande en cours (§18.4). */
-async function requestRoute(): Promise<void> {
-  const [start, end] = routeRange.value
-  const result = await ors.requestRoutes(anchorAt(start), anchorAt(end))
-  if (!result) return
-
-  auditStore.setRoutePreview({
-    car: result.car,
-    bike: result.bike,
-    identical: result.identical,
-    start,
-    end,
-  })
-  // Profil par défaut : la voiture, ou le profil effectivement disponible.
-  selectedProfile.value = result.car ? 'driving-car' : 'cycling-road'
-  currentView.value = 'choice'
-}
 
 /** Trace d'un profil : `null` si le profil est indisponible. */
 function routeOf(profile: OrsProfile) {
@@ -375,14 +455,9 @@ const identicalNote = computed(() => {
   return `Tracé unique — voiture et vélo de route identiques (${formatKm(preview.car.distance)}).`
 })
 
-function cancelRouteSel(): void {
-  clearPreviews()
-  currentView.value = 'main'
-}
-
-function cancelRouteChoice(): void {
-  clearPreviews()
-  currentView.value = 'main'
+/** Relance manuelle après un échec. */
+function retry(): void {
+  void runRequest()
 }
 
 /**
@@ -411,6 +486,7 @@ async function applyRoute(): Promise<void> {
       route.coords,
       profile,
     )
+    cancelPending()
     auditStore.clearRoutePreview()
     auditStore.setRouteRange(null)
     emit('close')
@@ -434,111 +510,121 @@ async function applyRoute(): Promise<void> {
       />
     </v-card-title>
 
-    <!-- Vue 1 — Main -->
-    <v-card-actions
-      v-if="currentView === 'main' && !readonly"
-      class="flex-column align-stretch"
-    >
-      <v-btn
-        block
-        color="primary"
-        prepend-icon="mdi-compass-outline"
-        @click="openRouteSel"
-      >
-        Demande de routage
-      </v-btn>
-      <v-btn
-        block
-        color="warning"
-        prepend-icon="mdi-content-cut"
-        @click="openDeleteSel"
-      >
-        Suppression de points
-      </v-btn>
-      <v-btn
-        block
-        color="info"
-        prepend-icon="mdi-cancel"
-        @click="markFp"
-      >
-        Faux positif
-      </v-btn>
-    </v-card-actions>
-
-    <!-- Vue 2 — RouteSel -->
-    <v-card-text v-if="currentView === 'routeSel'">
-      <v-alert density="compact" variant="tonal" type="info" class="mb-4">
-        {{ ROUTE_NOTE }}
-      </v-alert>
-
-      <div class="d-flex flex-wrap ga-2 mb-2">
-        <v-chip size="small" color="success" variant="tonal" label>
-          Début · pt {{ routeRange[0] + 1 }}
-        </v-chip>
-        <v-chip size="small" color="error" variant="tonal" label>
-          Fin · pt {{ routeRange[1] + 1 }}
-        </v-chip>
-      </div>
-      <p class="text-caption text-medium-emphasis mb-0">
-        Déplacez les poignées <b class="text-success">verte</b> (début) et
-        <b class="text-error">rouge</b> (fin) sur la carte : le tracé routier
-        remplacera la zone entre elles.
+    <!-- Vue routage — vue principale d'une anomalie à traiter -->
+    <v-card-text v-if="currentView === 'route'">
+      <p v-if="readonly" class="text-caption mb-0">
+        Consultation : les corrections ne peuvent plus être modifiées.
       </p>
 
-      <v-row class="mt-3">
-        <v-col>
-          <v-btn block color="primary" :loading="ors.isLoading.value" @click="requestRoute">
-            {{ ors.isLoading.value ? 'ORS… (cliquer pour annuler)' : 'Demander le routage' }}
+      <template v-else>
+        <div class="d-flex flex-wrap ga-2 mb-2">
+          <v-chip size="small" color="success" variant="tonal" label>
+            Début · pt {{ routeRange[0] + 1 }}
+          </v-chip>
+          <v-chip size="small" color="error" variant="tonal" label>
+            Fin · pt {{ routeRange[1] + 1 }}
+          </v-chip>
+        </div>
+        <p class="text-caption text-medium-emphasis mb-3">
+          Déplacez les poignées <b class="text-success">verte</b> (début) et
+          <b class="text-error">rouge</b> (fin) : l'itinéraire est recalculé
+          automatiquement.
+        </p>
+
+        <div v-if="requestPending" class="d-flex align-center ga-3 py-2">
+          <v-progress-circular indeterminate size="20" width="2" color="primary" />
+          <span class="text-caption">Calcul de l'itinéraire…</span>
+        </div>
+
+        <v-alert
+          v-else-if="routeError"
+          density="compact"
+          variant="tonal"
+          type="error"
+          class="mb-2"
+        >
+          <div>{{ routeError }}</div>
+          <v-btn size="small" variant="text" class="px-0" @click="retry">
+            Réessayer
           </v-btn>
-        </v-col>
-        <v-col>
-          <v-btn block variant="text" @click="cancelRouteSel">Annuler</v-btn>
-        </v-col>
-      </v-row>
+        </v-alert>
+
+        <template v-else-if="routePreview">
+          <v-alert
+            v-if="routePreview.identical"
+            density="compact"
+            variant="tonal"
+            type="info"
+            class="mb-2"
+          >
+            {{ identicalNote }}
+          </v-alert>
+
+          <v-btn
+            v-if="routePreview.identical"
+            block
+            color="success"
+            @click="applyRoute"
+          >
+            Appliquer le routage
+          </v-btn>
+
+          <template v-else>
+            <v-radio-group v-model="selectedProfile" hide-details class="mb-2">
+              <v-radio value="driving-car" :disabled="!routePreview.car">
+                <template #label>
+                  <span class="route-option">
+                    <span class="route-dot" :style="{ background: CAR_COLOR }" />
+                    <span :style="{ color: CAR_COLOR }">Voiture</span>
+                    <span class="text-caption ml-2">
+                      {{ routeInfo('driving-car') }}
+                    </span>
+                  </span>
+                </template>
+              </v-radio>
+              <v-radio value="cycling-road" :disabled="!routePreview.bike">
+                <template #label>
+                  <span class="route-option">
+                    <span class="route-dot" :style="{ background: BIKE_COLOR }" />
+                    <span :style="{ color: BIKE_COLOR }">Vélo de route</span>
+                    <span class="text-caption ml-2">
+                      {{ routeInfo('cycling-road') }}
+                    </span>
+                  </span>
+                </template>
+              </v-radio>
+            </v-radio-group>
+
+            <v-btn block color="success" @click="applyRoute">Appliquer</v-btn>
+          </template>
+        </template>
+
+        <p v-else class="text-caption text-medium-emphasis mb-0">
+          En attente de l'itinéraire…
+        </p>
+      </template>
     </v-card-text>
 
-    <!-- Vue 3 — Choice -->
-    <v-card-text v-if="currentView === 'choice'">
-      <v-alert
-        v-if="routePreview?.identical"
-        density="compact"
-        variant="tonal"
-        type="info"
-        class="mb-3"
-      >
-        {{ identicalNote }}
-      </v-alert>
+    <!-- Actions secondaires, après le séparateur -->
+    <template v-if="currentView === 'route' && !readonly">
+      <v-divider />
+      <v-card-actions class="flex-column align-stretch">
+        <v-btn block color="info" prepend-icon="mdi-cancel" @click="markFp">
+          Faux positif
+        </v-btn>
+        <v-btn
+          block
+          color="warning"
+          prepend-icon="mdi-content-cut"
+          @click="openDeleteSel"
+        >
+          Suppression de points
+        </v-btn>
+        <v-btn block variant="text" @click="emit('close')">Annuler</v-btn>
+      </v-card-actions>
+    </template>
 
-      <v-radio-group v-else v-model="selectedProfile" hide-details>
-        <v-radio value="driving-car" :disabled="!routePreview?.car">
-          <template #label>
-            <span>
-              Voiture
-              <span class="text-caption ml-2">{{ routeInfo('driving-car') }}</span>
-            </span>
-          </template>
-        </v-radio>
-        <v-radio value="cycling-road" :disabled="!routePreview?.bike">
-          <template #label>
-            <span>
-              Vélo de route
-              <span class="text-caption ml-2">{{ routeInfo('cycling-road') }}</span>
-            </span>
-          </template>
-        </v-radio>
-      </v-radio-group>
-
-      <v-row class="mt-3">
-        <v-col>
-          <v-btn block color="success" @click="applyRoute">Appliquer</v-btn>
-        </v-col>
-        <v-col>
-          <v-btn block variant="text" @click="cancelRouteChoice">Annuler</v-btn>
-        </v-col>
-      </v-row>
-    </v-card-text>
-
-    <!-- Vue 4 — DelSel -->
+    <!-- Vue suppression -->
     <v-card-text v-if="currentView === 'delSel'">
       <v-alert density="compact" variant="tonal" type="warning" class="mb-4">
         {{ deleteNote }}
@@ -569,7 +655,7 @@ async function applyRoute(): Promise<void> {
       </v-row>
     </v-card-text>
 
-    <!-- Vue 5 — FpMode -->
+    <!-- Vue faux positif -->
     <v-card-text v-if="currentView === 'fpMode'">
       <p class="text-body-2 mb-3">
         Cette anomalie est marquée <b>faux positif</b> : elle sera laissée telle
@@ -583,7 +669,7 @@ async function applyRoute(): Promise<void> {
       </v-btn>
     </v-card-text>
 
-    <!-- Vue 6 — UndoMode -->
+    <!-- Vue annulation -->
     <v-card-text v-if="currentView === 'undoMode'">
       <p class="text-body-2 mb-3">{{ undoNote }}</p>
       <template v-if="readonly">
@@ -603,5 +689,19 @@ async function applyRoute(): Promise<void> {
   left: 16px;
   width: 320px;
   z-index: 10;
+}
+
+.route-option {
+  display: inline-flex;
+  align-items: center;
+}
+
+.route-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 </style>
