@@ -1227,43 +1227,80 @@ fn rebuild(
             0.0
         };
 
-        let merged_parts = climb.merged_parts.as_ref().map(|parts| {
-            let mut out = Vec::new();
-            for part in parts {
-                let part_start = find_idx_at_dist(&prepared.dist, part.start_km * 1000.0);
-                let part_end = find_idx_at_dist(&prepared.dist, part.end_km * 1000.0);
-                if part_start >= part_end {
-                    continue;
-                }
-                // Même règle que l'enveloppe : bornes demandées, métriques sur
-                // les échantillons encadrants.
-                let part_length = ((part.end_km - part.start_km) * 1000.0).max(0.0);
-                let part_d_plus = d_plus_range(&display_ele, part_start, part_end);
-                let part_avg = if part_length > 0.0 {
-                    part_d_plus / part_length * 100.0
-                } else {
-                    0.0
-                };
-                out.push(AltimetrieMergedPart {
-                    part_index: out.len(),
-                    start_km: round_to(part.start_km, 4),
-                    end_km: round_to(part.end_km, 4),
-                    start_progress: round_to(
-                        part.start_km * 1000.0 / prepared.total_dist_raw,
-                        5,
-                    ),
-                    end_progress: round_to(
-                        part.end_km * 1000.0 / prepared.total_dist_raw,
-                        5,
-                    ),
-                    d_plus_m: part_d_plus.round(),
-                    avg_slope_pct: round_to(part_avg, 2),
-                    alt_start_m: round_to(display_ele[part_start], 1),
-                    alt_end_m: round_to(display_ele[part_end], 1),
+        // Les sous-montées d'une montée fusionnée sont **dans** son enveloppe :
+        // c'est l'invariant qui rend séparation et refusion idempotentes. La
+        // détection peut livrer des parties qui débordent — sommet raffiné
+        // au-delà de la dernière partie, sous-montée retenue par le fallback — :
+        // on les ramène ici aux bornes demandées. Les deux parties extrêmes
+        // reprennent les bornes de l'enveloppe, si bien que l'union des parties
+        // vaut exactement l'enveloppe et que la séparation ne peut pas produire
+        // une étendue plus large que la montée d'origine.
+        let merged_parts: Option<Vec<AltimetrieMergedPart>> = climb
+            .merged_parts
+            .as_ref()
+            .map(|parts| {
+                let mut bounds: Vec<(f64, f64, usize, usize)> = parts
+                    .iter()
+                    .map(|part| {
+                        let start_km = part.start_km.max(climb.start_km);
+                        let end_km = part.end_km.min(climb.end_km);
+                        let part_start =
+                            find_idx_at_dist(&prepared.dist, start_km * 1000.0);
+                        let part_end = find_idx_at_dist(&prepared.dist, end_km * 1000.0);
+                        (start_km, end_km, part_start, part_end)
+                    })
+                    .filter(|&(start_km, end_km, part_start, part_end)| {
+                        end_km > start_km && part_start < part_end
+                    })
+                    .collect();
+                bounds.sort_by(|a, b| {
+                    a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
                 });
-            }
-            out
-        });
+
+                if bounds.len() >= 2 {
+                    if let Some(first) = bounds.first_mut() {
+                        first.0 = climb.start_km;
+                        first.2 = start_idx;
+                    }
+                    if let Some(last) = bounds.last_mut() {
+                        last.1 = climb.end_km;
+                        last.3 = end_idx;
+                    }
+                }
+
+                bounds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (start_km, end_km, part_start, part_end))| {
+                        // Même règle que l'enveloppe : bornes demandées,
+                        // métriques sur les échantillons encadrants.
+                        let part_length = ((end_km - start_km) * 1000.0).max(0.0);
+                        let part_d_plus = d_plus_range(&display_ele, part_start, part_end);
+                        let part_avg = if part_length > 0.0 {
+                            part_d_plus / part_length * 100.0
+                        } else {
+                            0.0
+                        };
+                        AltimetrieMergedPart {
+                            part_index: index,
+                            start_km: round_to(start_km, 4),
+                            end_km: round_to(end_km, 4),
+                            start_progress: round_to(
+                                start_km * 1000.0 / prepared.total_dist_raw,
+                                5,
+                            ),
+                            end_progress: round_to(
+                                end_km * 1000.0 / prepared.total_dist_raw,
+                                5,
+                            ),
+                            d_plus_m: part_d_plus.round(),
+                            avg_slope_pct: round_to(part_avg, 2),
+                            alt_start_m: round_to(display_ele[part_start], 1),
+                            alt_end_m: round_to(display_ele[part_end], 1),
+                        }
+                    })
+                    .collect()
+            });
 
         let is_merged = climb.is_merged
             && merged_parts

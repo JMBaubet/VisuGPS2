@@ -6,9 +6,12 @@ use std::fs::File;
 use std::io::BufReader;
 
 use crate::gpx_altimetrie::pipeline::{
-    anchored_moving_average, despike_altitude, detect, plateau_correct, RawPoint,
+    anchored_moving_average, build_file, despike_altitude, detect, plateau_correct, RawPoint,
 };
-use crate::gpx_altimetrie::types::{AltimetrieFile, AltimetrieParams, FILE_VERSION};
+use crate::gpx_altimetrie::types::{
+    AltimetrieClimb, AltimetrieClimbEdit, AltimetrieFile, AltimetrieMergedPartEdit,
+    AltimetrieParams, FILE_VERSION,
+};
 
 const LAT0: f64 = 45.0;
 const LON0: f64 = 6.0;
@@ -48,6 +51,67 @@ fn detect_default(points: &[RawPoint]) -> AltimetrieFile {
     detect_with(points, &AltimetrieParams::default())
 }
 
+/// Passe d'une montée du fichier à la forme éditable envoyée au backend.
+fn edit_of(climb: &AltimetrieClimb) -> AltimetrieClimbEdit {
+    AltimetrieClimbEdit {
+        id: climb.id,
+        start_km: climb.start_km,
+        end_km: climb.end_km,
+        is_merged: climb.is_merged,
+        is_separated: climb.is_separated,
+        group_id: climb.group_id,
+        merged_parts: climb.merged_parts.as_ref().map(|parts| {
+            parts
+                .iter()
+                .map(|part| AltimetrieMergedPartEdit {
+                    start_km: part.start_km,
+                    end_km: part.end_km,
+                })
+                .collect()
+        }),
+        fallback: climb.fallback,
+        valide: climb.valide,
+    }
+}
+
+/// Une montée fusionnée est décrite par son enveloppe **et** ses sous-montées :
+/// l'enveloppe doit être exactement l'union des parties, sinon la séparation
+/// produit une étendue que la refusion ne redonne pas.
+fn assert_merged_bounds_are_the_union(file: &AltimetrieFile) {
+    for climb in &file.climbs {
+        let Some(parts) = &climb.merged_parts else {
+            assert!(
+                !climb.is_merged,
+                "montée marquée fusionnée sans sous-montées : {climb:?}"
+            );
+            continue;
+        };
+        assert!(climb.is_merged);
+        assert!(
+            parts.len() >= 2,
+            "une fusion n'a pas deux parties : {climb:?}"
+        );
+        let first = &parts[0];
+        let last = parts.last().expect("au moins deux parties");
+        assert_eq!(
+            first.start_km, climb.start_km,
+            "le début de l'enveloppe doit être celui de la première partie"
+        );
+        assert_eq!(
+            last.end_km, climb.end_km,
+            "la fin de l'enveloppe doit être celle de la dernière partie"
+        );
+        for part in parts {
+            assert!(
+                part.start_km >= climb.start_km && part.end_km <= climb.end_km,
+                "sous-montée {part:?} hors de l'enveloppe {:?}",
+                (climb.start_km, climb.end_km)
+            );
+            assert!(part.end_km > part.start_km, "sous-montée vide : {part:?}");
+        }
+    }
+}
+
 /// Approche descendante, montée de 2 km à 5 %, puis descente : le sommet est
 /// explicite et la montée ne se prolonge pas dans un replat.
 fn single_climb_elevation(x: f64) -> f64 {
@@ -60,9 +124,9 @@ fn single_climb_elevation(x: f64) -> f64 {
     }
 }
 
-/// Deux montées à 6 %, séparées par une descente de 1,6 km à −2 %. La seconde
-/// est plus haute, ce qui permet à la fusion de produire une montée globale
-/// cohérente avec deux sous-montées.
+/// Deux montées à 6 %, séparées par une descente de 1,6 km à −2 % : fusionnées,
+/// elles restent sous les 3 % requis au-delà du kilomètre. C'est le cas de
+/// **fallback** — la montée est ramenée à sa meilleure sous-montée.
 fn two_climbs_elevation(x: f64) -> f64 {
     if x < 1_000.0 {
         1_000.0
@@ -74,6 +138,22 @@ fn two_climbs_elevation(x: f64) -> f64 {
         1_028.0 + (x - 3_600.0) * 0.06
     } else {
         1_088.0
+    }
+}
+
+/// Deux montées à 7 %, séparées par une courte descente de 600 m à −2 % :
+/// fusionnées, elles restent au-dessus du seuil de signification.
+fn two_close_climbs_elevation(x: f64) -> f64 {
+    if x < 1_000.0 {
+        1_000.0
+    } else if x < 2_000.0 {
+        1_000.0 + (x - 1_000.0) * 0.07
+    } else if x < 2_600.0 {
+        1_070.0 - (x - 2_000.0) * 0.02
+    } else if x < 3_600.0 {
+        1_058.0 + (x - 2_600.0) * 0.07
+    } else {
+        1_128.0
     }
 }
 
@@ -163,7 +243,7 @@ fn climb_boundaries_are_not_anchored_on_raw_altitude() {
 
 #[test]
 fn separated_climbs_are_merged_when_the_gap_is_below_the_threshold() {
-    let points = track(6_000.0, 10.0, two_climbs_elevation);
+    let points = track(6_000.0, 10.0, two_close_climbs_elevation);
     let params = AltimetrieParams {
         ecart_fusion: 2_000.0,
         ..AltimetrieParams::default()
@@ -183,6 +263,222 @@ fn separated_climbs_are_merged_when_the_gap_is_below_the_threshold() {
     assert!(parts.len() >= 2, "sous-montées : {parts:?}");
     assert_eq!(merged.merged_count as usize, parts.len() - 1);
     assert!(parts.iter().all(|part| part.end_km > part.start_km));
+    // L'enveloppe est l'union des sous-montées : c'est ce qui rend séparation
+    // et refusion idempotentes.
+    assert_merged_bounds_are_the_union(&file);
+}
+
+/// Une enveloppe rétrécie rogne les sous-montées : la partie qui sort disparaît
+/// (la montée cesse alors d'être fusionnée), celle qui déborde est ramenée aux
+/// bornes demandées.
+#[test]
+fn rebuild_clips_merged_parts_to_the_requested_envelope() {
+    let points = track(6_000.0, 10.0, two_close_climbs_elevation);
+    let merged_params = AltimetrieParams {
+        ecart_fusion: 2_000.0,
+        ..AltimetrieParams::default()
+    };
+    let detected = detect_with(&points, &merged_params);
+    let merged = detected
+        .climbs
+        .iter()
+        .find(|climb| climb.is_merged)
+        .expect("une montée fusionnée attendue")
+        .clone();
+
+    // Enveloppe ramenée dans la première sous-montée : la seconde est écartée,
+    // il ne reste qu'une partie, donc plus de fusion.
+    let mut single = edit_of(&merged);
+    single.end_km = single.start_km + 0.5;
+    let rebuilt = build_file(
+        &points,
+        &merged_params,
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &[single],
+    )
+    .expect("reconstruction");
+    let climb = &rebuilt.climbs[0];
+    assert_eq!(climb.start_km, merged.start_km);
+    assert!((climb.end_km - (merged.start_km + 0.5)).abs() < 1e-6);
+    assert!(!climb.is_merged, "une seule partie ne fait pas une fusion");
+    assert!(climb.merged_parts.is_none());
+    assert_merged_bounds_are_the_union(&rebuilt);
+
+    // Enveloppe coupée dans la seconde sous-montée : deux parties survivent, la
+    // dernière est rognée et l'union vaut exactement l'enveloppe.
+    let last_part = merged
+        .merged_parts
+        .as_ref()
+        .and_then(|parts| parts.last())
+        .expect("une dernière partie");
+    let cut = last_part.start_km + (last_part.end_km - last_part.start_km) / 2.0;
+    let mut truncated = edit_of(&merged);
+    truncated.end_km = cut;
+    let rebuilt = build_file(
+        &points,
+        &merged_params,
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &[truncated],
+    )
+    .expect("reconstruction");
+    let climb = &rebuilt.climbs[0];
+    assert!(climb.is_merged);
+    assert_eq!(
+        climb.end_km,
+        climb.merged_parts.as_ref().unwrap().last().unwrap().end_km
+    );
+    assert_merged_bounds_are_the_union(&rebuilt);
+}
+
+/// Séparer une montée fusionnée puis refusionner ses membres redonne exactement
+/// la même enveloppe : c'est l'invariant qui manquait.
+#[test]
+fn split_then_merge_gives_back_the_same_envelope() {
+    let points = track(6_000.0, 10.0, two_close_climbs_elevation);
+    let params = AltimetrieParams {
+        ecart_fusion: 2_000.0,
+        ..AltimetrieParams::default()
+    };
+    let detected = detect_with(&points, &params);
+    let merged = detected
+        .climbs
+        .iter()
+        .find(|climb| climb.is_merged)
+        .expect("une montée fusionnée attendue")
+        .clone();
+    let parts = merged
+        .merged_parts
+        .as_ref()
+        .expect("sous-montées")
+        .clone();
+
+    // Séparation : chaque sous-montée devient un membre du groupe.
+    let mut next_id = detected.climbs.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    let group_id = 900;
+    let mut edits: Vec<AltimetrieClimbEdit> = detected
+        .climbs
+        .iter()
+        .filter(|climb| climb.id != merged.id)
+        .map(edit_of)
+        .collect();
+    for part in &parts {
+        edits.push(AltimetrieClimbEdit {
+            id: next_id,
+            start_km: part.start_km,
+            end_km: part.end_km,
+            is_merged: false,
+            is_separated: true,
+            group_id: Some(group_id),
+            merged_parts: None,
+            fallback: false,
+            valide: false,
+        });
+        next_id += 1;
+    }
+    let separated = build_file(
+        &points,
+        &params,
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &edits,
+    )
+    .expect("séparation");
+    assert_merged_bounds_are_the_union(&separated);
+
+    // Refusion des membres : l'union de leurs bornes courantes.
+    let members: Vec<&AltimetrieClimb> = separated
+        .climbs
+        .iter()
+        .filter(|climb| climb.group_id == Some(group_id))
+        .collect();
+    assert_eq!(members.len(), parts.len(), "les membres séparés");
+    let mut edits: Vec<AltimetrieClimbEdit> = separated
+        .climbs
+        .iter()
+        .filter(|climb| climb.group_id != Some(group_id))
+        .map(edit_of)
+        .collect();
+    edits.push(AltimetrieClimbEdit {
+        id: members[0].id,
+        start_km: members[0].start_km,
+        end_km: members[members.len() - 1].end_km,
+        is_merged: true,
+        is_separated: false,
+        group_id: None,
+        merged_parts: Some(
+            members
+                .iter()
+                .map(|member| AltimetrieMergedPartEdit {
+                    start_km: member.start_km,
+                    end_km: member.end_km,
+                })
+                .collect(),
+        ),
+        fallback: false,
+        valide: false,
+    });
+    let remerged = build_file(
+        &points,
+        &params,
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &edits,
+    )
+    .expect("refusion");
+    assert_merged_bounds_are_the_union(&remerged);
+
+    let climb = remerged
+        .climbs
+        .iter()
+        .find(|climb| climb.is_merged)
+        .expect("la montée refusionnée");
+    assert!(
+        (climb.start_km - merged.start_km).abs() < 1e-6,
+        "début {} contre {}",
+        climb.start_km,
+        merged.start_km
+    );
+    assert!(
+        (climb.end_km - merged.end_km).abs() < 1e-6,
+        "fin {} contre {}",
+        climb.end_km,
+        merged.end_km
+    );
+}
+
+/// Une montée fusionnée trop faible pour la règle de signification est ramenée
+/// à sa meilleure sous-montée : les parties restées hors de l'enveloppe
+/// retenue sont écartées, et la montée cesse d'être fusionnée.
+#[test]
+fn fallback_drops_the_parts_that_leave_the_envelope() {
+    let points = track(6_000.0, 10.0, two_climbs_elevation);
+    let params = AltimetrieParams {
+        ecart_fusion: 2_000.0,
+        ..AltimetrieParams::default()
+    };
+    let file = detect_with(&points, &params);
+
+    assert_merged_bounds_are_the_union(&file);
+    let climb = file.climbs.first().expect("une montée attendue");
+    assert!(climb.fallback, "la sous-montée retenue doit être signalée");
+    assert!(!climb.is_merged, "plus de fusion : {climb:?}");
+    assert!(
+        climb.merged_parts.is_none(),
+        "aucune partie ne survit hors de l'enveloppe"
+    );
+    // La seconde rampe (à 3,6 km) sort de la sous-montée retenue : elle n'est
+    // plus décrite par la montée.
+    assert!(
+        climb.end_km < 3.6,
+        "fin {} : la seconde rampe est exclue",
+        climb.end_km
+    );
 }
 
 #[test]
