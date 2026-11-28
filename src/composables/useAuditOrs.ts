@@ -2,8 +2,9 @@
  * Échanges avec OpenRouteService (IHM §7.2 et §18).
  *
  * Encapsule le **contrat réseau** : deux profils interrogés en parallèle, un
- * délai maximal de 12 s, l'annulation par l'utilisateur, et la bascule
- * automatique sur la clé de secours en cas de refus de quota (403/429).
+ * délai maximal de 12 s, le **remplacement** d'une requête par la suivante
+ * (déplacement d'ancre) et la bascule automatique sur la clé de secours en cas
+ * de refus de quota (403/429).
  *
  * Les clés proviennent du système de paramètres, chiffrées (`Systeme.Key.*`,
  * groupe système saisi depuis la vue Accueil) — là où le HTML de référence les
@@ -60,7 +61,11 @@ export function useAuditOrs() {
   const activeKey = ref<'primary' | 'secondary'>('primary')
 
   let controller: AbortController | null = null
-  let stoppedByUser = false
+  /**
+   * Compteur de requêtes : un résultat dont la génération n'est plus courante a
+   * été **remplacé** et doit être ignoré, sans notification.
+   */
+  let generation = 0
 
   /** Lit les deux clés ORS (déchiffrées) depuis les paramètres. */
   async function readKeys(): Promise<OrsKeys> {
@@ -196,37 +201,34 @@ export function useAuditOrs() {
   /**
    * Demande les deux tracés (voiture et vélo de route).
    *
-   * Retourne `null` si la demande a échoué ou a été annulée. Si un appel est
-   * déjà en vol, un nouvel appel **annule** le précédent (le bouton sert de
-   * bascule « demander / annuler »).
+   * Chaque appel **remplace** la requête en cours : la précédente est annulée
+   * et son résultat est ignoré, sans notification — c'est le régime des
+   * requêtes automatiques déclenchées par le déplacement d'une ancre. Seule la
+   * dernière requête met à jour `isLoading` et peut rendre un résultat.
    */
   async function requestRoutes(a: LatLon, b: LatLon): Promise<OrsResult | null> {
-    // Verrou : une demande en cours → annulation prioritaire.
-    if (controller) {
-      stoppedByUser = true
-      controller.abort()
-      return null
-    }
-
+    const gen = ++generation
+    controller?.abort()
+    const local = new AbortController()
+    controller = local
     isLoading.value = true
-    controller = new AbortController()
-    stoppedByUser = false
-    let timer = window.setTimeout(() => controller?.abort(), ORS_TIMEOUT_MS)
+    let timer = window.setTimeout(() => local.abort(), ORS_TIMEOUT_MS)
+
+    /** Vrai si une demande plus récente a pris la main : résultat à ignorer. */
+    const replaced = (): boolean => gen !== generation
 
     try {
       // 1. Tentative prioritaire sur l'instance ORS locale Hermes (si prête)
       try {
         const health = await invoke<{ status: string }>('hermes_ors_health').catch(() => null)
+        if (replaced()) return null
         if (health && health.status === 'ready') {
           const [carRes, bikeRes] = await Promise.allSettled([
             fetchRouteFromHermes('driving-car', a, b),
             fetchRouteFromHermes('cycling-road', a, b),
           ])
 
-          if (stoppedByUser) {
-            ui.showInfo('Requête annulée — vous pouvez relancer immédiatement.')
-            return null
-          }
+          if (replaced()) return null
 
           const car = carRes.status === 'fulfilled' ? carRes.value : null
           const bike = bikeRes.status === 'fulfilled' ? bikeRes.value : null
@@ -238,6 +240,7 @@ export function useAuditOrs() {
               bike: bike?.coords ?? [],
               bikeDistance: bike?.distance ?? 0,
             })
+            if (replaced()) return null
             ui.showSuccess('Itinéraire calculé via Hermes ORS.')
             return { car, bike, identical }
           }
@@ -246,8 +249,11 @@ export function useAuditOrs() {
         // Hors couverture ou indisponibilité : repli transparent sur HeiGIT
       }
 
+      if (replaced()) return null
+
       // 2. Repli sur l'API publique HeiGIT (nécessite une clé)
       if (!(await currentKey())) {
+        if (replaced()) return null
         if (await otherKey()) {
           switchKey()
         } else {
@@ -260,19 +266,18 @@ export function useAuditOrs() {
       let bike: OrsRoute | null = null
 
       for (let attempt = 1; ; attempt++) {
+        if (replaced()) return null
         const key = await currentKey()
-        const signal = controller.signal
+        if (replaced()) return null
+        const signal = local.signal
         const [carRes, bikeRes] = await Promise.allSettled([
           fetchRoute('driving-car', a, b, key, signal),
           fetchRoute('cycling-road', a, b, key, signal),
         ])
         window.clearTimeout(timer)
 
-        // L'annulation utilisateur prime : ni bascule, ni relance.
-        if (stoppedByUser) {
-          ui.showInfo('Requête annulée — vous pouvez relancer immédiatement.')
-          return null
-        }
+        // Une requête remplacée s'achève en silence : ni bascule, ni relance.
+        if (replaced()) return null
 
         car = carRes.status === 'fulfilled' ? carRes.value : null
         bike = bikeRes.status === 'fulfilled' ? bikeRes.value : null
@@ -287,12 +292,13 @@ export function useAuditOrs() {
         // Bascule : réservée à la 1ʳᵉ tentative, à un échec total, et à la
         // présence d'une clé de secours (§18.4).
         if (attempt === 1 && quotaFail && (await otherKey())) {
+          if (replaced()) return null
           const previous = activeKey.value === 'primary' ? 1 : 2
           const next = switchKey()
           ui.showInfo(
             `Clé ${previous} refusée (quota ?) — nouvelle tentative avec la clé ${next}.`,
           )
-          timer = window.setTimeout(() => controller?.abort(), ORS_TIMEOUT_MS)
+          timer = window.setTimeout(() => local.abort(), ORS_TIMEOUT_MS)
           continue
         }
 
@@ -317,24 +323,29 @@ export function useAuditOrs() {
         bike: bike?.coords ?? [],
         bikeDistance: bike?.distance ?? 0,
       })
+      if (replaced()) return null
 
       return { car, bike, identical }
     } catch (error) {
+      if (replaced()) return null
       const reason = error as OrsHttpError | undefined
       ui.showError(`Routage impossible : ${reason?.message ?? 'erreur inattendue.'}`)
       return null
     } finally {
       window.clearTimeout(timer)
-      controller = null
-      isLoading.value = false
+      if (!replaced()) {
+        controller = null
+        isLoading.value = false
+      }
     }
   }
 
-  /** Annule la demande en cours, s'il y en a une. */
+  /** Annule la demande en cours (sortie de vue) : son résultat sera ignoré. */
   function cancel(): void {
-    if (!controller) return
-    stoppedByUser = true
-    controller.abort()
+    generation++
+    controller?.abort()
+    controller = null
+    isLoading.value = false
   }
 
   return { isLoading, activeKey, requestRoutes, cancel, readKeys }
