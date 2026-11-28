@@ -359,6 +359,9 @@ src/
 │   ├── geo.ts        # Utilitaires géographiques (Haversine, bearing, cap)
 │   ├── auditRanges.ts          # Domaine des plages de correction de l'audit (voisines, écarts minimaux)
 │   ├── mapPins.ts              # Pins de borne (vert début / rouge fin) partagés par les cartes
+│   ├── mapStyles.ts            # Catalogue des styles de carte (identifiant → URL Mapbox)
+│   ├── mapTheme.ts             # Charte des cartes : palette, sélection, cadrage 80 %, relief 3D
+│   ├── altitudeProfile.ts      # Profils d'altitude bruts/lissés et polylignes des sparklines
 │   ├── altimetrieCategories.ts # Catégories et couleurs de pente
 │   ├── altimetrieClimbs.ts     # Contraintes de bornes, segments minimaux, projections
 │   ├── altimetrieDiagnostics.ts # Diagnostic de cohérence des paramètres
@@ -376,6 +379,9 @@ src/
 │   ├── Altimetrie.vue # Altimétrie (route `/altimetrie`) — montées, carte 3D, widget de profil
 │   └── ScreenBis.vue # Fenêtre secondaire (route `/screen-bis`)
 ├── components/       # Composants réutilisables
+│   ├── ProfileSparkline.vue # Mini-profil altimétrique partagé (Multiride, Audit)
+│   ├── map/          # Composants partagés par les cartes d'analyse
+│   │   └── MapStyleWidget.vue   # Style de carte, relief 3D, coloration des pentes
 │   ├── Accueil/      # Composants de la page d'accueil
 │   │   ├── CircuitsDrawer.vue   # Panneau latéral liste des circuits (triée par distance)
 │   │   ├── Circuit.vue          # Carte d'un circuit (2 lignes d'icônes d'action, extension Info, focus carte, édition caméra)
@@ -407,7 +413,7 @@ src/
 │   │   ├── AuditProgressChip.vue  # Indicateur de progression de l'audit (anomalies traitées / total)
 │   │   ├── AuditFindingsPanel.vue # Panneau latéral — liste des anomalies (sélection)
 │   │   ├── AuditSynthesis.vue     # Synthèse de l'audit (compteurs AR / RP / faux positifs)
-│   │   ├── AuditActionPanel.vue   # Panneau d'action — 6 vues (suppression, routage ORS, faux positif…)
+   - `AuditActionPanel.vue`   # Panneau d'action — routage automatique + actions secondaires
 │   │   ├── AuditMap.vue           # Carte Mapbox GL (3ᵉ instance) — trace, findings, aperçus
 │   │   ├── auditMapFeatures.ts    # Construction des features GeoJSON de la carte
 │   │   ├── auditMapLayers.ts      # Déclaration et style des couches Mapbox
@@ -1076,11 +1082,13 @@ au pixel.
    - Garde-fou : sans `traceId` en query, retour à l'accueil avec notification.
    - `onBeforeRouteLeave` : en consultation, sortie **silencieuse** ; sinon **confirmation** si un travail existe (`pendingCount > 0` ou au moins un traitement), avec deux messages — anomalies encore à traiter, ou fichier GPX non créé alors que tout est traité. Puis `auditStore.reset()` (décision 9).
 
-4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue`, `AuditSynthesis.vue`, `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les pastilles Début/Fin et les poignées de la carte), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
+4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue` (carte encadrée par anomalie, sparkline altimétrique **brute** de la trace de travail avec la plage de l'anomalie dans sa couleur d'état), `AuditSynthesis.vue`, `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les poignées de la carte), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
 
-5. **Composable réseau** (`src/composables/useAuditOrs.ts`) : requêtes OpenRouteService (profils voiture et vélo, deux clés en bascule automatique sur quota épuisé — `Systeme.Key.openRouteServiceClePrimaire` / `Systeme.Key.openRouteServiceCleSecondaire`, chiffrées en AES-256-GCM).
+   **Panneau de routage automatique** : dès qu'une anomalie `pending` est sélectionnée, le panneau s'ouvre sur le **routage** — les ancres verte (début) et rouge (fin) sont posées et la requête ORS part. Elle est relancée à chaque déplacement d'ancre sur un nouveau point (anti-rebond 300 ms) ; `requestRoutes` **remplace** la requête en vol (compteur de génération, annulation silencieuse), et l'aperçu est vidé pendant le calcul. Tracés identiques → un seul tracé **violet** à la largeur de la trace sur liseré blanc et bouton « Appliquer le routage » ; différents → voiture (violet clair, plus large) **sous** le vélo (violet foncé), le profil coché portant le liseré blanc, radios + « Appliquer ». Un séparateur ferme la section avec **Faux positif**, **Suppression de points** (comportement actuel, refonte ultérieure) et **Annuler**. Les aperçus sont empilés **au-dessus** des traits d'anomalie ; le recadrage sur l'union a lieu une seule fois par anomalie, pas à chaque déplacement d'ancre.
 
-6. **Carte** (`AuditMap.vue`) : 3ᵉ instance Mapbox GL, **distincte** de `Accueil/Map.vue` et de `Edition/EditionMap.vue`. Elle affiche la trace de travail, les zones d'anomalie, les aperçus (points restylés, tracé gris des points supprimés, vecteur jaune) et les **poignées draggables** de suppression et de routage — pins vert/rouge partagés avec Multiride et Altimétrie. Chaque vue monte et détruit sa propre instance (`onUnmounted` → `map.remove()`).
+5. **Composable réseau** (`src/composables/useAuditOrs.ts`) : requêtes OpenRouteService (profils voiture et vélo, deux clés en bascule automatique sur quota épuisé — `Systeme.Key.openRouteServiceClePrimaire` / `Systeme.Key.openRouteServiceCleSecondaire`, chiffrées en AES-256-GCM). Chaque appel remplace le précédent ; un résultat périmé est ignoré sans notification.
+
+6. **Carte** (`AuditMap.vue`) : 3ᵉ instance Mapbox GL, **distincte** de `Accueil/Map.vue` et de `Edition/EditionMap.vue`. Elle affiche la trace de travail (indigo), les zones d'anomalie (teal sans liseré hors sélection, couleur d'état épaissie et liserée pour la sélection), les aperçus (points restylés, tracé gris des points supprimés, vecteur jaune, routage violet) et les **poignées draggables** de suppression et de routage — pins vert/rouge partagés avec Multiride et Altimétrie. Chaque vue monte et détruit sa propre instance (`onUnmounted` → `map.remove()`).
 
 ### Migration et purge (D1 / D2c)
 
@@ -1282,10 +1290,11 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
      n'a rien dit de sa justesse : il reste à examiner jusqu'à son verdict.
    - `MultirideSegmentsPanel.vue` : un bloc par segment — en-tête (longueur et
      début de l'emprunt de **référence**), badges d'état alignés à droite,
-     **ruban multi-rails** (un rail par emprunt, positionné en pourcentage de la
-     trace et coloré par sens) et emprunts répétés (Aller/Retour, par leur seul
-     début). La ligne ne porte **aucune action** : elles appartiennent à la
-     fenêtre d'action.
+     **profil altimétrique lissé** (composant partagé `ProfileSparkline.vue`,
+     alimenté par `altimetrie.json`, replié sur les altitudes brutes à défaut)
+     avec une bande par emprunt dans la couleur de son sens, et emprunts répétés
+     (Aller/Retour, par leur seul début). La ligne ne porte **aucune action** :
+     elles appartiennent à la fenêtre d'action.
    - `MultirideActionPanel.vue` : la **fenêtre d'action** du segment sélectionné,
      ouverte par le clic sur la ligne ou sur un emprunt de la carte — les trois
      gestes du module, l'édition des bornes, l'annulation, et le motif de chaque
@@ -1545,7 +1554,7 @@ l'état éditable et le résultat :
   la validation globale du registre) ;
 - `legend` : la note et les bornes des catégories.
 
-Les **3 réglages de visualisation** (`Altimetrie.Visualisation`) sont des
+Les **2 réglages de visualisation** (`Altimetrie.Visualisation`) sont des
 paramètres applicatifs : ils ne sont pas enregistrés dans ce fichier et
 s'appliquent en direct à la carte. Le quatrième — le pas de déplacement des
 bornes, en pixels — a disparu avec le glissement en pixels : la carte projette
@@ -1639,8 +1648,10 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
 5. **Carte** (`AltimetrieMap.vue`, `altimetrieMapLayers.ts`) : 5ᵉ instance
    Mapbox GL, style `standard-satellite`, relief `terrain-rgb` et pitch 60. Les
    segments de pente sont découpés sur la **géométrie d'origine** de
-   `trace.geojson` (distances 2D recalculées côté front, repli sur le profil),
-   la montée sélectionnée est un halo sous les segments et ses bornes
+   `trace.geojson` (distances 2D recalculées côté front, repli sur le profil) ;
+   les **montées non sélectionnées** sont en teal sans liseré, la montée
+   sélectionnée est redessinée **au-dessus à la largeur de la trace**, sur un
+   liseré blanc, et ses bornes
    vallée/sommet sont des **pins** Material vert/rouge (`utils/mapPins`, les
    mêmes qu'en Multiride et Audit ; simples cercles de 4 px hors sélection). Le
    **glissement** n'est plus un pas
@@ -1648,9 +1659,10 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
    du geste, puis le curseur est projeté sur le tracé — une montée s'accroche au
    point le plus proche, un tunnel se place entre deux points. Le panoramique
    est coupé pendant le geste, et les bornes d'un élément **validé** ne sont pas
-   saisissables (`draggable` porte sélection et gel). Les largeurs et la couleur
-   du halo viennent de `Altimetrie.Visualisation` ; elles s'appliquent en direct,
-   sans recalcul.
+   saisissables (`draggable` porte sélection et gel). La largeur de la trace et
+   la coloration par les pentes viennent d'`Altimetrie.Visualisation` ; elles
+   s'appliquent en direct, sans recalcul. Les tunnels non sélectionnés sont en
+   teal, le groupe sélectionné en violet sur liseré blanc.
 
 6. **Widget de profil** (`AltimetrieProfileWidget.vue`) : canvas 2D flottant.
    Colonne des altitudes et bande des distances **fixes**, profil défilant
@@ -1668,7 +1680,7 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
 
 ### Paramètres (`Altimetrie.*`)
 
-5 groupes, 17 paramètres :
+5 groupes, 16 paramètres :
 
 - `Altimetrie.Preparation` : `pasEchantillonnage`, `correctionPlateaux`,
   `fenetreAntiPic`, `seuilAntiPic` ;
@@ -1676,14 +1688,15 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
   `fenetreMediane`, `lissageRenforce` ;
 - `Altimetrie.Detection` : `seuilMontee`, `ecartFusion`, `rechercheExtrema` ;
 - `Altimetrie.Segments` : `fenetreCalcul`, `longueurMin` ;
-- `Altimetrie.Visualisation` : `largeurTrace` (5 px), `largeurTraceSelectionnee`
-  (8 px), `couleurTraceSelectionnee` (`#607D8BFF`).
+- `Altimetrie.Visualisation` : `largeurTrace` (5 px), `colorerPentes` (vrai).
 
 Les 14 premiers sont les **paramètres de traitement** enregistrés dans
-`altimetrie.json` ; ils exigent un recalcul explicite. Les 3 derniers sont des
-réglages d'affichage appliqués en direct. Le diagnostic de cohérence
-(`altimetrieDiagnostics.ts`) colore l'icône de paramètres (vert/orange/rouge) et
-liste les causes dans la toolbar.
+`altimetrie.json` ; ils exigent un recalcul explicite. Les 2 derniers sont des
+réglages d'affichage appliqués en direct : `colorerPentes` bascule la trace
+entre les catégories de pente et l'aplat indigo, la montée sélectionnée gardant
+ses pentes (ou prenant le violet d'édition en mode uni) sur son liseré blanc. Le
+diagnostic de cohérence (`altimetrieDiagnostics.ts`) colore l'icône de paramètres
+(vert/orange/rouge) et liste les causes dans la toolbar.
 
 ### Flux de données
 
@@ -1698,6 +1711,82 @@ Import propre / validation d'audit
 
 Les paramètres `preview`/`save` sont ceux du fichier, jamais ceux du drawer :
 un changement de réglage ne s'applique qu'après « Recalculer ».
+
+## Harmonisation des cartes (Audit, Multiride, Altimétrie)
+
+Les trois cartes d'analyse partagent une **charte de rendu**, un **style** et un
+**cadrage** communs. L'Accueil et l'édition caméra gardent leurs cartes propres.
+
+### Charte de rendu
+
+| Élément | Couleur | Épaisseur | Liseré |
+|---|---|---|---|
+| Trace GPX de fond | indigo `#3F51B5` | 5 px | aucun |
+| Portion en examen non sélectionnée | teal `#009688` | selon l'objet, jamais au-delà de la trace en Multiride | aucun |
+| Portion en édition | couleur d'édition (vert/jaune/rouge Multiride, pente ou violet Altimétrie, état Audit) | + 4 px | blanc, + 4 px |
+
+Couleurs d'édition : Multiride référence `#4CAF50`, aller `#F9A825`, retour
+`#F44336` ; Altimétrie tunnel `#9C27B0` (en mode « trace unie », la montée
+sélectionnée prend aussi ce violet) ; Audit, la couleur d'état de l'anomalie
+(rouge `#DD3327`, faux positif `#6EA8FF`, corrigée grise `#8A919C`) et les
+violets de routage (`#9C27B0` commun, `#BA68C8` voiture, `#7B1FA2` vélo).
+
+`src/utils/mapTheme.ts` porte la palette, les épaisseurs, `selectionWidth` /
+`casingWidth`, `framePadding` et `applyMapRelief`. Les cartes Audit, Multiride et
+Altimétrie y puisent toutes leurs constantes.
+
+### Ordre d'empilement et visibilité
+
+Chaque module déclare ses couches dans l'ordre d'ajout Mapbox (bas → haut) et le
+documente en tête de fichier. Règles transverses : la trace de fond est toujours
+en bas ; les portions d'examen passent au-dessus ; la **sélection** (aperçu de
+routage, segment en édition) est la plus haute, avec son liseré ; les points,
+pins et étiquettes restent au-dessus des traits. En Multiride, aucune portion
+non sélectionnée ne dépasse la largeur de la trace ; le liseré blanc n'apparaît
+que pendant l'édition des bornes d'un emprunt. L'aperçu de routage est empilé
+au-dessus des traits d'anomalie, sinon le tracé commun (largeur de la trace)
+serait masqué.
+
+### Style de carte, relief et boussole
+
+- `src/utils/mapStyles.ts` : six fonds (`outdoors`, `streets`, `satellite`,
+  `standard`, `light`, `dark`) ; la valeur persistée est l'identifiant court.
+- Trois jeux de réglages, **un par vue** : `Carte.Style.<vue>.style` et
+  `.mode3D` (Audit/Multiride en extérieur 2D, Altimétrie en satellite 3D).
+- Le widget `components/map/MapStyleWidget.vue` est posé à **gauche de la
+  boussole** ; il lit et écrit lui-même les réglages de la vue (aucun emit) et
+  porte la bascule « Colorer les pentes » en Altimétrie.
+- `NavigationControl({ showCompass: true, visualizePitch: true })` en haut à
+  droite sur les trois cartes.
+- Changement de style : `setStyle(url, { diff: false })` puis reconstruction sur
+  `style.load` (le premier précède `load`) — sources et couches recréées, relief
+  réappliqué, données rejouées sans recadrer. Les écouteurs Mapbox indexés par
+  couche survivent au changement : ils ne sont pas réattachés. Le relief vient
+  d'`applyMapRelief` (source raster-dem `map-terrain`, pitch 60).
+
+### Cadrage 80 %
+
+`framePadding(conteneur, réserves)` calcule `réserve + 10 % de l'espace utile`
+par côté : une sélection occupe 80 % de la zone visible, sans plafond de zoom.
+Réserves : panneau d'action 336 px à gauche (Audit, Multiride), widget de profil
+320 px en bas (Altimétrie). Le cadrage initial sur la trace entière passe par la
+même aide, sans réserve.
+
+### Profils altimétriques des cartes
+
+`src/utils/altitudeProfile.ts` et `components/ProfileSparkline.vue` produisent la
+même sparkline que les cartes Montée/Tunnel : trace sous-échantillonnée, plages
+colorées, plage courte en trait pointillé. Multiride utilise le profil **lissé**
+d'`altimetrie.json` (repli sur les altitudes brutes), avec une bande par emprunt
+dans sa couleur de sens ; Audit utilise le profil **brut** de la trace de
+travail, la plage de l'anomalie prenant sa couleur d'état (ou celle de l'aperçu
+de routage en cours).
+
+### Cartes de liste
+
+Les cartes de montée, de tunnel, de segment Multiride et d'anomalie Audit
+partagent le même cadre : liseré clair par défaut, **violet `#9C27B0`** et fond
+teinté à la sélection.
 
 ## Tunnels et gestion des données OSM
 

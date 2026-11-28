@@ -540,10 +540,13 @@ Fichiers existants :
 - `geo.ts` : calculs géographiques (`toRadians`, `haversineMeters`, `bearing`, `bearingDelta`)
 - `auditRanges.ts` : domaine des plages de correction de l'audit (`correctionDomain`, `clampCorrectionRange`) — partagé par le panneau et la carte
 - `mapPins.ts` : fabrique du **pin de borne** des cartes (`PIN_COLORS`, `createPinCanvas`, `createPinImage`, `createPinElement`) — exception assumée à la règle de pureté : elle dessine un canvas, sans accès à l'état ni au réseau
+- `mapStyles.ts` : catalogue des styles de carte (identifiant court → URL Mapbox) et libellés
+- `mapTheme.ts` : charte commune des cartes d'analyse (palette, largeurs, `framePadding` pour le cadrage à 80 %) — exception assumée pour `applyMapRelief`, qui manipule la carte Mapbox reçue
+- `altitudeProfile.ts` : profils d'altitude bruts (points de trace) et polylignes des sparklines (`ProfilePoint`, `ProfileRange`, `downsamplePolyline`)
 
 **Règles** :
 - Named exports uniquement (pas de `export default`)
-- Fonctions pures (pas d'effets de bord ni de dépendance à l'état global) — la seule exception est `mapPins.ts`, qui fabrique des éléments DOM de rendu
+- Fonctions pures (pas d'effets de bord ni de dépendance à l'état global) — les seules exceptions assumées sont `mapPins.ts`, qui fabrique des éléments DOM de rendu, et `applyMapRelief` de `mapTheme.ts`, qui agit sur la carte Mapbox qu'on lui passe
 - Typage strict : paramètres et retours typés, JSDoc pour les fonctions publiques
 - Imports relatifs depuis le consommateur (pas d'alias `@/`)
 
