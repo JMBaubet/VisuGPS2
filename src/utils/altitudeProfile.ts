@@ -57,30 +57,47 @@ export function fromTracePoints(
 }
 
 /**
- * Profil depuis des points géographiques (`AuditPoint`) : la distance cumulée
- * est calculée en Haversine 2D, la même base que le découpage des segments.
+ * Distances cumulées 2D (Haversine) d'une suite de points — même base que le
+ * découpage des segments, pour convertir un indice de point en distance.
  */
-export function fromGeoPoints(
-  points: { lat: number; lon: number; ele?: number | null }[],
-): ProfilePoint[] {
-  const profile: ProfilePoint[] = []
-  let lastEle: number | null = null
-  let distance = 0
+export function cumulativeDistances(
+  points: { lat: number; lon: number }[],
+): number[] {
+  const distances: number[] = []
+  let total = 0
   for (let i = 0; i < points.length; i++) {
-    const point = points[i]!
     if (i > 0) {
       const previous = points[i - 1]!
-      distance += haversineMeters(
+      const point = points[i]!
+      total += haversineMeters(
         previous.lat,
         previous.lon,
         point.lat,
         point.lon,
       )
     }
+    distances.push(total)
+  }
+  return distances
+}
+
+/**
+ * Profil depuis des points géographiques (`AuditPoint`) : distance cumulée 2D,
+ * altitude **brute** (dernière altitude connue reportée). `distances` peut être
+ * fourni pour éviter un second calcul lorsqu'il est déjà connu.
+ */
+export function fromGeoPoints(
+  points: { lat: number; lon: number; ele?: number | null }[],
+  distances: number[] = cumulativeDistances(points),
+): ProfilePoint[] {
+  const profile: ProfilePoint[] = []
+  let lastEle: number | null = null
+  for (let i = 0; i < points.length; i++) {
+    const point = points[i]!
     const ele: number | null = point.ele ?? lastEle
     if (ele === null) continue
     lastEle = ele
-    profile.push({ d: distance, ele })
+    profile.push({ d: distances[i] ?? 0, ele })
   }
   return profile
 }

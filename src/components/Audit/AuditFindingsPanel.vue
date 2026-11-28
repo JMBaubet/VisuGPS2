@@ -21,6 +21,13 @@
             <v-list-item-title>{{ f.label }}</v-list-item-title>
             <v-list-item-subtitle>{{ f.summary }}</v-list-item-subtitle>
 
+            <ProfileSparkline
+              class="mt-1"
+              :profile="profileData.profile"
+              :ranges="profileRanges(f)"
+              :total-distance-m="profileData.totalM"
+            />
+
             <template #append>
               <v-chip :color="statusColor(f)" size="x-small" variant="tonal">
                 {{ statusText(f) }}
@@ -52,8 +59,18 @@
  * La sélection d'une ligne remonte au parent, qui la publie dans le store ;
  * le panneau d'action et la carte s'y synchronisent.
  */
-import type { Finding } from '../../stores/audit'
+import { computed } from 'vue'
+import { useAuditStore, type Finding } from '../../stores/audit'
+import {
+  cumulativeDistances,
+  fromGeoPoints,
+  type ProfileRange,
+} from '../../utils/altitudeProfile'
+import { AUDIT_COLORS } from './auditMapLayers'
+import ProfileSparkline from '../ProfileSparkline.vue'
 import AuditSynthesis from './AuditSynthesis.vue'
+
+const auditStore = useAuditStore()
 
 defineProps<{
   findings: Finding[]
@@ -64,6 +81,69 @@ defineProps<{
 const emit = defineEmits<{
   select: [findingId: string]
 }>()
+
+/**
+ * Profil altimétrique **brut** de la trace de travail : altitudes des points
+ * (sans lissage) et distances cumulées 2D, recalculés après chaque correction.
+ */
+const profileData = computed(() => {
+  const points = auditStore.working
+  const distances = cumulativeDistances(points)
+  return {
+    distances,
+    profile: fromGeoPoints(points, distances),
+    totalM: distances[distances.length - 1] ?? 0,
+  }
+})
+
+/**
+ * Couleur de la plage d'une anomalie : l'aperçu de routage en cours prime pour
+ * l'anomalie sélectionnée (violet commun, violet clair/sombre selon le profil),
+ * sinon la couleur d'état — bleu faux positif, gris suppression, rouge à traiter.
+ */
+function rangeColor(f: Finding): string {
+  const preview =
+    f.id === auditStore.selectedFindingId ? auditStore.routePreview : null
+  if (preview) {
+    if (preview.identical) return AUDIT_COLORS.route
+    return preview.profile === 'cycling-road'
+      ? AUDIT_COLORS.routeBike
+      : AUDIT_COLORS.routeCar
+  }
+  if (f.status === 'fp') return AUDIT_COLORS.fp
+  if (f.status === 'corrected') {
+    if (f.correction === 'delete') return AUDIT_COLORS.orig
+    return f.correction === 'route-bike'
+      ? AUDIT_COLORS.routeBike
+      : AUDIT_COLORS.routeCar
+  }
+  return AUDIT_COLORS.warn
+}
+
+/** Plages d'une anomalie : emprise, et cœur d'une boucle plus soutenu. */
+function profileRanges(f: Finding): ProfileRange[] {
+  const { distances } = profileData.value
+  const color = rangeColor(f)
+  const ranges: ProfileRange[] = []
+  const extent = f.parts[0]
+  if (extent) {
+    ranges.push({
+      startM: distances[extent.s] ?? 0,
+      endM: distances[extent.e] ?? 0,
+      color,
+    })
+  }
+  const core = f.parts[1]
+  if (core) {
+    ranges.push({
+      startM: distances[core.s] ?? 0,
+      endM: distances[core.e] ?? 0,
+      color,
+      strong: true,
+    })
+  }
+  return ranges
+}
 
 function kindColor(f: Finding): string {
   if (f.status === 'fp') return 'info'
