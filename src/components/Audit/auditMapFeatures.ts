@@ -5,11 +5,12 @@
 // charge de les publier dans les registres de couches.
 //
 // Les géométries sont hétérogènes dans un layer unique : chaque feature porte
-// ses propriétés visuelles (`color`, `width`, `opacity`, `radius`, `fill`,
-// `stroke`, `strokeWidth`) et son `popupHtml`, conformément au rendu
-// data-driven de la référence.
+// ses propriétés visuelles (`color`, `width`, `casingWidth`, `opacity`,
+// `radius`, `fill`, `stroke`, `strokeWidth`) et son `popupHtml`, conformément au
+// rendu data-driven de la référence.
 
 import type { AuditPoint, Finding, MapOverlay } from '../../stores/audit'
+import { casingWidth, MAP_COLORS, selectionWidth } from '../../utils/mapTheme'
 import { AUDIT_COLORS } from './auditMapLayers'
 
 /** Propriétés visuelles et popup portées par une feature. */
@@ -85,15 +86,43 @@ export interface FindingRender {
 }
 
 /**
+ * Propriétés d'un trait de portion d'anomalie.
+ *
+ * Une portion non sélectionnée est en teal avec son liseré ; la sélection
+ * reprend la couleur d'état de l'anomalie (`color`) et s'épaissit de 4 px. Le
+ * liseré suit toujours l'épaisseur du trait (`casingWidth`).
+ */
+function segmentLineProps(
+  color: string,
+  width: number,
+  selected: boolean,
+  opacity: number,
+  popup: string,
+): FeatureProps {
+  const paintedWidth = selected ? selectionWidth(width) : width
+  return {
+    color: selected ? color : MAP_COLORS.segment,
+    width: paintedWidth,
+    casingWidth: casingWidth(paintedWidth),
+    opacity,
+    popupHtml: popup,
+  }
+}
+
+/**
  * Construit le rendu d'une anomalie selon son type et son statut.
  *
  * `overlay` fournit les ancres de routage RP (couleur et rayon des points
  * d'ancre) ; il peut être `null` tant que la commande de rendu n'a pas répondu.
+ * `selectedId` désigne l'anomalie sélectionnée : sa ligne prend la couleur
+ * d'état et l'épaisseur de sélection, les autres restent en teal. Les points,
+ * eux, gardent toujours leur couleur d'état.
  */
 export function buildFindingRender(
   finding: Finding,
   points: AuditPoint[],
   overlay: MapOverlay | null,
+  selectedId: string | null = null,
 ): FindingRender {
   const lines: GeoJSON.Feature[] = []
   const out: GeoJSON.Feature[] = []
@@ -184,6 +213,7 @@ export function buildFindingRender(
 
   const isFp = finding.status === 'fp'
   const col = isFp ? AUDIT_COLORS.fp : AUDIT_COLORS.warn
+  const selected = finding.id === selectedId
   const part0 = finding.parts[0]
   if (!part0) return { lines, points: out, applied: { type: 'FeatureCollection', features: [] }, bounds }
   const s = part0.s
@@ -199,15 +229,19 @@ export function buildFindingRender(
     for (let i = s; i <= e; i++) zone.push(lngLat(points, i))
     if (zone.length >= 2) {
       lines.push(
-        lineFeature(zone, {
-          color: col,
-          width: 2.5,
-          opacity: 0.8,
-          popupHtml: popupHtml(finding.label, [
-            finding.summary,
-            `Emprise : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
-          ]),
-        }),
+        lineFeature(
+          zone,
+          segmentLineProps(
+            col,
+            6,
+            selected,
+            0.8,
+            popupHtml(finding.label, [
+              finding.summary,
+              `Emprise : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
+            ]),
+          ),
+        ),
       )
     }
 
@@ -215,15 +249,19 @@ export function buildFindingRender(
     for (let i = cs; i <= ce; i++) core.push(lngLat(points, i))
     if (core.length >= 2) {
       lines.push(
-        lineFeature(core, {
-          color: col,
-          width: 5,
-          opacity: 0.95,
-          popupHtml: popupHtml(finding.label, [
-            part1?.text ?? '',
-            `Cœur : <strong>${ptNo(cs)} → ${ptNo(ce)}</strong>`,
-          ]),
-        }),
+        lineFeature(
+          core,
+          segmentLineProps(
+            col,
+            8,
+            selected,
+            0.95,
+            popupHtml(finding.label, [
+              part1?.text ?? '',
+              `Cœur : <strong>${ptNo(cs)} → ${ptNo(ce)}</strong>`,
+            ]),
+          ),
+        ),
       )
     }
     bounds.push(...zone)
@@ -278,15 +316,19 @@ export function buildFindingRender(
     for (let i = s; i <= e; i++) coords.push(lngLat(points, i))
     if (coords.length >= 2) {
       lines.push(
-        lineFeature(coords, {
-          color: col,
-          width: 5,
-          opacity: 0.95,
-          popupHtml: popupHtml(finding.label, [
-            finding.summary,
-            `Points : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
-          ]),
-        }),
+        lineFeature(
+          coords,
+          segmentLineProps(
+            col,
+            8,
+            selected,
+            0.95,
+            popupHtml(finding.label, [
+              finding.summary,
+              `Points : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
+            ]),
+          ),
+        ),
       )
     }
     bounds.push(...coords)

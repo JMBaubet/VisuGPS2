@@ -5,6 +5,18 @@
 // créées une seule fois au `load`, et leur donnée est ensuite mise à jour par
 // `source.setData()`.
 //
+// Charte commune aux trois cartes (`utils/mapTheme`) : la trace de travail est
+// en indigo sans liseré ; une portion d'anomalie non sélectionnée est en teal
+// avec un liseré blanc ; la portion sélectionnée reprend la couleur d'état de
+// l'anomalie, s'épaissit de 4 px et son liseré suit. Les **points** gardent les
+// couleurs d'état : le statut (en attente, faux positif, corrigé) reste lisible
+// même quand la ligne repasse en teal.
+//
+// Ordre d'empilement (bas → haut) :
+//   routage appliqué, trace de travail, bornes Départ/Arrivée,
+//   liseré des anomalies, aperçus de routage voiture/vélo, traits des
+//   anomalies, aperçu de suppression, points des anomalies, traits de liaison.
+//
 // Les cinq registres remplacent les `layerGroup` du HTML de référence ; le
 // contrat de `remove()` (retirer le layer **avant** la source, sinon Mapbox
 // refuse) et l'idempotence de `add()` sont conservés tels quels.
@@ -15,6 +27,7 @@ import type {
   Map,
   MapLayerMouseEvent,
 } from 'mapbox-gl'
+import { MAP_COLORS } from '../../utils/mapTheme'
 
 /** Collection de features vide (source neutre avant tout rendu). */
 export function emptyFC(): GeoJSON.FeatureCollection {
@@ -29,7 +42,12 @@ export function emptyFC(): GeoJSON.FeatureCollection {
  * chrome de la vue reste en Vuetify.
  */
 export const AUDIT_COLORS = {
-  trace: '#3564e0',
+  /** Trace de travail — indigo 500 de la charte partagée. */
+  trace: MAP_COLORS.trace,
+  /** Portion d'anomalie non sélectionnée — teal 500 de la charte partagée. */
+  segment: MAP_COLORS.segment,
+  /** Liseré des portions — blanc de la charte partagée. */
+  casing: MAP_COLORS.casing,
   warn: '#dd3327',
   ctx: '#3ecf8e',
   fp: '#6ea8ff',
@@ -43,7 +61,7 @@ export const AUDIT_COLORS = {
   routeBike: '#ec9c11',
   delDrop: '#d9dde3',
   delKeep: '#8fc1ff',
-  delJoin: '#3564e0',
+  delJoin: MAP_COLORS.trace,
   /** Tracé gris de la partie de trace qui sera supprimée. */
   delRemoved: '#8a919c',
   /** Vecteur jaune du substituant, du premier au dernier point supprimé. */
@@ -62,6 +80,7 @@ export const LAYER_IDS = {
   applied: 'lyr-applied',
   trace: 'lyr-trace',
   traceEnds: 'lyr-trace-ends',
+  anomalyCasing: 'lyr-anomaly-casing',
   previewCar: 'lyr-preview-car',
   previewCarPts: 'lyr-preview-car-pts',
   previewBike: 'lyr-preview-bike',
@@ -210,12 +229,12 @@ export function initAuditLayers(
     showPopupAt,
   )
 
-  // 2. Trace de base.
+  // 2. Trace de base — indigo de la charte, sans liseré.
   regs.trace.add(LAYER_IDS.trace, emptyFC(), {
     type: 'line',
     paint: {
       'line-color': AUDIT_COLORS.trace,
-      'line-width': 3,
+      'line-width': 5,
       'line-opacity': 0.95,
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -237,13 +256,28 @@ export function initAuditLayers(
     showPopupAt,
   )
 
-  // 4-5. Aperçu de routage voiture.
+  // 4. Liseré blanc des portions d'anomalie. Il est **sous les aperçus de
+  // routage** : le tracé OpenRouteService reste visible au-dessus du liseré.
+  // Son épaisseur suit celle de la portion, sélection comprise (`casingWidth`).
+  regs.anomaly.add(LAYER_IDS.anomalyCasing, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': AUDIT_COLORS.casing,
+      'line-width': ['get', 'casingWidth'],
+      'line-opacity': 0.9,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+
+  // 5-6. Aperçu de routage voiture. Les traits sont data-driven : leur couleur
+  // et leur largeur suivent la feature, pour rester plus larges que la portion
+  // d'anomalie sélectionnée (qui s'épaissit de 4 px).
   regs.preview.add(LAYER_IDS.previewCar, emptyFC(), {
     type: 'line',
     paint: {
-      'line-color': AUDIT_COLORS.routeCar,
-      'line-width': 10,
-      'line-opacity': 0.9,
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
@@ -257,13 +291,13 @@ export function initAuditLayers(
     },
   })
 
-  // 6-7. Aperçu de routage vélo de route.
+  // 7-8. Aperçu de routage vélo de route (même rendu data-driven).
   regs.preview.add(LAYER_IDS.previewBike, emptyFC(), {
     type: 'line',
     paint: {
-      'line-color': AUDIT_COLORS.routeBike,
-      'line-width': 6,
-      'line-opacity': 0.9,
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': ['get', 'opacity'],
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
@@ -277,8 +311,9 @@ export function initAuditLayers(
     },
   })
 
-  // 8-9. Traits et points des anomalies — data-driven : un layer unique porte
-  // des features hétérogènes, chacune décrivant sa couleur et sa taille.
+  // 9. Traits des anomalies — data-driven : un layer unique porte des features
+  // hétérogènes, chacune décrivant sa couleur et sa taille. La couleur de ligne
+  // est déjà arbitrée par la feature (teal ou couleur d'état).
   regs.anomaly.add(
     LAYER_IDS.anomalyLines,
     emptyFC(),
@@ -293,6 +328,41 @@ export function initAuditLayers(
     },
     showPopupAt,
   )
+
+  // 10-12. Prévisualisation de suppression — tracé gris des points supprimés,
+  // pièces bleues des points conservés, vecteur jaune du substituant au-dessus.
+  // Le tracé gris est plus large que la portion sélectionnée (épaissie de 4 px)
+  // pour la recouvrir entièrement ; les **points** sont posés après lui (13),
+  // sinon la bande grise les masquerait.
+  regs.del.add(LAYER_IDS.delRemoved, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': AUDIT_COLORS.delRemoved,
+      'line-width': 14,
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.del.add(LAYER_IDS.delJoin, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': AUDIT_COLORS.delJoin,
+      'line-width': 6,
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.del.add(LAYER_IDS.delVector, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': AUDIT_COLORS.delVector,
+      'line-width': 6,
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+
+  // 13. Points des anomalies — au-dessus de l'aperçu de suppression.
   regs.anomaly.add(
     LAYER_IDS.anomalyPoints,
     emptyFC(),
@@ -308,37 +378,7 @@ export function initAuditLayers(
     showPopupAt,
   )
 
-  // 10-12. Prévisualisation de suppression — tracé gris des points supprimés,
-  // pièces bleues des points conservés, vecteur jaune du substituant au-dessus.
-  regs.del.add(LAYER_IDS.delRemoved, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': AUDIT_COLORS.delRemoved,
-      'line-width': 5,
-      'line-opacity': 0.95,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
-  regs.del.add(LAYER_IDS.delJoin, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': AUDIT_COLORS.delJoin,
-      'line-width': 4,
-      'line-opacity': 0.95,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
-  regs.del.add(LAYER_IDS.delVector, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': AUDIT_COLORS.delVector,
-      'line-width': 3,
-      'line-opacity': 0.95,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
-
-  // 12. Traits de liaison des étiquettes.
+  // 14. Traits de liaison des étiquettes.
   map.addSource(LAYER_IDS.labelLeaders, { type: 'geojson', data: emptyFC() })
   map.addLayer({
     id: LAYER_IDS.labelLeaders,

@@ -52,6 +52,7 @@ import {
   type CorrectionKind,
 } from '../../utils/auditRanges'
 import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
+import { MAP_WIDTHS } from '../../utils/mapTheme'
 
 const auditStore = useAuditStore()
 const settingsStore = useSettingsStore()
@@ -266,7 +267,7 @@ function renderBaseTrace(fit = false): void {
     const coords: [number, number][] = points.map((p) => [p.lon, p.lat])
     regs.trace.update(
       LAYER_IDS.trace,
-      fcLine(coords, AUDIT_COLORS.trace, 3, 0.95),
+      fcLine(coords, AUDIT_COLORS.trace, MAP_WIDTHS.trace, 0.95),
     )
 
     const start = coords[0]
@@ -309,6 +310,7 @@ function clearAnalysis(): void {
   crossMarkers = []
   clearDeleteHandles()
   if (map.value) {
+    regs.anomaly.update(LAYER_IDS.anomalyCasing, emptyFC())
     regs.anomaly.update(LAYER_IDS.anomalyLines, emptyFC())
     regs.anomaly.update(LAYER_IDS.anomalyPoints, emptyFC())
   }
@@ -364,7 +366,12 @@ function renderAnalysis(): void {
 
     for (const finding of auditStore.findings) {
       const overlay = auditStore.overlayOf(finding.id)
-      const render = buildFindingRender(finding, points, overlay)
+      const render = buildFindingRender(
+        finding,
+        points,
+        overlay,
+        auditStore.selectedFindingId,
+      )
 
       lineFeatures.push(...render.lines)
       basePointsByFinding.set(finding.id, render.points)
@@ -387,10 +394,14 @@ function renderAnalysis(): void {
       }
     }
 
-    regs.anomaly.update(LAYER_IDS.anomalyLines, {
+    // Le liseré et les traits partagent les mêmes features : la sélection y est
+    // déjà arbitrée (teal ou couleur d'état, épaisseur de sélection).
+    const anomalyLines: GeoJSON.FeatureCollection = {
       type: 'FeatureCollection',
       features: lineFeatures,
-    })
+    }
+    regs.anomaly.update(LAYER_IDS.anomalyCasing, anomalyLines)
+    regs.anomaly.update(LAYER_IDS.anomalyLines, anomalyLines)
     regs.applied.update(LAYER_IDS.applied, {
       type: 'FeatureCollection',
       features: appliedFeatures,
@@ -762,8 +773,9 @@ function clearRoutePreviewLayers(): void {
  * Publie l'aperçu de routage (IHM §7.5).
  *
  * Quand les deux tracés sont identiques, un seul tracé jaune est dessiné
- * (largeur 9) ; sinon la voiture (largeur 10) et le vélo (largeur 6) sont
- * superposés, et la carte cadre l'union des deux.
+ * (largeur 15) ; sinon la voiture (largeur 16) et le vélo (largeur 14) sont
+ * superposés, et la carte cadre l'union des deux. Ces traits restent plus larges
+ * que la portion d'anomalie sélectionnée — sinon ils disparaîtraient dessous.
  */
 function renderRoutePreview(): void {
   whenMapReady(() => {
@@ -814,14 +826,14 @@ function renderRoutePreview(): void {
     const bike = asCoords(preview.bike)
 
     if (preview.identical) {
-      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 9)
+      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 15)
       putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.routeCar, 4)
       putLine(LAYER_IDS.previewBike, null, AUDIT_COLORS.routeBike, 6)
       putPoints(LAYER_IDS.previewBikePts, null, AUDIT_COLORS.routeBike, 3)
     } else {
-      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 10)
+      putLine(LAYER_IDS.previewCar, car, AUDIT_COLORS.routeCar, 16)
       putPoints(LAYER_IDS.previewCarPts, car, AUDIT_COLORS.routeCar, 4)
-      putLine(LAYER_IDS.previewBike, bike, AUDIT_COLORS.routeBike, 6)
+      putLine(LAYER_IDS.previewBike, bike, AUDIT_COLORS.routeBike, 14)
       putPoints(LAYER_IDS.previewBikePts, bike, AUDIT_COLORS.routeBike, 3)
     }
 
@@ -877,15 +889,15 @@ function renderDeletePreview(): void {
 
     regs.del.update(
       LAYER_IDS.delJoin,
-      fcLines(join, AUDIT_COLORS.delJoin, 4, 0.95),
+      fcLines(join, AUDIT_COLORS.delJoin, 6, 0.95),
     )
     regs.del.update(
       LAYER_IDS.delRemoved,
-      fcLine(removed, AUDIT_COLORS.delRemoved, 5, 0.95),
+      fcLine(removed, AUDIT_COLORS.delRemoved, 14, 0.95),
     )
     regs.del.update(
       LAYER_IDS.delVector,
-      fcLine(vector, AUDIT_COLORS.delVector, 3, 0.95),
+      fcLine(vector, AUDIT_COLORS.delVector, 6, 0.95),
     )
 
     const range = auditStore.deleteRange ?? ([preview.start, preview.end] as [number, number])
@@ -1197,6 +1209,9 @@ watch(
 watch(
   () => auditStore.selectedFindingId,
   () => {
+    // La sélection change la couleur et l'épaisseur de la ligne de l'anomalie :
+    // les traits sont reconstruits avant le recentrage.
+    renderAnalysis()
     renderLabels()
     centerOnSelected()
   },
