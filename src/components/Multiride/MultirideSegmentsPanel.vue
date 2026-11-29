@@ -14,42 +14,60 @@
             }"
             @click="emit('select', segment)"
           >
-            <!-- Titre : la longueur et le début de l'emprunt de référence.
-                 L'état du segment est porté à droite par ses badges : un
-                 verdict — écarté, ou approuvé —, et la marque d'une fusion, qui
-                 est d'un autre ordre et peut donc l'accompagner. -->
-            <v-list-item-title :class="{ 'mrl-strike': isFalsePositive(segment) }">
-              {{ titleOf(segment) }}
-            </v-list-item-title>
-
-            <template #append>
+            <!-- En-tête de la carte : numéro, icône de passage multiple, puis
+                 les actions — approuver et écarter — à droite. -->
+            <div class="mrl-segment__header">
+              <span class="mrl-segment__index">{{ segment }}</span>
+              <v-icon
+                icon="mdi-repeat"
+                size="16"
+                class="mrl-segment__icon"
+                title="Passage multiple"
+              />
               <v-chip
-                v-if="isFalsePositive(segment)"
+                v-if="isMerged(segment)"
                 size="x-small"
                 variant="tonal"
-                color="warning"
+                color="info"
               >
-                FP
+                fusionné
               </v-chip>
-              <template v-else>
-                <v-chip
-                  v-if="isMerged(segment)"
-                  size="x-small"
-                  variant="tonal"
-                  color="info"
-                >
-                  fusionné
-                </v-chip>
-                <v-chip
-                  v-if="isValidated(segment)"
-                  size="x-small"
-                  variant="tonal"
-                  color="success"
-                >
-                  validé
-                </v-chip>
-              </template>
-            </template>
+              <v-spacer />
+              <v-btn
+                :icon="
+                  isValidated(segment)
+                    ? 'mdi-check-circle'
+                    : 'mdi-check-circle-outline'
+                "
+                size="x-small"
+                variant="text"
+                :color="isValidated(segment) ? 'success' : undefined"
+                :disabled="isValidated(segment) || isFalsePositive(segment)"
+                :title="
+                  isValidated(segment)
+                    ? 'Segment approuvé'
+                    : 'Approuver ce segment'
+                "
+                @click.stop="emit('validate', segment)"
+              />
+              <v-btn
+                :icon="
+                  isFalsePositive(segment)
+                    ? 'mdi-delete'
+                    : 'mdi-delete-outline'
+                "
+                size="x-small"
+                variant="text"
+                :color="isFalsePositive(segment) ? 'warning' : 'error'"
+                :disabled="isMerged(segment)"
+                :title="
+                  isFalsePositive(segment)
+                    ? 'Rétablir le segment'
+                    : 'Écarter le segment (faux positif)'
+                "
+                @click.stop="emit('fp', segment)"
+              />
+            </div>
 
             <!-- Profil altimétrique lissé de la trace, avec une bande par
                  emprunt dans la couleur de son sens. -->
@@ -60,19 +78,20 @@
               :total-distance-m="altitudeDistanceM"
             />
 
-            <!-- Emprunts répétés — les Aller et les Retour —, par leur seul
-                 début : la référence est portée par le titre, la longueur et
-                 les bornes de points ne décident de rien. -->
-            <div class="mrl-passages">
+            <!-- Emprunts du segment : la référence, puis les retours, puis les
+                 allers, chacun dans la couleur de son sens. -->
+            <div class="mrl-segment__lines">
               <div
-                v-for="passage in repeatPassages(segment)"
+                v-for="passage in orderedPassages(segment)"
                 :key="passage.passage"
-                class="mrl-passage"
+                class="mrl-segment__line"
+                :style="{ color: sensColor(passage.sens) }"
               >
-                <span class="mrl-passage-sens" :style="{ color: sensColor(passage.sens) }">
-                  {{ sensLabel(passage.sens) }}
+                <span class="mrl-segment__line-sens">
+                  {{ passageLabel(passage) }}
                 </span>
-                <span class="mrl-passage-range">{{ formatStart(passage.kmEntree) }}</span>
+                <span>Début : {{ formatKm(passage.kmEntree) }}</span>
+                <span>Longueur : {{ formatKm(passage.longueurKm) }}</span>
               </div>
             </div>
           </v-list-item>
@@ -102,33 +121,28 @@
 
 <script setup lang="ts">
 /**
- * Panneau latéral des passages multiples : un bloc par segment — en-tête,
- * **ruban multi-rails** et emprunts répétés —, fermé par la synthèse.
+ * Panneau latéral des passages multiples : une carte par segment — en-tête
+ * (numéro, icône de passage multiple, actions approuver/écarter), **profil
+ * altimétrique lissé** et emprunts (référence, retours, allers) —, fermé par la
+ * synthèse.
  *
- * La restitution d'un segment se limite à ce qui décide : la longueur et le
- * début de son emprunt de **référence** en titre, puis chaque Aller/Retour par
- * son seul début. Les bornes de points et les kilomètres de sortie ne servent
- * pas la décision et ne sont plus affichés ; ils restent dans le fichier, qui
- * est le contrat de sortie du module.
+ * Chaque emprunt est lu sur sa ligne : début et longueur, dans la couleur de son
+ * sens (vert référence, rouge retour, jaune aller). Les bornes de points ne
+ * servent pas la décision et restent dans le fichier, contrat de sortie du
+ * module.
  *
- * Le ruban situe chaque emprunt sur la trace entière : un rail par emprunt,
- * positionné en pourcentage des kilomètres, coloré selon le sens. C'est la
- * lecture que la spécification demande (« mini-ribbon »), et elle rend visible
- * d'un coup d'œil qu'un tronçon est emprunté plusieurs fois loin les uns des
- * autres.
- *
- * La ligne ne porte **aucune action** : la gestion d'un segment — fusion, faux
- * positif, annulation — appartient à la fenêtre d'action, que le clic ouvre
- * (`MultirideActionPanel`), comme dans la vue Audit. La sélection remonte au
- * parent, qui la publie dans le store : la carte s'y synchronise et cadre
- * l'étendue du segment.
+ * Les actions de carte sont les deux verdicts du module : **approuver** (check)
+ * et **écarter** (poubelle, faux positif). La fusion, l'édition des bornes et
+ * l'annulation restent dans la fenêtre d'action, ouverte par le clic. La
+ * sélection remonte au parent, qui la publie dans le store : la carte s'y
+ * synchronise et cadre l'étendue du segment.
  */
 import type { MultirideParams, MultiridePassage } from '../../stores/multiride'
 import type { ProfilePoint, ProfileRange } from '../../utils/altitudeProfile'
 import ProfileSparkline from '../ProfileSparkline.vue'
 import MultirideSynthesis from './MultirideSynthesis.vue'
 import { sensColor, sensLabel } from './multirideMapLayers'
-import { formatSegmentTitle, formatStart } from './multirideFormat'
+import { formatKm } from './multirideFormat'
 
 const props = defineProps<{
   /** Emprunts détectés, tous segments confondus, triés. */
@@ -151,6 +165,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [segment: number]
+  /** Verdict « approuvé » demandé depuis la carte. */
+  validate: [segment: number]
+  /** Verdict « écarté » (faux positif) basculé depuis la carte. */
+  fp: [segment: number]
 }>()
 
 /** Emprunts d'un segment, triés par numéro d'emprunt. */
@@ -161,11 +179,22 @@ function segmentPassages(segment: number): MultiridePassage[] {
 }
 
 /**
- * Emprunts **répétés** d'un segment : tout sauf la référence, qui est déjà
- * portée par le titre.
+ * Emprunts d'un segment dans l'ordre de lecture : la référence, puis les
+ * retours, puis les allers, chacun par numéro d'emprunt.
  */
-function repeatPassages(segment: number): MultiridePassage[] {
-  return segmentPassages(segment).filter((p) => p.sens !== 'reference')
+function orderedPassages(segment: number): MultiridePassage[] {
+  const rank: Record<string, number> = { reference: 0, retour: 1, aller: 2 }
+  return segmentPassages(segment).sort((a, b) => {
+    const diff = (rank[a.sens] ?? 9) - (rank[b.sens] ?? 9)
+    return diff !== 0 ? diff : a.passage - b.passage
+  })
+}
+
+/** Libellé d'un emprunt : « Référence », « Retour 2 », « Aller 1 ». */
+function passageLabel(passage: MultiridePassage): string {
+  return passage.sens === 'reference'
+    ? 'Référence'
+    : `${sensLabel(passage.sens)} ${passage.passage}`
 }
 
 /** `true` si le segment a été écarté par l'utilisateur. */
@@ -181,12 +210,6 @@ function isMerged(segment: number): boolean {
 /** `true` si le segment a été approuvé tel quel. */
 function isValidated(segment: number): boolean {
   return segmentPassages(segment).some((p) => p.valide)
-}
-
-/** En-tête d'un segment, lu sur son emprunt de référence. */
-function titleOf(segment: number): string {
-  const reference = segmentPassages(segment).find((p) => p.sens === 'reference') ?? null
-  return formatSegmentTitle(segment, reference)
 }
 
 /** Plages d'un segment sur le profil : une bande par emprunt, sa couleur. */
@@ -236,33 +259,45 @@ function profileRanges(segment: number): ProfileRange[] {
   opacity: 0.55;
 }
 
-.mrl-strike {
-  text-decoration: line-through;
+/* En-tête de carte : numéro, icône, badges et actions. */
+.mrl-segment__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
 }
 
-/* Profil altimétrique du segment, à la place du ruban multi-rails. */
+.mrl-segment__index {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.mrl-segment__icon {
+  opacity: 0.85;
+}
+
+/* Profil altimétrique du segment, sur toute la largeur de la carte. */
 .mrl-profile {
   margin-top: 6px;
 }
 
-.mrl-passages {
+/* Emprunts : une ligne par emprunt, dans la couleur de son sens. */
+.mrl-segment__lines {
   margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.mrl-passage {
+.mrl-segment__line {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  gap: 10px;
   font-size: 11px;
   line-height: 1.6;
 }
 
-.mrl-passage-sens {
-  min-width: 58px;
+.mrl-segment__line-sens {
+  min-width: 64px;
   font-weight: 500;
-}
-
-.mrl-passage-range {
-  color: rgba(127, 127, 127, 0.95);
 }
 </style>

@@ -7,7 +7,7 @@
   >
     <div class="alt-tunnel-card__header">
       <v-icon icon="mdi-tunnel" size="16" :color="TUNNEL_COLOR" class="mr-1" />
-      <span class="alt-tunnel-card__index">#{{ index + 1 }}</span>
+      <span class="alt-tunnel-card__index">{{ index + 1 }}</span>
       <span v-if="name" class="alt-tunnel-card__name" :title="name">
         {{ name }}
       </span>

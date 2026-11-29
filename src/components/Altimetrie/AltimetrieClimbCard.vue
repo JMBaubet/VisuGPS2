@@ -6,9 +6,17 @@
     @click="emit('click')"
   >
     <div class="alt-climb-card__header">
-      <span class="alt-climb-card__index">#{{ climb.index + 1 }}</span>
-      <span class="alt-climb-card__category-dot" :style="{ background: categoryColor }" />
-      <span class="alt-climb-card__category-label">{{ categoryLabel }}</span>
+      <span class="alt-climb-card__index">{{ climb.index + 1 }}</span>
+      <v-tooltip :text="categoryLabel" location="bottom">
+        <template #activator="{ props: tip }">
+          <v-icon
+            v-bind="tip"
+            icon="mdi-image-filter-hdr"
+            size="16"
+            :color="categoryColor"
+          />
+        </template>
+      </v-tooltip>
 
       <v-chip
         v-if="climb.isMerged"
@@ -120,7 +128,7 @@
 
     <div class="alt-climb-card__metrics">
       <div class="alt-climb-card__metric">
-        <span class="alt-climb-card__metric-label">Vallée :</span>
+        <span class="alt-climb-card__metric-label">Départ :</span>
         <span class="alt-climb-card__metric-value">
           {{ formatDistance(climb.startKm * 1000) }}
         </span>
@@ -279,20 +287,6 @@ const highlightWidth = computed(() => {
   font-size: 0.8rem;
   font-weight: 600;
   color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.alt-climb-card__category-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-  /* La catégorie up4 est noire : un liseré la garde visible sur fond sombre. */
-  box-shadow: 0 0 0 1px rgba(var(--v-theme-on-surface), 0.28);
-}
-
-.alt-climb-card__category-label {
-  font-size: 0.72rem;
-  color: rgba(var(--v-theme-on-surface), 0.7);
 }
 
 .alt-climb-card__sparkline {

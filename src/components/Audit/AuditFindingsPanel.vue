@@ -4,22 +4,50 @@
       <div class="audit-findings-list">
         <v-list v-if="findings.length > 0"  nav>
           <v-list-item
-            v-for="f in findings"
+            v-for="(f, index) in findings"
             :key="f.id"
             :active="f.id === selectedId"
             class="audit-finding"
             :class="{ 'audit-finding--selected': f.id === selectedId }"
             @click="emit('select', f.id)"
           >
-            <template #prepend>
+            <!-- En-tête : numéro, type d'anomalie, puis les icônes du
+                 traitement appliqué (check = traitée). -->
+            <div class="audit-finding__header">
+              <span class="audit-finding__index">{{ index + 1 }}</span>
               <v-icon
                 :icon="f.kind === 'rp' ? 'mdi-rotate-360' : 'mdi-swap-horizontal'"
                 :color="kindColor(f)"
+                size="18"
+                :title="f.kind === 'rp' ? 'Boucle de giratoire' : 'Aller-retour'"
               />
-            </template>
-
-            <v-list-item-title>{{ f.label }}</v-list-item-title>
-            <v-list-item-subtitle>{{ f.summary }}</v-list-item-subtitle>
+              <v-spacer />
+              <v-icon
+                v-if="f.status !== 'pending'"
+                icon="mdi-check-circle"
+                size="18"
+                color="success"
+                title="Anomalie traitée"
+              />
+              <v-icon
+                v-if="f.correction === 'route-car'"
+                icon="mdi-car"
+                size="18"
+                title="Routage voiture"
+              />
+              <v-icon
+                v-else-if="f.correction === 'route-bike'"
+                icon="mdi-bike"
+                size="18"
+                title="Routage vélo"
+              />
+              <v-icon
+                v-if="f.correction === 'delete'"
+                icon="mdi-vector-square-remove"
+                size="18"
+                title="Points supprimés"
+              />
+            </div>
 
             <ProfileSparkline
               class="mt-1"
@@ -28,11 +56,9 @@
               :total-distance-m="profileData.totalM"
             />
 
-            <template #append>
-              <v-chip :color="statusColor(f)" size="x-small" variant="tonal">
-                {{ statusText(f) }}
-              </v-chip>
-            </template>
+            <div class="audit-finding__range">{{ rangeText(f) }}</div>
+            <div class="audit-finding__label">{{ f.label }}</div>
+            <div class="audit-finding__summary">{{ f.summary }}</div>
           </v-list-item>
         </v-list>
 
@@ -145,25 +171,30 @@ function profileRanges(f: Finding): ProfileRange[] {
   return ranges
 }
 
+/** Distance en mètres → « 3,21 km ». */
+function formatKm(meters: number): string {
+  return `${(meters / 1000).toLocaleString('fr-FR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })} km`
+}
+
+/** « Début : 3,21 km   Longueur : 0,14 km », sur l'emprise détectée. */
+function rangeText(f: Finding): string {
+  const part = f.parts[0]
+  if (!part) return ''
+  const { distances } = profileData.value
+  const startM = distances[part.s] ?? 0
+  const endM = distances[part.e] ?? startM
+  return `Début : ${formatKm(startM)}   Longueur : ${formatKm(
+    Math.max(0, endM - startM),
+  )}`
+}
+
 function kindColor(f: Finding): string {
   if (f.status === 'fp') return 'info'
   if (f.status === 'corrected') return 'success'
   return f.kind === 'rp' ? 'warning' : 'error'
-}
-
-function statusColor(f: Finding): string {
-  if (f.status === 'fp') return 'warning'
-  if (f.status === 'corrected') return 'success'
-  return 'error'
-}
-
-function statusText(f: Finding): string {
-  if (f.status === 'pending') return 'À traiter'
-  if (f.status === 'fp') return 'Faux positif'
-  if (f.correction === 'delete') return 'Points supprimés'
-  if (f.correction === 'route-car') return 'Routage voiture'
-  if (f.correction === 'route-bike') return 'Routage vélo'
-  return 'Corrigé'
 }
 </script>
 
@@ -196,5 +227,37 @@ function statusText(f: Finding): string {
 .audit-finding--selected {
   border-color: #9c27b0;
   background: rgba(156, 39, 176, 0.08);
+}
+
+/* En-tête de carte : numéro, type d'anomalie, icônes de traitement. */
+.audit-finding__header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.audit-finding__index {
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.audit-finding__range {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: rgba(var(--v-theme-on-surface), 0.8);
+}
+
+.audit-finding__label {
+  margin-top: 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.audit-finding__summary {
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(var(--v-theme-on-surface), 0.65);
 }
 </style>

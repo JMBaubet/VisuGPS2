@@ -25,6 +25,8 @@
         :analysis-duration-ms="multirideStore.analysisDurationMs"
         :params="archive?.params ?? null"
         @select="multirideStore.selectSegment"
+        @validate="onSegmentValidate"
+        @fp="onSegmentFp"
       />
 
       <!-- Zone centrale : la carte de restitution. Elle n'est montée qu'une fois
@@ -274,6 +276,31 @@ async function onParametersSaved(): Promise<void> {
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Détection impossible.'
     ui.showError(`${msg} Modifiez un paramètre pour réessayer.`)
+  }
+}
+
+/**
+ * Approuve un segment depuis sa carte (même geste que la fenêtre d'action).
+ */
+async function onSegmentValidate(segment: number): Promise<void> {
+  try {
+    await multirideStore.validateSegment(segment)
+    ui.showSuccess(`Segment ${segment} approuvé.`)
+  } catch (error) {
+    const msg = typeof error === 'string' ? error : 'Approbation impossible.'
+    ui.showError(msg)
+  }
+}
+
+/**
+ * Écarte (ou rétablit) un segment depuis sa carte — le geste « faux positif ».
+ */
+async function onSegmentFp(segment: number): Promise<void> {
+  try {
+    await multirideStore.toggleFp(segment)
+  } catch (error) {
+    const msg = typeof error === 'string' ? error : 'Geste impossible.'
+    ui.showError(msg)
   }
 }
 
