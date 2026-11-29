@@ -50,7 +50,8 @@ export const AUDIT_COLORS = {
   ctx: '#3ecf8e',
   fp: '#6ea8ff',
   orig: '#8a919c',
-  applied: '#6ea8ff',
+  /** Routage appliqué (anomalie corrigée) — vert de validation. */
+  applied: MAP_COLORS.validated,
   selA: '#f0d24a',
   selB: '#ec9c11',
   anchorA: '#c084fc',
@@ -222,7 +223,19 @@ export function initAuditLayers(
 ): void {
   const clickHandler = bindHandlers ? showPopupAt : undefined
 
-  // 1. Routage appliqué — sous la trace.
+  // 1. Trace de base — indigo de la charte, sans liseré.
+  regs.trace.add(LAYER_IDS.trace, emptyFC(), {
+    type: 'line',
+    paint: {
+      'line-color': AUDIT_COLORS.trace,
+      'line-width': 5,
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+
+  // 2. Routage appliqué — **au-dessus de la trace** : le tracé corrigé suit la
+  // trace de travail, il doit la recouvrir pour rester visible.
   regs.applied.add(
     LAYER_IDS.applied,
     emptyFC(),
@@ -237,17 +250,6 @@ export function initAuditLayers(
     },
     clickHandler,
   )
-
-  // 2. Trace de base — indigo de la charte, sans liseré.
-  regs.trace.add(LAYER_IDS.trace, emptyFC(), {
-    type: 'line',
-    paint: {
-      'line-color': AUDIT_COLORS.trace,
-      'line-width': 5,
-      'line-opacity': 0.95,
-    },
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-  })
 
   // 3. Marqueurs Départ / Arrivée.
   regs.trace.add(

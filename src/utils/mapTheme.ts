@@ -20,6 +20,8 @@ export const MAP_COLORS = {
   segment: '#009688',
   /** Édition Multiride — emprunt de référence (vert 500). */
   reference: '#4CAF50',
+  /** Validation d'un segment (routage appliqué, tunnel/montée examinée). */
+  validated: '#4CAF50',
   /** Édition Multiride — emprunt de même sens (jaune ambre, lisible en libellé). */
   aller: '#F9A825',
   /** Édition Multiride — emprunt en sens inverse (rouge 500). */

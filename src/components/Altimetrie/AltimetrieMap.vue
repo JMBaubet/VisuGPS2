@@ -111,6 +111,7 @@ import {
   buildTunnelEndpointFeatures,
   buildTunnelFeatures,
   buildTracePath,
+  buildValidatedClimbFeatures,
   coordinateAtDistance,
   emptyFC,
   geojsonSource,
@@ -274,6 +275,8 @@ function applyBaseStyle(): void {
  * larges que la trace pour la recouvrir. La montée sélectionnée est redessinée
  * au-dessus **à la largeur de la trace**, avec un liseré blanc ; elle garde ses
  * couleurs de pente en mode « pentes » et prend le violet d'édition en mode uni.
+ * Une montée **validée** est verte en mode uni ; en mode « pentes », elle n'est
+ * pas recouverte et un liseré vert sous la trace la signale.
  */
 function applyLayerStyle(): void {
   const instance = map.value
@@ -290,7 +293,36 @@ function applyLayerStyle(): void {
     : MAP_COLORS.trace
   const couleurSelection = pentes
     ? (['get', 'color'] as unknown as ExpressionSpecification)
-    : MAP_COLORS.edition
+    : ([
+        'case',
+        ['boolean', ['get', 'validated'], false],
+        MAP_COLORS.validated,
+        MAP_COLORS.edition,
+      ] as unknown as ExpressionSpecification)
+  // Le liseré de la montée sélectionnée est vert quand elle est validée : en
+  // mode « pentes », c'est lui qui porte le vert (la ligne garde ses pentes).
+  const couleurCasingSelection = [
+    'case',
+    ['boolean', ['get', 'validated'], false],
+    MAP_COLORS.validated,
+    '#ffffff',
+  ] as unknown as ExpressionSpecification
+  // Montées validées : vert uni quand la pente n'est pas affichée ; en mode
+  // « pentes », la montée n'est pas recouverte (transparente) et c'est le liseré
+  // vert sous la trace qui la signale.
+  const couleurClimb = pentes
+    ? ([
+        'case',
+        ['boolean', ['get', 'validated'], false],
+        'rgba(0, 0, 0, 0)',
+        MAP_COLORS.segment,
+      ] as unknown as ExpressionSpecification)
+    : ([
+        'case',
+        ['boolean', ['get', 'validated'], false],
+        MAP_COLORS.validated,
+        MAP_COLORS.segment,
+      ] as unknown as ExpressionSpecification)
 
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.segments,
@@ -302,6 +334,17 @@ function applyLayerStyle(): void {
     'line-width',
     largeurTrace,
   )
+  instance.setPaintProperty(
+    ALTIMETRIE_LAYER_IDS.validatedClimbCasing,
+    'line-width',
+    casingWidth(largeurTrace),
+  )
+  instance.setPaintProperty(
+    ALTIMETRIE_LAYER_IDS.validatedClimbCasing,
+    'line-opacity',
+    pentes ? 1 : 0,
+  )
+  instance.setPaintProperty(ALTIMETRIE_LAYER_IDS.climbs, 'line-color', couleurClimb)
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.climbs,
     'line-width',
@@ -316,6 +359,11 @@ function applyLayerStyle(): void {
     ALTIMETRIE_LAYER_IDS.selected,
     'line-width',
     largeurTrace,
+  )
+  instance.setPaintProperty(
+    ALTIMETRIE_LAYER_IDS.selectedCasing,
+    'line-color',
+    couleurCasingSelection,
   )
   instance.setPaintProperty(
     ALTIMETRIE_LAYER_IDS.selectedCasing,
@@ -773,6 +821,10 @@ function render(fit = false): void {
       ALTIMETRIE_SOURCE_IDS.segments,
     )
     const climbsSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.climbs)
+    const validatedClimbsSource = geojsonSource(
+      instance,
+      ALTIMETRIE_SOURCE_IDS.validatedClimbs,
+    )
     const markersSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.markers)
     const selectedSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.selected)
     const tunnelsSource = geojsonSource(instance, ALTIMETRIE_SOURCE_IDS.tunnels)
@@ -824,6 +876,7 @@ function render(fit = false): void {
       markersSource?.setData(emptyFC())
       selectedSource?.setData(emptyFC())
       climbsSource?.setData(emptyFC())
+      validatedClimbsSource?.setData(emptyFC())
     } else {
       tunnelsSource?.setData(emptyFC())
       tunnelEndpointsSource?.setData(emptyFC())
@@ -837,10 +890,14 @@ function render(fit = false): void {
         climbsSource?.setData(
           buildClimbFeatures(file, props.selectedClimbId, path),
         )
+        validatedClimbsSource?.setData(
+          buildValidatedClimbFeatures(file, path),
+        )
       } else {
         markersSource?.setData(emptyFC())
         selectedSource?.setData(emptyFC())
         climbsSource?.setData(emptyFC())
+        validatedClimbsSource?.setData(emptyFC())
       }
     }
 

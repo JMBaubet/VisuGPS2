@@ -41,6 +41,7 @@ import { MAP_COLORS } from '../../utils/mapTheme'
 export const ALTIMETRIE_SOURCE_IDS = {
   segments: 'altimetrie-segments',
   climbs: 'altimetrie-climbs',
+  validatedClimbs: 'altimetrie-validated-climbs',
   markers: 'altimetrie-markers',
   selected: 'altimetrie-selected',
   tunnels: 'altimetrie-tunnels',
@@ -49,6 +50,7 @@ export const ALTIMETRIE_SOURCE_IDS = {
 } as const
 
 export const ALTIMETRIE_LAYER_IDS = {
+  validatedClimbCasing: 'altimetrie-validated-climbs-casing',
   segments: 'altimetrie-segments-line',
   climbs: 'altimetrie-climbs-line',
   selectedCasing: 'altimetrie-selected-casing',
@@ -89,6 +91,10 @@ export function addAltimetrieLayers(map: Map): void {
 
   map.addSource(ALTIMETRIE_SOURCE_IDS.segments, { type: 'geojson', data: empty })
   map.addSource(ALTIMETRIE_SOURCE_IDS.climbs, { type: 'geojson', data: empty })
+  map.addSource(ALTIMETRIE_SOURCE_IDS.validatedClimbs, {
+    type: 'geojson',
+    data: empty,
+  })
   map.addSource(ALTIMETRIE_SOURCE_IDS.markers, { type: 'geojson', data: empty })
   map.addSource(ALTIMETRIE_SOURCE_IDS.selected, { type: 'geojson', data: empty })
   map.addSource(ALTIMETRIE_SOURCE_IDS.tunnels, { type: 'geojson', data: empty })
@@ -103,9 +109,23 @@ export function addAltimetrieLayers(map: Map): void {
 
   addPinImages(map)
 
-  // Ordre d'empilement (bas → haut) : segments de trace, montées non
-  // sélectionnées (teal), montée sélectionnée (ses pentes, épaissie), puis
-  // tunnels et tunnel sélectionné, enfin bornes, portails et repère de création.
+  // Ordre d'empilement (bas → haut) : liseré vert des montées validées, segments
+  // de trace, montées non sélectionnées (teal ou vert), montée sélectionnée (ses
+  // pentes, épaissie), puis tunnels et tunnel sélectionné, enfin bornes,
+  // portails et repère de création.
+  const validatedClimbCasing: LineLayerSpecification = {
+    id: ALTIMETRIE_LAYER_IDS.validatedClimbCasing,
+    type: 'line',
+    source: ALTIMETRIE_SOURCE_IDS.validatedClimbs,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: {
+      'line-color': MAP_COLORS.validated,
+      'line-width': 9,
+      'line-opacity': 1,
+    },
+  }
+  map.addLayer(validatedClimbCasing)
+
   const segments: LineLayerSpecification = {
     id: ALTIMETRIE_LAYER_IDS.segments,
     type: 'line',
@@ -177,7 +197,13 @@ export function addAltimetrieLayers(map: Map): void {
     source: ALTIMETRIE_SOURCE_IDS.tunnels,
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color': MAP_COLORS.segment,
+      // Un tunnel validé passe en vert ; les autres restent en teal.
+      'line-color': [
+        'case',
+        ['boolean', ['get', 'validated'], false],
+        MAP_COLORS.validated,
+        MAP_COLORS.segment,
+      ] as unknown as ExpressionSpecification,
       'line-width': 6,
       'line-opacity': 1,
     },
@@ -185,7 +211,7 @@ export function addAltimetrieLayers(map: Map): void {
   map.addLayer(tunnels)
 
   // Tunnel sélectionné : **violet** de la charte, à la largeur de la trace, sur
-  // un liseré blanc — seule la portion en édition en porte un.
+  // un liseré blanc ; un tunnel **validé** reste vert, même sélectionné.
   const selectedTunnelsCasing: LineLayerSpecification = {
     id: ALTIMETRIE_LAYER_IDS.selectedTunnelsCasing,
     type: 'line',
@@ -193,7 +219,12 @@ export function addAltimetrieLayers(map: Map): void {
     filter: ['==', ['get', 'selected'], true] as unknown as ExpressionSpecification,
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color': '#ffffff',
+      'line-color': [
+        'case',
+        ['boolean', ['get', 'validated'], false],
+        MAP_COLORS.validated,
+        '#ffffff',
+      ] as unknown as ExpressionSpecification,
       'line-width': 9,
       'line-opacity': 0.9,
     },
@@ -207,7 +238,12 @@ export function addAltimetrieLayers(map: Map): void {
     filter: ['==', ['get', 'selected'], true] as unknown as ExpressionSpecification,
     layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: {
-      'line-color': MAP_COLORS.edition,
+      'line-color': [
+        'case',
+        ['boolean', ['get', 'validated'], false],
+        MAP_COLORS.validated,
+        MAP_COLORS.edition,
+      ] as unknown as ExpressionSpecification,
       'line-width': 5,
       'line-opacity': 1,
     },
@@ -529,6 +565,36 @@ export function buildClimbFeatures(
 
     features.push({
       type: 'Feature',
+      properties: { climbId: climb.id, validated: climb.valide },
+      geometry: { type: 'LineString', coordinates },
+    })
+  }
+
+  return { type: 'FeatureCollection', features }
+}
+
+/**
+ * Portions des montées **validées** (sélection comprise) : le liseré vert est
+ * tracé sous les segments de pente, en mode « pentes » uniquement.
+ */
+export function buildValidatedClimbFeatures(
+  file: AltimetrieFile,
+  path: TracePath | null = null,
+): GeoJSON.FeatureCollection {
+  const features: GeoJSON.Feature<GeoJSON.LineString>[] = []
+
+  for (const climb of file.climbs) {
+    if (!climb.valide) continue
+    const coordinates = sliceCoordinates(
+      file,
+      path,
+      climb.startKm * 1000,
+      climb.endKm * 1000,
+    )
+    if (coordinates.length < 2) continue
+
+    features.push({
+      type: 'Feature',
       properties: { climbId: climb.id },
       geometry: { type: 'LineString', coordinates },
     })
@@ -608,7 +674,10 @@ export function buildSelectedClimbSegments(
 
     features.push({
       type: 'Feature',
-      properties: { color: colorForCategoryId(segment.categoryId) },
+      properties: {
+        color: colorForCategoryId(segment.categoryId),
+        validated: climb.valide,
+      },
       geometry: { type: 'LineString', coordinates },
     })
   }
@@ -649,6 +718,7 @@ export function buildTunnelFeatures(
         tunnelId: group.id,
         groupId: group.groupId,
         selected: group.tunnels.some(tunnel => selected.has(tunnel.id)),
+        validated: group.tunnels.every(tunnel => tunnel.valide),
       },
       geometry: { type: 'LineString', coordinates },
     })
