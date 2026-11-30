@@ -35,6 +35,10 @@ export interface CircuitAuditInfo {
   rpTotal: number
   rpTreated: number
   rpPending: number
+  /** Modifications manuelles : déports du départ, de l'arrivée, reroutages. */
+  startEdits: number
+  endEdits: number
+  reroutes: number
   updatedAt: string
 }
 

@@ -399,6 +399,24 @@
                   {{ formatDateTime(infoSummary.audit.updatedAt) }}
                 </span>
               </div>
+
+              <!-- Modifications manuelles : elles ne comptent pas dans AR/RP ;
+                   déports et reroutages ont leur propre ligne. -->
+              <div class="circuit-info__row">
+                <span class="circuit-info__left">
+                  <v-icon
+                    size="x-small"
+                    color="#7E57C2"
+                    icon="mdi-pencil"
+                    class="mr-1"
+                  />
+                  <span style="color: #7e57c2">Modifications manuelles</span>
+                  <template v-if="auditEditTotal > 0">
+                    : {{ auditEditSummary }}
+                  </template>
+                  <template v-else> : Aucune</template>
+                </span>
+              </div>
             </template>
             <!-- Le repli ne concerne que les traces encore à auditer : une
                  trace propre d'origine n'a jamais eu d'archive, il n'y a rien
@@ -691,6 +709,29 @@ const {
   error: infoError,
   load: loadInfo,
 } = useCircuitInfo()
+
+/** Total des modifications manuelles de la trace (déports + reroutages). */
+const auditEditTotal = computed(() => {
+  const audit = infoSummary.value?.audit
+  return audit ? audit.startEdits + audit.endEdits + audit.reroutes : 0
+})
+
+/** Résumé « 2 départs · 1 arrivée · 3 reroutages » (catégories non nulles). */
+const auditEditSummary = computed(() => {
+  const audit = infoSummary.value?.audit
+  if (!audit) return ''
+  const parts: string[] = []
+  if (audit.startEdits > 0) {
+    parts.push(`${audit.startEdits} départ${plural(audit.startEdits)}`)
+  }
+  if (audit.endEdits > 0) {
+    parts.push(`${audit.endEdits} arrivée${plural(audit.endEdits)}`)
+  }
+  if (audit.reroutes > 0) {
+    parts.push(`${audit.reroutes} reroutage${plural(audit.reroutes)}`)
+  }
+  return parts.join(' · ')
+})
 
 /** État d'ouverture de la section info déroulante. */
 const infoExpanded = ref(false)
