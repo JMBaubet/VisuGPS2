@@ -180,10 +180,6 @@ pub fn reroute_segment(
     profile: EditProfile,
     coords: Vec<RoutePoint>,
 ) -> Result<AuditEditState, String> {
-    if profile == EditProfile::Manual && !coords.is_empty() {
-        return Err("Un segment manuel ne porte pas de tracé routé.".to_string());
-    }
-
     let edit_pos = edits
         .iter()
         .position(|e| e.id == edit_id)
@@ -244,7 +240,11 @@ pub fn reroute_segment(
     let segment = &mut edits[edit_pos].segments[segment_index];
     segment.point_ids = new_ids.clone();
     segment.profile = profile;
-    segment.reroutes = segment.reroutes.saturating_add(1);
+    // Un tracé manuel (points médians) n'est pas un reroutage : seul un
+    // profil ORS incrémente le compteur.
+    if profile != EditProfile::Manual {
+        segment.reroutes = segment.reroutes.saturating_add(1);
+    }
     edits[edit_pos].inserted_ids.retain(|id| !old_ids.contains(id));
     edits[edit_pos].inserted_ids.extend(new_ids);
 

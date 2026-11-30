@@ -700,11 +700,14 @@ export const useAuditStore = defineStore('audit', () => {
    * registre des modifications. L'archive est réécrite comme après toute
    * mutation de la trace de travail.
    */
-  async function adoptEditState(state: AuditEditState): Promise<void> {
+  async function adoptEditState(
+    state: AuditEditState,
+    keepSelection = false,
+  ): Promise<void> {
     working.value = state.points
     findings.value = state.findings
     edits.value = state.edits
-    selectedEditSegment.value = null
+    if (!keepSelection) selectedEditSegment.value = null
     pruneEdits()
     syncNextPointId()
     await loadMapOverlays()
@@ -754,7 +757,8 @@ export const useAuditStore = defineStore('audit', () => {
       profile,
       coords,
     })
-    await adoptEditState(state)
+    // La sélection survit au ré-routage : on continue d'éditer le même segment.
+    await adoptEditState(state, true)
   }
 
   /**

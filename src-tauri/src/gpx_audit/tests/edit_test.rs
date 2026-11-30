@@ -425,24 +425,46 @@ fn reroute_segment_replaces_interior_and_counts() {
     assert_eq!(segment.point_ids, vec![6, 7]);
     assert_eq!(segment.reroutes, 1);
 
-    // Manuel : le tracé calculé disparaît, les deux bornes restent.
-    let manual = reroute_segment(
+    // Manuel avec sommets : le tracé ORS est remplacé par la ligne brisée
+    // saisie ; ce n'est pas un reroutage, le compteur ne bouge pas.
+    let drawn = reroute_segment(
         routed.points,
         routed.findings,
         routed.edits,
         "edit-1",
         0,
         EditProfile::Manual,
+        vec![crate::gpx_audit::types::RoutePoint {
+            lat: 45.0005,
+            lon: 3.0005,
+            ele: Some(110.0),
+        }],
+    )
+    .expect("tracé manuel accepté");
+
+    assert_eq!(ids(&drawn.points), vec![1, 6, 3, 4, 5]);
+    assert_eq!(drawn.points[1].ele, Some(110.0));
+    assert_eq!(drawn.edits[0].segments[0].profile, EditProfile::Manual);
+    assert_eq!(drawn.edits[0].segments[0].point_ids, vec![6]);
+    assert_eq!(drawn.edits[0].segments[0].reroutes, 1);
+
+    // Manuel sans sommet : ligne droite entre les bornes.
+    let straight = reroute_segment(
+        drawn.points,
+        drawn.findings,
+        drawn.edits,
+        "edit-1",
+        0,
+        EditProfile::Manual,
         Vec::new(),
     )
-    .expect("passage en manuel accepté");
+    .expect("ligne droite acceptée");
 
-    assert_eq!(ids(&manual.points), vec![1, 3, 4, 5]);
-    assert_eq!(manual.edits[0].segments[0].profile, EditProfile::Manual);
-    assert_eq!(manual.edits[0].segments[0].reroutes, 2);
+    assert_eq!(ids(&straight.points), vec![1, 3, 4, 5]);
+    assert_eq!(straight.edits[0].segments[0].reroutes, 1);
 
     // L'annulation de l'édition restaure la trace d'origine.
-    let undone = undo_edit(manual.points, manual.findings, manual.edits)
+    let undone = undo_edit(straight.points, straight.findings, straight.edits)
         .expect("annulation acceptée");
     assert_eq!(ids(&undone.points), vec![1, 2, 3, 4, 5]);
 }

@@ -52,6 +52,24 @@
           Manuel{{ currentProfile === 'manual' ? ' (actuel)' : '' }}
         </v-btn>
 
+        <template v-if="currentProfile === 'manual'">
+          <p class="text-caption text-medium-emphasis mt-3 mb-2">
+            Glissez les points médians sur la carte pour ajouter des sommets :
+            chaque dépôt scinde le segment et fait apparaître de nouveaux
+            points médians. « Valider le tracé » conserve la ligne brisée ;
+            Voiture ou Vélo reprend le routage entre les extrémités et oublie
+            les sommets.
+          </p>
+          <v-btn
+            block
+            variant="text"
+            prepend-icon="mdi-check"
+            @click="close"
+          >
+            Valider le tracé manuel
+          </v-btn>
+        </template>
+
         <div v-if="busy" class="d-flex align-center ga-2 mt-3">
           <v-progress-circular indeterminate size="18" width="2" color="primary" />
           <span class="text-caption">Recalcul du segment…</span>

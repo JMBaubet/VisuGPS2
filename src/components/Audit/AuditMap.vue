@@ -26,8 +26,10 @@ import 'mapbox-gl/dist/mapbox-gl.css'
 import {
   useAuditStore,
   type DeletePreview,
+  type EditSegment,
   type EditorMode,
   type Finding,
+  type LatLon,
   type LabelItem,
   type SelectedEditSegment,
 } from '../../stores/audit'
@@ -279,6 +281,7 @@ function replayCurrentState(fit = true): void {
   if (auditStore.working.length === 0) return
   renderBaseTrace(fit)
   renderEdits()
+  renderManualHandles()
   renderEditorDraft()
   renderAnalysis()
   renderLabels()
@@ -409,6 +412,255 @@ function renderEdits(): void {
   })
 }
 
+// ─── Points médians d'un segment manuel ──────────────────────────────
+
+/** Poignées (sommets et points médians) du segment manuel sélectionné. */
+let midpointMarkers: mapboxgl.Marker[] = []
+/** Un dépôt de point médian est en cours d'enregistrement. */
+let midpointBusy = false
+
+/** Retire les poignées de points médians. */
+function clearMidpoints(): void {
+  for (const marker of midpointMarkers) marker.remove()
+  midpointMarkers = []
+}
+
+/** Petite poignée ronde, distincte des pins des extrémités. */
+function midpointElement(): HTMLDivElement {
+  const element = document.createElement('div')
+  element.style.width = '12px'
+  element.style.height = '12px'
+  element.style.borderRadius = '50%'
+  element.style.background = '#ffffff'
+  element.style.border = '3px solid #7E57C2'
+  element.style.boxShadow = '0 1px 3px rgba(0, 0, 0, 0.45)'
+  element.style.cursor = 'grab'
+  element.style.zIndex = '2450'
+  element.title = 'Point médian — glissez pour ajouter un sommet'
+  return element
+}
+
+/** Poignée d'un sommet manuel déjà posé. */
+function vertexElement(): HTMLDivElement {
+  const element = document.createElement('div')
+  element.style.width = '14px'
+  element.style.height = '14px'
+  element.style.borderRadius = '50%'
+  element.style.background = '#7E57C2'
+  element.style.border = '2px solid #ffffff'
+  element.style.boxShadow = '0 1px 3px rgba(0, 0, 0, 0.45)'
+  element.style.cursor = 'grab'
+  element.style.zIndex = '2460'
+  element.title = 'Sommet — glissez pour ajuster'
+  return element
+}
+
+/**
+ * Affiche les poignées d'un segment manuel sélectionné : les **sommets déjà
+ * posés** (déplaçables pour corriger un dépôt imprécis) et un **point médian**
+ * par sous-segment, dont le dépôt ajoute un sommet et scinde le segment.
+ */
+function renderManualHandles(): void {
+  clearMidpoints()
+  const instance = map.value
+  const selection = auditStore.selectedEditSegment
+  if (!instance || !selection || auditStore.editorMode) return
+  const edit = auditStore.edits.find((item) => item.id === selection.editId)
+  const segment = edit?.segments[selection.segmentIndex]
+  if (!segment || segment.profile !== 'manual') return
+
+  const points = auditStore.working
+  const indexById = new Map<number, number>()
+  points.forEach((point, index) => indexById.set(point.id, index))
+  const ordered = [segment.startId, ...segment.pointIds, segment.endId].map(
+    (id) => indexById.get(id),
+  )
+  if (ordered.some((index) => index === undefined)) return
+  const indices = ordered as number[]
+
+  /** Coupe le panoramique pendant le glissement d'une poignée. */
+  const disablePan = (marker: mapboxgl.Marker): void => {
+    marker.getElement().addEventListener('mousedown', () => {
+      instance.dragPan.disable()
+      window.addEventListener(
+        'mouseup',
+        () => {
+          if (map.value === instance) instance.dragPan.enable()
+        },
+        { once: true },
+      )
+    })
+  }
+
+  // Sommets manuels existants : ajustables après un dépôt imprécis.
+  segment.pointIds.forEach((id, vertex) => {
+    const index = indexById.get(id)
+    const point = index === undefined ? undefined : points[index]
+    if (!point) return
+    const marker = new mapboxgl.Marker({
+      element: vertexElement(),
+      anchor: 'center',
+      draggable: true,
+    })
+      .setLngLat([point.lon, point.lat])
+      .addTo(instance)
+    disablePan(marker)
+    marker.on('dragend', () => {
+      void moveManualVertex(selection, segment, vertex, marker)
+    })
+    midpointMarkers.push(marker)
+  })
+
+  // Points médians : un par sous-segment, sous les sommets.
+  for (let sub = 0; sub < indices.length - 1; sub++) {
+    const from = points[indices[sub]]
+    const to = points[indices[sub + 1]]
+    if (!from || !to) continue
+    const marker = new mapboxgl.Marker({
+      element: midpointElement(),
+      anchor: 'center',
+      draggable: true,
+    })
+      .setLngLat([(from.lon + to.lon) / 2, (from.lat + to.lat) / 2])
+      .addTo(instance)
+    disablePan(marker)
+    marker.on('dragend', () => {
+      void insertMidpoint(selection, segment, sub, marker)
+    })
+    midpointMarkers.push(marker)
+  }
+}
+
+/** Altitude interpolée le long d'un sous-segment, au prorata du projeté. */
+function interpolatedElevation(
+  from: { lat: number; lon: number; ele?: number | null },
+  to: { lat: number; lon: number; ele?: number | null },
+  position: LatLon,
+): number | null {
+  const dx = to.lon - from.lon
+  const dy = to.lat - from.lat
+  const length2 = dx * dx + dy * dy
+  const fraction =
+    length2 > 0
+      ? Math.min(
+          1,
+          Math.max(
+            0,
+            ((position.lon - from.lon) * dx + (position.lat - from.lat) * dy) /
+              length2,
+          ),
+        )
+      : 0.5
+  if (from.ele == null || to.ele == null) return null
+  return from.ele + (to.ele - from.ele) * fraction
+}
+
+/** Enregistre la ligne brisée manuelle du segment sélectionné. */
+async function persistManualInterior(
+  selection: SelectedEditSegment,
+  interior: LatLon[],
+): Promise<void> {
+  if (midpointBusy) return
+  midpointBusy = true
+  try {
+    await auditStore.rerouteSegment(
+      selection.editId,
+      selection.segmentIndex,
+      'manual',
+      interior,
+    )
+  } catch {
+    // En cas d'échec, les poignées reprennent les positions de l'état réel.
+    renderManualHandles()
+  } finally {
+    midpointBusy = false
+  }
+}
+
+/** Déplace un sommet manuel déjà posé et réenregistre la ligne brisée. */
+async function moveManualVertex(
+  selection: SelectedEditSegment,
+  segment: EditSegment,
+  vertex: number,
+  marker: mapboxgl.Marker,
+): Promise<void> {
+  const candidate = marker.getLngLat()
+  const points = auditStore.working
+  const indexById = new Map<number, number>()
+  points.forEach((point, index) => indexById.set(point.id, index))
+  const ordered = [segment.startId, ...segment.pointIds, segment.endId].map(
+    (id) => indexById.get(id),
+  )
+  if (ordered.some((index) => index === undefined)) return
+  const indices = ordered as number[]
+  const previous = points[indices[vertex]]
+  const next = points[indices[vertex + 2]]
+  const interior: LatLon[] = segment.pointIds.map((id) => {
+    const index = indexById.get(id)
+    const point = index === undefined ? undefined : points[index]
+    return {
+      lat: point?.lat ?? 0,
+      lon: point?.lon ?? 0,
+      ele: point?.ele ?? null,
+    }
+  })
+  const current = interior[vertex]
+  if (!current) return
+  const position = { lat: candidate.lat, lon: candidate.lng }
+  interior[vertex] = {
+    ...current,
+    lat: position.lat,
+    lon: position.lon,
+    ele: interpolatedElevation(
+      previous ?? current,
+      next ?? current,
+      position,
+    ),
+  }
+  await persistManualInterior(selection, interior)
+}
+
+/** Dépose un point médian : l'insère entre les deux bornes du sous-segment. */
+async function insertMidpoint(
+  selection: SelectedEditSegment,
+  segment: EditSegment,
+  sub: number,
+  marker: mapboxgl.Marker,
+): Promise<void> {
+  if (midpointBusy) return
+  const candidate = marker.getLngLat()
+  const points = auditStore.working
+  const indexById = new Map<number, number>()
+  points.forEach((point, index) => indexById.set(point.id, index))
+  const ordered = [segment.startId, ...segment.pointIds, segment.endId].map(
+    (id) => indexById.get(id),
+  )
+  if (ordered.some((index) => index === undefined)) return
+  const indices = ordered as number[]
+  const from = points[indices[sub]]
+  const to = points[indices[sub + 1]]
+  if (!from || !to) return
+
+  const interior: LatLon[] = segment.pointIds.map((id) => {
+    const index = indexById.get(id)
+    const point = index === undefined ? undefined : points[index]
+    return {
+      lat: point?.lat ?? 0,
+      lon: point?.lon ?? 0,
+      ele: point?.ele ?? null,
+    }
+  })
+  interior.splice(sub, 0, {
+    lat: candidate.lat,
+    lon: candidate.lng,
+    ele: interpolatedElevation(from, to, {
+      lat: candidate.lat,
+      lon: candidate.lng,
+    }),
+  })
+  await persistManualInterior(selection, interior)
+}
+
 // ─── Éditeur de trace (session en cours) ─────────────────────────────
 
 /** Pins provisoires des nœuds du chemin en cours d'édition. */
@@ -523,27 +775,121 @@ function renderEditorMarkers(): void {
   })
 }
 
-/** Indice du point de trace le plus proche du clic, ou `null` (40 px). */
-function editorSnapIndex(event: mapboxgl.MapMouseEvent): number | null {
+/** Poignées numérotées des points d'ancrage candidats. */
+let anchorCandidateMarkers: mapboxgl.Marker[] = []
+/** Évite qu'un clic sur une étiquette soit aussi traité par la carte. */
+let suppressMapClick = false
+
+/** Retire les étiquettes des points candidats. */
+function clearAnchorCandidates(): void {
+  for (const marker of anchorCandidateMarkers) marker.remove()
+  anchorCandidateMarkers = []
+}
+
+/** Étiquette cliquable portant le numéro du point (1-based). */
+function anchorCandidateElement(index: number): HTMLDivElement {
+  const element = document.createElement('div')
+  element.textContent = String(index + 1)
+  element.title = `Point ${index + 1}`
+  element.style.minWidth = '20px'
+  element.style.height = '20px'
+  element.style.padding = '0 5px'
+  element.style.borderRadius = '10px'
+  element.style.background = '#20242b'
+  element.style.color = '#ffffff'
+  element.style.fontSize = '11px'
+  element.style.lineHeight = '18px'
+  element.style.textAlign = 'center'
+  element.style.border = '1px solid #ffffff'
+  element.style.cursor = 'pointer'
+  element.style.zIndex = '2500'
+  return element
+}
+
+/**
+ * Points proches du clic, regroupés par **passage** (suite d'index
+ * consécutifs). Une trace qui revient sur elle-même expose ainsi plusieurs
+ * candidats distincts ; pour chaque passage, le point le plus proche du clic
+ * est retenu.
+ */
+function editorAnchorCandidates(event: mapboxgl.MapMouseEvent): number[] {
   const instance = map.value
-  if (!instance) return null
-  const nodes = auditStore.editorNodes
+  if (!instance) return []
   const projected = auditStore.working.map((point) =>
     instance.project([point.lon, point.lat]),
   )
-  // Trace multiple : plusieurs points se superposent à l'écran. Le départ
-  // s'accroche au plus petit index (premier passage), l'arrivée et la fin de
-  // portion au plus grand (dernier passage).
-  const lastIndex = auditStore.working.length - 1
-  const preferLast =
-    auditStore.editorMode === 'end' ||
-    (auditStore.editorMode === 'portion' && nodes.length > 0)
-  return snapToPoint(projected, event.point, {
-    currentIndex: preferLast ? lastIndex : 0,
-    maxDistancePx: 40,
-    // Les passages d'une trace multiple ne sont pas superposés au pixel :
-    // quelques pixels de tolérance suffisent à départager les occurrences.
-    overlapTolerancePx: 8,
+  const radius = 40
+  const hits: number[] = []
+  projected.forEach((point, index) => {
+    if (Math.hypot(point.x - event.point.x, point.y - event.point.y) <= radius) {
+      hits.push(index)
+    }
+  })
+  if (hits.length === 0) return []
+
+  const groups: number[][] = []
+  let current: number[] = []
+  for (const index of hits) {
+    const last = current[current.length - 1]
+    if (last === undefined || index - last <= 3) current.push(index)
+    else {
+      groups.push(current)
+      current = [index]
+    }
+  }
+  if (current.length > 0) groups.push(current)
+
+  const candidates: number[] = []
+  for (const group of groups) {
+    let best = group[0]
+    if (best === undefined) continue
+    let bestDistance = Math.hypot(
+      projected[best].x - event.point.x,
+      projected[best].y - event.point.y,
+    )
+    for (const index of group) {
+      const point = projected[index]
+      const distance = Math.hypot(
+        point.x - event.point.x,
+        point.y - event.point.y,
+      )
+      if (distance < bestDistance) {
+        best = index
+        bestDistance = distance
+      }
+    }
+    if (!candidates.includes(best)) candidates.push(best)
+  }
+  return candidates
+}
+
+/** Affiche les numéros des points d'ancrage candidats, cliquables. */
+function showAnchorCandidates(indices: number[]): void {
+  clearAnchorCandidates()
+  const instance = map.value
+  if (!instance) return
+  indices.forEach((index, rank) => {
+    const point = auditStore.working[index]
+    if (!point) return
+    const element = anchorCandidateElement(index)
+    element.addEventListener('click', (clickEvent) => {
+      clickEvent.stopPropagation()
+      suppressMapClick = true
+      window.setTimeout(() => {
+        suppressMapClick = false
+      }, 0)
+      clearAnchorCandidates()
+      auditStore.editorAddAnchor(index)
+    })
+    const marker = new mapboxgl.Marker({
+      element,
+      anchor: 'bottom',
+      // Les étiquettes se décalent vers le haut pour ne pas se recouvrir.
+      offset: [0, -10 - rank * 16],
+    })
+      .setLngLat([point.lon, point.lat])
+      .addTo(instance)
+    anchorCandidateMarkers.push(marker)
   })
 }
 
@@ -555,8 +901,14 @@ function editorSnapIndex(event: mapboxgl.MapMouseEvent): number | null {
  *   referme la portion sur son point de fin.
  */
 function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
+  if (suppressMapClick) {
+    suppressMapClick = false
+    return
+  }
   const mode = auditStore.editorMode
   if (!mode) return
+  // Un clic hors des étiquettes relance la recherche de points d'ancrage.
+  clearAnchorCandidates()
   // Un segment est en cours de calcul : on attend son résultat avant d'en
   // ajouter un autre (les index du panneau restent stables).
   if (auditStore.editorStatus.includes('pending')) return
@@ -574,19 +926,27 @@ function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
 
   const mayAnchor = firstAnchorPending || portionOpen
   if (mayAnchor) {
-    const snapped = editorSnapIndex(event)
-    if (snapped !== null) {
-      auditStore.editorAddAnchor(snapped)
+    const candidates = editorAnchorCandidates(event)
+    if (candidates.length === 0) {
+      if (firstAnchorPending) {
+        auditStore.setEditorMessage(
+          'Cliquez plus près de la trace pour poser ce point.',
+        )
+        return
+      }
+      // Portion ouverte et clic loin de la trace : point intermédiaire.
+      auditStore.editorAddFree(event.lngLat.lat, event.lngLat.lng)
       return
     }
-    if (firstAnchorPending) {
-      auditStore.setEditorMessage(
-        'Cliquez plus près de la trace pour poser ce point.',
-      )
+    if (candidates.length === 1) {
+      auditStore.editorAddAnchor(candidates[0] as number)
       return
     }
-    // Portion ouverte et clic loin de la trace : point intermédiaire.
-    auditStore.editorAddFree(event.lngLat.lat, event.lngLat.lng)
+    // Plusieurs passages proches : l'opérateur choisit le numéro du point.
+    showAnchorCandidates(candidates)
+    auditStore.setEditorMessage(
+      'Plusieurs points proches : cliquez le numéro du point d\'ancrage sur la carte.',
+    )
     return
   }
 
@@ -614,6 +974,8 @@ function destroyMap(): void {
   clearRouteHandles()
   clearEditorMarkers()
   clearExtremityMarkers()
+  clearMidpoints()
+  clearAnchorCandidates()
   handleDrag = null
   handleProjected = []
   handleDomain = null
@@ -1724,6 +2086,7 @@ watch(
     // Les segments d'édition lisent leur géométrie dans la trace de travail :
     // toute mutation de celle-ci les reconstruit.
     renderEdits()
+    renderManualHandles()
     renderAnalysis()
     renderLabels()
   },
@@ -1744,6 +2107,8 @@ watch(
   () => {
     renderEdits()
     renderExtremityPins()
+    // Les sommets d'un tracé manuel changent avec l'édition.
+    renderManualHandles()
   },
 )
 
@@ -1751,6 +2116,7 @@ watch(
   () => auditStore.selectedEditSegment,
   (selection) => {
     renderEdits()
+    renderManualHandles()
     // Un segment sélectionné (liste ou carte) est cadré à 80 % de l'espace.
     if (selection) fitEditSegment(selection)
   },
@@ -1775,6 +2141,9 @@ watch(
 watch(
   () => auditStore.editorMode,
   (mode) => {
+    // Changement de mode (ou annulation) : les étiquettes de candidats ne
+    // valent plus.
+    clearAnchorCandidates()
     const instance = map.value
     if (instance) instance.getCanvas().style.cursor = mode ? 'crosshair' : ''
     if (mode) focusEditExtremity(mode)
