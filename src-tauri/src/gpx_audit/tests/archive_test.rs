@@ -14,8 +14,9 @@ use crate::gpx_audit::archive::{
 };
 use crate::gpx_audit::commands::{default_audit_params, load_archive_impl, save_state_impl};
 use crate::gpx_audit::types::{
-    AuditPoint, CorrectionType, Finding, FindingContext, FindingContextIds, FindingKind,
-    FindingPart, FindingStatus, PartRole, UndoDelete, UndoRecord,
+    AuditPoint, CorrectionType, EditKind, EditProfile, EditSegment, EditUndo, Finding,
+    FindingContext, FindingContextIds, FindingKind, FindingPart, FindingStatus, PartRole,
+    TraceEdit, UndoDelete, UndoRecord,
 };
 
 // ─── Aides de test ────────────────────────────────────────────────────
@@ -118,8 +119,17 @@ fn test_save_then_load_round_trip() {
         make_finding("ar-3", FindingStatus::Pending, None, None),
     ];
 
-    save_state_impl(&mode_dir, trace_id, params.clone(), DISTANCE_M, points, findings, false)
-        .expect("écriture de l'archive");
+    save_state_impl(
+        &mode_dir,
+        trace_id,
+        params.clone(),
+        DISTANCE_M,
+        points,
+        findings,
+        Vec::new(),
+        false,
+    )
+    .expect("écriture de l'archive");
 
     let loaded = load_archive_impl(&mode_dir, trace_id).expect("archive relue");
     assert_eq!(loaded.version, ARCHIVE_VERSION);
@@ -169,6 +179,7 @@ fn test_archive_keeps_deleted_points_of_a_correction() {
         DISTANCE_M,
         make_points(2),
         findings,
+        Vec::new(),
         true,
     )
     .expect("écriture de l'archive");
@@ -201,6 +212,7 @@ fn test_save_overwrites_previous_archive() {
         DISTANCE_M,
         make_points(4),
         vec![],
+        Vec::new(),
         false,
     )
     .expect("première écriture");
@@ -211,6 +223,7 @@ fn test_save_overwrites_previous_archive() {
         DISTANCE_M,
         make_points(2),
         vec![],
+        Vec::new(),
         true,
     )
     .expect("seconde écriture");
@@ -257,6 +270,7 @@ fn test_archive_json_uses_camel_case() {
         DISTANCE_M,
         make_points(3),
         findings,
+        Vec::new(),
         false,
     )
     .expect("écriture de l'archive");
@@ -281,6 +295,63 @@ fn test_archive_json_uses_camel_case() {
         !content.contains("trace_id"),
         "les clés doivent être en camelCase (miroir TS)"
     );
+}
+
+#[test]
+fn test_archive_round_trips_manual_edits() {
+    // Les éditions de trace suivent l'archive : nature, segments, compteur de
+    // ré-routage et instantané d'annulation.
+    let mode_dir = test_dir("edits");
+    let trace_id = "t-edits";
+    let edit = TraceEdit {
+        id: "edit-1".to_string(),
+        kind: EditKind::Start,
+        segments: vec![EditSegment {
+            profile: EditProfile::Bike,
+            start_id: 4,
+            end_id: 1,
+            point_ids: vec![5],
+            reroutes: 2,
+        }],
+        inserted_ids: vec![4, 5],
+        undo: EditUndo {
+            orig_pts: make_points(2),
+            first_no: 1,
+            absorbed_fp: Vec::new(),
+        },
+    };
+
+    save_state_impl(
+        &mode_dir,
+        trace_id,
+        default_audit_params(),
+        DISTANCE_M,
+        make_points(3),
+        Vec::new(),
+        vec![edit],
+        false,
+    )
+    .expect("écriture de l'archive");
+
+    let loaded = load_archive_impl(&mode_dir, trace_id).expect("archive relue");
+    assert_eq!(loaded.edits.len(), 1);
+    assert_eq!(loaded.edits[0].kind, EditKind::Start);
+    assert_eq!(loaded.edits[0].segments[0].profile, EditProfile::Bike);
+    assert_eq!(loaded.edits[0].segments[0].point_ids, vec![5]);
+    assert_eq!(loaded.edits[0].segments[0].reroutes, 2);
+    assert_eq!(loaded.edits[0].inserted_ids, vec![4, 5]);
+    assert_eq!(loaded.edits[0].undo.orig_pts.len(), 2);
+
+    let content = fs::read_to_string(archive_path(&mode_dir, trace_id)).expect("lecture brute");
+    for key in [
+        "\"edits\"",
+        "\"insertedIds\"",
+        "\"startId\"",
+        "\"reroutes\"",
+        "\"origPts\"",
+    ] {
+        assert!(content.contains(key), "clé absente du JSON : {key}");
+    }
 }
 
 // ─── Robustesse de la lecture ─────────────────────────────────────────

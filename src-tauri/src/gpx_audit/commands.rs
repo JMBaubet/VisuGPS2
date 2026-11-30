@@ -28,8 +28,8 @@ use super::pipeline;
 use super::preview::{delete_preview, DeletePreview};
 use super::routing::routes_identical;
 use super::types::{
-    AuditDetectionResult, AuditParams, AuditPoint, AuditState, CorrectionType, Finding,
-    FindingStatus, LatLon,
+    ApplyEditPayload, AuditDetectionResult, AuditEditState, AuditParams, AuditPoint, AuditState,
+    CorrectionType, EditProfile, Finding, FindingStatus, LatLon, TraceEdit,
 };
 
 // ─── Lecture des paramètres ───────────────────────────────────────────
@@ -328,6 +328,78 @@ pub fn audit_undo_correction(
     Ok(state)
 }
 
+// ─── 5 bis. Éditions manuelles de la trace ────────────────────────────
+
+/// Applique une édition de trace : déport du départ/arrivée ou portion
+/// remplacée par un chemin routé ou manuel.
+#[tauri::command]
+pub fn audit_apply_edit(
+    trace_id: String,
+    points: Vec<AuditPoint>,
+    findings: Vec<Finding>,
+    edits: Vec<TraceEdit>,
+    payload: ApplyEditPayload,
+) -> Result<AuditEditState, String> {
+    let state = super::edit::apply_edit(points, findings, edits, payload)?;
+    println!(
+        "[audit] apply_edit trace={} -> {} points, {} modifications",
+        trace_id,
+        state.points.len(),
+        state.edits.len()
+    );
+    Ok(state)
+}
+
+/// Ré-routage d'un segment d'édition (voiture, vélo ou manuel).
+#[tauri::command]
+pub fn audit_reroute_segment(
+    trace_id: String,
+    points: Vec<AuditPoint>,
+    findings: Vec<Finding>,
+    edits: Vec<TraceEdit>,
+    edit_id: String,
+    segment_index: usize,
+    profile: EditProfile,
+    coords: Vec<LatLon>,
+) -> Result<AuditEditState, String> {
+    let state = super::edit::reroute_segment(
+        points,
+        findings,
+        edits,
+        &edit_id,
+        segment_index,
+        profile,
+        coords,
+    )?;
+    println!(
+        "[audit] reroute_segment trace={} edit={} segment={} profil={:?} -> {} points",
+        trace_id,
+        edit_id,
+        segment_index,
+        profile,
+        state.points.len()
+    );
+    Ok(state)
+}
+
+/// Annule la dernière édition de trace.
+#[tauri::command]
+pub fn audit_undo_edit(
+    trace_id: String,
+    points: Vec<AuditPoint>,
+    findings: Vec<Finding>,
+    edits: Vec<TraceEdit>,
+) -> Result<AuditEditState, String> {
+    let state = super::edit::undo_edit(points, findings, edits)?;
+    println!(
+        "[audit] undo_edit trace={} -> {} points, {} modifications",
+        trace_id,
+        state.points.len(),
+        state.edits.len()
+    );
+    Ok(state)
+}
+
 // ─── 6. Validation ────────────────────────────────────────────────────
 
 /// Valide l'audit : réécrit le GPX, pose `audit_status = "clean"` et enchaîne la
@@ -559,6 +631,7 @@ pub async fn audit_save_state(
     total_distance_m: f64,
     points: Vec<AuditPoint>,
     findings: Vec<Finding>,
+    edits: Option<Vec<TraceEdit>>,
     validated: bool,
 ) -> Result<String, String> {
     let mode_dir = get_mode_dir(&app)?;
@@ -569,6 +642,7 @@ pub async fn audit_save_state(
         total_distance_m,
         points,
         findings,
+        edits.unwrap_or_default(),
         validated,
     )
 }
@@ -583,9 +657,10 @@ pub fn save_state_impl(
     total_distance_m: f64,
     points: Vec<AuditPoint>,
     findings: Vec<Finding>,
+    edits: Vec<TraceEdit>,
     validated: bool,
 ) -> Result<String, String> {
-    let archive = archive::build_archive(
+    let mut archive = archive::build_archive(
         trace_id,
         validated,
         params,
@@ -593,13 +668,15 @@ pub fn save_state_impl(
         points,
         findings,
     );
+    archive.edits = edits;
     let updated_at = archive.updated_at.clone();
     archive::save_archive(&archive::archive_path(mode_dir, trace_id), &archive)?;
     println!(
-        "[audit] archive trace={} points={} findings={} validée={}",
+        "[audit] archive trace={} points={} findings={} modifications={} validée={}",
         trace_id,
         archive.points.len(),
         archive.findings.len(),
+        archive.edits.len(),
         validated
     );
     Ok(updated_at)

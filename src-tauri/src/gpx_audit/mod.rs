@@ -13,6 +13,8 @@ pub mod archive;
 pub mod commands;
 pub mod consolidation;
 pub mod corrections;
+// Éditions manuelles de la trace (déport du départ/arrivée, portion remplacée).
+pub mod edit;
 pub mod export;
 pub mod geometry;
 // D1 (registre obsolète) et D2c (fichiers de travail hérités) : câblés depuis

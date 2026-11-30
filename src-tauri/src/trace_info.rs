@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::gpx_altimetrie::types::{
     AltimetrieClimb, AltimetrieFile, AltimetrieProfilePoint,
 };
-use crate::gpx_audit::types::{FindingKind, FindingStatus};
+use crate::gpx_audit::types::{EditKind, FindingKind, FindingStatus};
 use crate::gpx_communes::types::CommunePassage;
 use crate::gpx_multiride::types::MultiridePassage;
 use crate::import_gpx::get_mode_dir;
@@ -43,6 +43,11 @@ pub struct AuditInfo {
     pub rp_total: usize,
     pub rp_treated: usize,
     pub rp_pending: usize,
+    /// Modifications manuelles de la trace : déports du départ, de l'arrivée,
+    /// et reroutages (portions remplacées + segments ré-routés).
+    pub start_edits: usize,
+    pub end_edits: usize,
+    pub reroutes: usize,
     pub updated_at: String,
 }
 
@@ -114,11 +119,30 @@ struct FindingSummary {
     status: FindingStatus,
 }
 
-/// Vue partielle de `audit.json` : le volet Info n'a besoin que des findings
-/// et de l'horodatage. Serde ignore les champs non déclarés, en particulier
-/// `points` et les enregistrements d'annulation — la trace de travail peut
-/// peser plusieurs mégaoctets et n'a aucune raison d'être désérialisée pour
-/// compter des anomalies.
+/// Vue partielle d'un segment d'édition : seuls ses compteurs de ré-routage
+/// comptent pour le volet Info.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditSegmentSummary {
+    #[serde(default)]
+    reroutes: usize,
+}
+
+/// Vue partielle d'une édition de trace : sa nature et le cumul de ses
+/// ré-routages. Serde ignore les points insérés et l'instantané d'annulation.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditSummary {
+    kind: EditKind,
+    #[serde(default)]
+    segments: Vec<EditSegmentSummary>,
+}
+
+/// Vue partielle de `audit.json` : le volet Info n'a besoin que des findings,
+/// des éditions et de l'horodatage. Serde ignore les champs non déclarés, en
+/// particulier `points` et les enregistrements d'annulation — la trace de
+/// travail peut peser plusieurs mégaoctets et n'a aucune raison d'être
+/// désérialisée pour compter des anomalies.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AuditSummaryFile {
@@ -126,6 +150,8 @@ struct AuditSummaryFile {
     trace_id: String,
     updated_at: String,
     findings: Vec<FindingSummary>,
+    #[serde(default)]
+    edits: Vec<EditSummary>,
 }
 
 fn load_audit_summary(mode_dir: &Path, trace_id: &str) -> Option<AuditInfo> {
@@ -139,7 +165,7 @@ fn load_audit_summary(mode_dir: &Path, trace_id: &str) -> Option<AuditInfo> {
     {
         return None;
     }
-    Some(audit_info(&file.findings, &file.updated_at))
+    Some(audit_info(&file.findings, &file.edits, &file.updated_at))
 }
 
 // ─── Agrégations pures ────────────────────────────────────────────────
@@ -165,12 +191,39 @@ fn count_findings(
     (total, treated, total - treated)
 }
 
-/// Compteurs des **aller-retours** et des **rond-points** d'un audit.
-fn audit_info(findings: &[FindingSummary], updated_at: &str) -> AuditInfo {
+/// Compteurs des **aller-retours**, des **rond-points** et des **modifications
+/// manuelles** d'un audit.
+///
+/// Les modifications ne comptent pas dans AR/RP : elles ont leurs propres
+/// compteurs. Un **reroutage** est une portion remplacée ou un segment
+/// ré-routé après sa création (compteur porté par le segment).
+fn audit_info(
+    findings: &[FindingSummary],
+    edits: &[EditSummary],
+    updated_at: &str,
+) -> AuditInfo {
     let (ar_total, ar_treated, ar_pending) =
         count_findings(findings, FindingKind::Ar);
     let (rp_total, rp_treated, rp_pending) =
         count_findings(findings, FindingKind::Rp);
+
+    let start_edits = edits
+        .iter()
+        .filter(|edit| edit.kind == EditKind::Start)
+        .count();
+    let end_edits = edits
+        .iter()
+        .filter(|edit| edit.kind == EditKind::End)
+        .count();
+    let reroutes = edits
+        .iter()
+        .filter(|edit| edit.kind == EditKind::Portion)
+        .count()
+        + edits
+            .iter()
+            .flat_map(|edit| edit.segments.iter())
+            .map(|segment| segment.reroutes)
+            .sum::<usize>();
 
     AuditInfo {
         ar_total,
@@ -179,6 +232,9 @@ fn audit_info(findings: &[FindingSummary], updated_at: &str) -> AuditInfo {
         rp_total,
         rp_treated,
         rp_pending,
+        start_edits,
+        end_edits,
+        reroutes,
         updated_at: updated_at.to_string(),
     }
 }
@@ -457,14 +513,45 @@ mod tests {
             finding(FindingKind::Rp, FindingStatus::Corrected),
         ];
 
-        let info = audit_info(&findings, "2026-10-20T10:00:00Z");
+        let info = audit_info(&findings, &[], "2026-10-20T10:00:00Z");
         assert_eq!(info.ar_total, 3);
         assert_eq!(info.ar_treated, 2);
         assert_eq!(info.ar_pending, 1);
         assert_eq!(info.rp_total, 2);
         assert_eq!(info.rp_treated, 1);
         assert_eq!(info.rp_pending, 1);
+        assert_eq!(info.start_edits, 0);
+        assert_eq!(info.end_edits, 0);
+        assert_eq!(info.reroutes, 0);
         assert_eq!(info.updated_at, "2026-10-20T10:00:00Z");
+    }
+
+    #[test]
+    fn audit_counts_manual_edits_separately() {
+        // Les modifications manuelles ne touchent pas AR/RP : elles ont leurs
+        // propres compteurs, les reroutages cumulant portions et segments
+        // ré-routés.
+        let edits = vec![
+            EditSummary {
+                kind: EditKind::Start,
+                segments: Vec::new(),
+            },
+            EditSummary {
+                kind: EditKind::End,
+                segments: Vec::new(),
+            },
+            EditSummary {
+                kind: EditKind::Portion,
+                segments: vec![EditSegmentSummary { reroutes: 2 }],
+            },
+        ];
+
+        let info = audit_info(&[], &edits, "2026-10-20T10:00:00Z");
+        assert_eq!(info.ar_total, 0);
+        assert_eq!(info.rp_total, 0);
+        assert_eq!(info.start_edits, 1);
+        assert_eq!(info.end_edits, 1);
+        assert_eq!(info.reroutes, 3, "une portion + deux ré-routages");
     }
 
     #[test]
@@ -542,6 +629,7 @@ mod tests {
                 finding(FindingKind::Ar, FindingStatus::Pending),
                 finding(FindingKind::Rp, FindingStatus::Fp),
             ],
+            edits: Vec::new(),
         };
         std::fs::write(
             crate::gpx_audit::archive::archive_path(&mode_dir, trace_id),

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::export::iso_now;
 use super::pipeline;
-use super::types::{AuditParams, AuditPoint, Finding};
+use super::types::{AuditParams, AuditPoint, Finding, TraceEdit};
 
 /// Version du format d'archive. Toute archive d'une autre version est ignorée
 /// par `load_archive` (repli sur la détection).
@@ -57,6 +57,10 @@ pub struct AuditArchive {
     /// d'annulation — ce dernier conserve les points supprimés et le tracé ORS
     /// remplaçant, seule source du « avant / après » en consultation.
     pub findings: Vec<Finding>,
+    /// Éditions manuelles de la trace (mini éditeur), dans l'ordre
+    /// d'application. Absentes des archives antérieures : la liste est vide.
+    #[serde(default)]
+    pub edits: Vec<TraceEdit>,
 }
 
 /// Chemin de l'archive d'une trace : `{mode}/traces/{trace_id}/audit.json`.
@@ -83,6 +87,7 @@ pub fn build_archive(
         total_distance_m,
         points,
         findings,
+        edits: Vec::new(),
     }
 }
 
