@@ -28,7 +28,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useAppStore } from '../stores/app'
-import { useAuditStore, type AuditParams } from '../stores/audit'
+import {
+  useAuditStore,
+  type AuditParams,
+  type EditorMode,
+} from '../stores/audit'
 import { useSettingsStore } from '../stores/settings'
 import { useTracesStore } from '../stores/traces'
 import { useUiStore } from '../stores/ui'
@@ -36,6 +40,7 @@ import AuditToolbar from '../components/Audit/AuditToolbar.vue'
 import AuditFindingsPanel from '../components/Audit/AuditFindingsPanel.vue'
 import AuditMap from '../components/Audit/AuditMap.vue'
 import AuditActionPanel from '../components/Audit/AuditActionPanel.vue'
+import AuditEditPanel from '../components/Audit/AuditEditPanel.vue'
 import ConfirmExitDialog from '../components/Audit/dialogs/ConfirmExitDialog.vue'
 import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
@@ -131,11 +136,26 @@ onBeforeRouteLeave(() => {
 })
 
 function onFindingSelected(findingId: string) {
+  // Pendant une édition, la liste ne change pas la sélection : le clic de
+  // carte appartient au chemin en cours.
+  if (auditStore.editorMode) return
   // Changer d'anomalie abandonne les aperçus en cours.
   auditStore.clearDeletePreview()
   auditStore.clearRoutePreview()
   auditStore.setRouteRange(null)
   auditStore.selectFinding(findingId)
+}
+
+/**
+ * Ouvre l'éditeur de trace (déport du départ ou de l'arrivée) : la sélection
+ * d'anomalie et ses aperçus sont abandonnés, la carte passe en mode saisie.
+ */
+function onEditRequested(mode: EditorMode) {
+  auditStore.clearDeletePreview()
+  auditStore.clearRoutePreview()
+  auditStore.setRouteRange(null)
+  auditStore.selectFinding(null)
+  auditStore.beginEdit(mode)
 }
 
 /** Ferme le panneau d'action (désélection) — les aperçus sont abandonnés. */
@@ -205,6 +225,7 @@ async function onApplyConfirmed() {
         :findings="auditStore.findings"
         :selected-id="auditStore.selectedFindingId"
         @select="onFindingSelected"
+        @edit="onEditRequested"
       />
 
       <!-- Zone centrale : carte d'audit (rendu des anomalies et étiquettes). -->
@@ -220,11 +241,13 @@ async function onApplyConfirmed() {
           <AuditMap v-else />
 
           <AuditActionPanel
-            v-if="auditStore.selectedFinding"
+            v-if="auditStore.selectedFinding && !auditStore.editorMode"
             :finding="auditStore.selectedFinding"
             :readonly="auditStore.isConsultation"
             @close="onActionPanelClosed"
           />
+
+          <AuditEditPanel v-if="auditStore.editorMode" />
         </div>
       </v-main>
 

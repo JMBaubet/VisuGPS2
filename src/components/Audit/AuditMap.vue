@@ -44,7 +44,7 @@ import {
   initAuditLayers,
   publishLabelLeaders,
 } from './auditMapLayers'
-import { buildEditRender, buildFindingRender } from './auditMapFeatures'
+import { buildEditRender, buildEditorRender, buildFindingRender } from './auditMapFeatures'
 import { snapToPoint } from '../../algorithms/segmentBounds'
 import {
   clampCorrectionRange,
@@ -142,6 +142,8 @@ function whenMapReady(fn: () => void): void {
 
 /** Ouvre le popup unique sur le HTML porté par la feature cliquée. */
 function showPopupAt(e: mapboxgl.MapLayerMouseEvent): void {
+  // Pendant une édition, les clics servent au chemin, pas aux popups.
+  if (auditStore.editorMode) return
   e.originalEvent.stopPropagation()
   const html = e.features?.[0]?.properties?.popupHtml as string | undefined
   if (currentPopup) {
@@ -222,6 +224,10 @@ async function initializeMap(token: string): Promise<void> {
   currentStyleUrl = styleUrlFor(styleId)
   map.value = instance
 
+  // Clics de l'éditeur de trace : ajoutés une seule fois, ils survivent aux
+  // changements de style et ne servent que pendant une édition.
+  instance.on('click', onEditorMapClick)
+
   instance.addControl(
     new mapboxgl.NavigationControl({ showCompass: true, visualizePitch: true }),
     'top-right',
@@ -271,6 +277,7 @@ function replayCurrentState(fit = true): void {
   if (auditStore.working.length === 0) return
   renderBaseTrace(fit)
   renderEdits()
+  renderEditorDraft()
   renderAnalysis()
   renderLabels()
   renderRoutePreview()
@@ -283,6 +290,7 @@ function replayCurrentState(fit = true): void {
  * suite (menu de ré-routage).
  */
 function onEditSegmentClick(e: mapboxgl.MapLayerMouseEvent): void {
+  if (auditStore.editorMode) return
   e.originalEvent.stopPropagation()
   const props = e.features?.[0]?.properties as
     | { editId?: string; segmentIndex?: number }
@@ -312,6 +320,138 @@ function renderEdits(): void {
   })
 }
 
+// ─── Éditeur de trace (session en cours) ─────────────────────────────
+
+/** Pins provisoires des nœuds du chemin en cours d'édition. */
+let editorMarkers: mapboxgl.Marker[] = []
+
+/** Retire les pins provisoires de l'éditeur. */
+function clearEditorMarkers(): void {
+  for (const marker of editorMarkers) marker.remove()
+  editorMarkers = []
+}
+
+/** Portion de trace qui sera remplacée par le déport en cours. */
+function replacedSpanCoords(): { lat: number; lon: number }[] {
+  const mode = auditStore.editorMode
+  const anchor = auditStore.editorNodes[0]
+  if (!mode || !anchor || anchor.anchorId === null) return []
+  const index = auditStore.working.findIndex((p) => p.id === anchor.anchorId)
+  if (index < 0) return []
+  const to =
+    mode === 'start' ? index - 1 : mode === 'end' ? auditStore.working.length - 1 : index
+  const from = mode === 'start' ? 0 : index + 1
+  if (to < from) return []
+  return auditStore.working
+    .slice(from, to + 1)
+    .map((p) => ({ lat: p.lat, lon: p.lon }))
+}
+
+/** Publie le chemin en cours (profil, géométrie) et ses nœuds. */
+function renderEditorDraft(): void {
+  whenMapReady(() => {
+    if (!auditStore.editorMode) {
+      const empty = emptyFC()
+      regs.edits.update(LAYER_IDS.editDraft, empty)
+      regs.edits.update(LAYER_IDS.editDraftManual, empty)
+      clearEditorMarkers()
+      return
+    }
+    const collection: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: buildEditorRender(
+        auditStore.editorNodes,
+        auditStore.editorProfiles,
+        auditStore.editorCoords,
+        replacedSpanCoords(),
+      ),
+    }
+    regs.edits.update(LAYER_IDS.editDraft, collection)
+    regs.edits.update(LAYER_IDS.editDraftManual, collection)
+    renderEditorMarkers()
+  })
+}
+
+/** Pins des nœuds : ancre verte/rouge, points de passage violets. */
+function renderEditorMarkers(): void {
+  clearEditorMarkers()
+  const instance = map.value
+  if (!instance) return
+  const nodes = auditStore.editorNodes
+  const mode = auditStore.editorMode
+  if (!mode || nodes.length === 0) return
+  const isStart = mode === 'start'
+
+  nodes.forEach((node, index) => {
+    const anchored = node.anchorId !== null
+    const color = anchored
+      ? isStart
+        ? PIN_COLORS.start
+        : PIN_COLORS.end
+      : '#7E57C2'
+    const title = anchored
+      ? isStart
+        ? 'Point de reprise'
+        : 'Point de sortie'
+      : isStart
+        ? index === 0
+          ? 'Nouveau départ'
+          : 'Point de passage'
+        : index === nodes.length - 1
+          ? 'Nouvelle arrivée'
+          : 'Point de passage'
+    const element = createPinElement(color, title)
+    if (!element) return
+    element.style.zIndex = '2400'
+    const marker = new mapboxgl.Marker({ element, anchor: 'bottom' })
+      .setLngLat([node.lon, node.lat])
+      .addTo(instance)
+    editorMarkers.push(marker)
+  })
+}
+
+/**
+ * Clic de l'éditeur : le premier clic (ou les deux premiers en portion) pose
+ * une ancre accrochée à la trace ; les suivants ajoutent des points libres.
+ */
+function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
+  if (!auditStore.editorMode) return
+  // Un segment est en cours de calcul : on attend son résultat avant d'en
+  // ajouter un autre (les index du panneau restent stables).
+  if (auditStore.editorStatus.includes('pending')) return
+  const instance = map.value
+  if (!instance || auditStore.working.length === 0) return
+
+  const nodes = auditStore.editorNodes
+  const needsAnchor =
+    auditStore.editorMode === 'portion' ? nodes.length < 2 : nodes.length === 0
+
+  if (needsAnchor) {
+    const projected = auditStore.working.map((point) =>
+      instance.project([point.lon, point.lat]),
+    )
+    const snapped = snapToPoint(projected, event.point, {
+      currentIndex: 0,
+      maxDistancePx: 30,
+    })
+    if (snapped === null) {
+      auditStore.setEditorMessage('Cliquez plus près de la trace pour poser ce point.')
+      return
+    }
+    auditStore.editorAddAnchor(snapped)
+    return
+  }
+
+  auditStore.editorAddFree(event.lngLat.lat, event.lngLat.lng)
+}
+
+/** Échap annule la création en cours (touche globale à la carte). */
+function onEditorKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && auditStore.editorMode) {
+    auditStore.cancelEdit()
+  }
+}
+
 function destroyMap(): void {
   if (currentPopup) {
     currentPopup.remove()
@@ -324,6 +464,7 @@ function destroyMap(): void {
   crossMarkers = []
   clearDeleteHandles()
   clearRouteHandles()
+  clearEditorMarkers()
   handleDrag = null
   handleProjected = []
   handleDomain = null
@@ -1413,6 +1554,30 @@ watch(
   },
 )
 
+// Éditeur de trace : le chemin, ses géométries et ses statuts changent à
+// chaque clic ou réponse ORS.
+watch(
+  () => [
+    auditStore.editorMode,
+    auditStore.editorNodes,
+    auditStore.editorProfiles,
+    auditStore.editorCoords,
+    auditStore.editorStatus,
+  ] as const,
+  () => {
+    renderEditorDraft()
+  },
+)
+
+// Curseur en croix pendant une édition.
+watch(
+  () => auditStore.editorMode,
+  (mode) => {
+    const instance = map.value
+    if (instance) instance.getCanvas().style.cursor = mode ? 'crosshair' : ''
+  },
+)
+
 // Le résumé des popups suit le mode debug : un basculement reconstruit les
 // features pour les popups déjà publiés.
 watch(
@@ -1487,6 +1652,7 @@ watch(
 // ─── Montage ──────────────────────────────────────────────────────────
 
 onMounted(async () => {
+  window.addEventListener('keydown', onEditorKeyDown)
   let token = ''
   try {
     token = String((await settingsStore.getSettingValue('Systeme.Key.mapBox')) ?? '')
@@ -1507,6 +1673,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', onEditorKeyDown)
   resizeObserver?.disconnect()
   resizeObserver = null
   destroyMap()

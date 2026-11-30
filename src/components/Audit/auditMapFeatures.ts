@@ -11,7 +11,10 @@
 
 import type {
   AuditPoint,
+  EditNode,
+  EditProfile,
   Finding,
+  LatLon,
   MapOverlay,
   SelectedEditSegment,
   TraceEdit,
@@ -503,5 +506,55 @@ export function buildEditRender(
       )
     })
   }
+  return lines
+}
+
+/** Couleur d'un segment selon son profil (chartes des trois cartes). */
+function editProfileColor(profile: EditProfile): string {
+  if (profile === 'manual') return AUDIT_COLORS.editManual
+  return profile === 'car' ? AUDIT_COLORS.routeCar : AUDIT_COLORS.routeBike
+}
+
+/**
+ * Rendu du chemin en cours d'édition : un trait par segment, profil et
+ * géométrie calculée, plus le tracé gris de la portion qui sera remplacée.
+ *
+ * Le chemin est décrit dans l'ordre des nœuds ; les géométries internes sont
+ * facultatives (absentes tant que le calcul n'a pas abouti, vides en manuel).
+ */
+export function buildEditorRender(
+  nodes: EditNode[],
+  profiles: EditProfile[],
+  coords: LatLon[][],
+  replaced: LatLon[],
+): GeoJSON.Feature[] {
+  const lines: GeoJSON.Feature[] = []
+
+  for (let i = 0; i < profiles.length; i++) {
+    const from = nodes[i]
+    const to = nodes[i + 1]
+    if (!from || !to) continue
+    const geometry: [number, number][] = [[from.lon, from.lat]]
+    for (const coord of coords[i] ?? []) geometry.push([coord.lon, coord.lat])
+    geometry.push([to.lon, to.lat])
+    lines.push(
+      lineFeature(geometry, {
+        color: editProfileColor(profiles[i]),
+        width: 6,
+        dashed: profiles[i] === 'manual',
+        selected: false,
+      }),
+    )
+  }
+
+  if (replaced.length >= 2) {
+    lines.push(
+      lineFeature(
+        replaced.map((coord) => [coord.lon, coord.lat] as [number, number]),
+        { color: AUDIT_COLORS.editManual, width: 8, dashed: true, selected: false },
+      ),
+    )
+  }
+
   return lines
 }

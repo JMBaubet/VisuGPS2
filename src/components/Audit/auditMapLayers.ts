@@ -94,6 +94,8 @@ export const LAYER_IDS = {
   editCasing: 'lyr-edit-casing',
   editLines: 'lyr-edit-lines',
   editManual: 'lyr-edit-manual',
+  editDraft: 'lyr-edit-draft',
+  editDraftManual: 'lyr-edit-draft-manual',
   traceEnds: 'lyr-trace-ends',
   previewCasing: 'lyr-preview-casing',
   previewCar: 'lyr-preview-car',
@@ -352,6 +354,31 @@ export function initAuditLayers(
     },
     editClickHandler,
   )
+
+  // 6. Chemin en cours d'édition : au-dessus des segments appliqués, sans
+  // clic (c'est un aperçu). Les segments manuels et la portion remplacée sont
+  // en pointillés.
+  regs.edits.add(LAYER_IDS.editDraft, emptyFC(), {
+    type: 'line',
+    filter: ['==', ['get', 'dashed'], false] as unknown as FilterSpecification,
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.edits.add(LAYER_IDS.editDraftManual, emptyFC(), {
+    type: 'line',
+    filter: ['==', ['get', 'dashed'], true] as unknown as FilterSpecification,
+    paint: {
+      'line-color': ['get', 'color'],
+      'line-width': ['get', 'width'],
+      'line-opacity': 0.75,
+      'line-dasharray': [2, 1.4],
+    },
+    layout: { 'line-cap': 'butt', 'line-join': 'round' },
+  })
 
   // 3. Marqueurs Départ / Arrivée.
   regs.trace.add(

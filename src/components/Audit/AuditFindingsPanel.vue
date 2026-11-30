@@ -89,6 +89,32 @@
           text="La trace est propre."
         />
       </div>
+
+      <!-- Éditeur de trace : déport des extrémités (la portion arrive avec le
+           même mode, un bouton s'y ajoute). -->
+      <v-divider />
+      <div class="audit-findings__footer">
+        <v-btn
+          block
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-map-marker-up"
+          :disabled="editDisabled"
+          @click="emit('edit', 'start')"
+        >
+          Déporter le Départ
+        </v-btn>
+        <v-btn
+          block
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-map-marker-down"
+          :disabled="editDisabled"
+          @click="emit('edit', 'end')"
+        >
+          Déporter l'Arrivée
+        </v-btn>
+      </div>
     </div>
   </v-navigation-drawer>
 </template>
@@ -102,7 +128,11 @@
  * le panneau d'action et la carte s'y synchronisent.
  */
 import { computed } from 'vue'
-import { useAuditStore, type Finding } from '../../stores/audit'
+import {
+  useAuditStore,
+  type EditorMode,
+  type Finding,
+} from '../../stores/audit'
 import {
   cumulativeDistances,
   fromGeoPoints,
@@ -120,7 +150,14 @@ defineProps<{
 
 const emit = defineEmits<{
   select: [findingId: string]
+  /** Ouverture de l'éditeur de trace (déport du départ ou de l'arrivée). */
+  edit: [mode: EditorMode]
 }>()
+
+/** L'éditeur est indisponible en consultation et pendant une édition. */
+const editDisabled = computed(
+  () => auditStore.isConsultation || auditStore.editorMode !== null,
+)
 
 /**
  * Profil altimétrique **brut** de la trace de travail : altitudes des points
@@ -221,6 +258,20 @@ function kindColor(f: Finding): string {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* Pied de panneau fixe : les boutons de l'éditeur restent visibles sous la
+   liste, qui seule défile. */
+.audit-findings__footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 12px;
+}
+
+:deep(.v-navigation-drawer__content) {
+  overflow: hidden;
 }
 
 /* Même présentation que les cartes d'Altimétrie : cadre par défaut, violet à
