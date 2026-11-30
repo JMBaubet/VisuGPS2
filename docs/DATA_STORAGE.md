@@ -212,7 +212,7 @@ ne seraient possibles.
 |---|---|---|
 | Import d'une trace `needs_review` (résultat de la détection) | `write_import_audit_archive` | `false` |
 | Détection initiale depuis la vue (archive absente) | `audit_save_state` | `false` |
-| Chaque traitement : suppression, routage, faux positif, retrait du faux positif, annulation | `audit_save_state` | `false` |
+| Chaque traitement : suppression, routage, faux positif, retrait du faux positif, annulation ; chaque édition de trace (déport, portion, ré-routage, suppression, annulation) | `audit_save_state` | `false` |
 | Validation (`audit_validate`), après la réécriture du GPX | `audit_save_state` | `true` |
 
 L'écriture à l'import est **best-effort** : un échec est loggé et n'empêche pas l'import ; la
@@ -233,7 +233,14 @@ effectifs sont archivés.
   "totalDistanceM": 45213.4,
   "points": [ { "id": 1, "lat": 49.03, "lon": 4.03, "ele": 83.0 } ],
   "findings": [ { "id": "ar-1", "kind": "ar", "status": "corrected",
-                  "correction": "delete", "undo": { }, "zoneIds": [12, 13] } ]
+                  "correction": "delete", "undo": { }, "zoneIds": [12, 13] } ],
+  "edits": [ { "id": "edit-1", "kind": "start",
+               "segments": [ { "profile": "car", "startId": 120, "endId": 7,
+                               "pointIds": [121, 122], "reroutes": 1 } ],
+               "insertedIds": [120, 121, 122],
+               "anchorBeforeId": null, "anchorAfterId": 7,
+               "undo": { "origPts": [ { "id": 1, "lat": 49.03, "lon": 4.03 } ],
+                         "firstNo": 1, "absorbedFp": [] } } ]
 }
 ```
 
@@ -248,6 +255,15 @@ effectifs sont archivés.
   front, `utils/auditRanges.ts`) — et c'est la plage **réellement corrigée** que porte l'undo
   (`origPts`, `firstNo`, ancres gauche/droite), pas l'emprise. Pour une suppression, cette plage
   est l'**intérieur** des deux curseurs : les curseurs eux-mêmes restent dans la trace.
+- `edits` porte les **éditions manuelles de la trace**, dans l'ordre d'application :
+  `kind` (`start` / `end` / `portion`), `segments` (profil `car` / `bike` / `manual`, bornes et
+  points internes à **ids stables**, compteur de ré-routages), `insertedIds` (tous les points
+  insérés) et `undo` (points remplacés, rang et faux positifs absorbés). `anchorBeforeId` /
+  `anchorAfterId` mémorisent les ancres conservées de part et d'autre du bloc : elles permettent
+  de restaurer ou de supprimer l'édition même lorsqu'elle n'est pas la dernière. Le champ est
+  **absent des archives antérieures** (`serde(default)` → liste vide) et la **version du format
+  reste 1**. Les points insérés par un routage portent l'**altitude ORS** (troisième coordonnée
+  demandée à ORS) ; les points manuels portent une altitude interpolée.
 - Les **paramètres du détecteur** voyagent avec l'archive : aperçus et éléments de rendu de la
   carte sont reconstruits à l'identique.
 

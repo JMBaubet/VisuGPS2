@@ -253,7 +253,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            // 93 commandes : voir COMMANDS.md pour le catalogue complet
+            // 98 commandes : voir COMMANDS.md pour le catalogue complet
             exit_app, get_displays, open_second_window, close_second_window,
             gestionMode::*, settings::*, import_gpx::*, gpx_audit::commands::*,
             gpx_multiride::commands::*, gpx_communes::commands::*,
@@ -362,6 +362,7 @@ src/
 │   ├── mapStyles.ts            # Catalogue des styles de carte (identifiant → URL Mapbox)
 │   ├── mapTheme.ts             # Charte des cartes : palette, sélection, cadrage 80 %, relief 3D
 │   ├── altitudeProfile.ts      # Profils d'altitude bruts/lissés et polylignes des sparklines
+│   ├── auditEdit.ts            # Charges utiles de l'éditeur de trace (déports, portion)
 │   ├── altimetrieCategories.ts # Catégories et couleurs de pente
 │   ├── altimetrieClimbs.ts     # Contraintes de bornes, segments minimaux, projections
 │   ├── altimetrieDiagnostics.ts # Diagnostic de cohérence des paramètres
@@ -411,8 +412,10 @@ src/
 │   ├── Audit/        # Composants de la vue d'audit GPX
 │   │   ├── AuditToolbar.vue       # Barre d'outils (retour, titre, progression, paramètres)
 │   │   ├── AuditProgressChip.vue  # Indicateur de progression de l'audit (anomalies traitées / total)
-│   │   ├── AuditFindingsPanel.vue # Panneau latéral — liste des anomalies (sélection)
+│   │   ├── AuditFindingsPanel.vue # Panneau latéral — anomalies et modifications, pied de l'éditeur
 │   │   ├── AuditActionPanel.vue   # Panneau d'action — routage automatique + actions secondaires
+│   │   ├── AuditEditPanel.vue     # Panneau de l'éditeur de trace (déports, portion)
+│   │   ├── AuditEditSegmentMenu.vue # Menu d'un segment édité (Voiture/Vélo/Manuel)
 │   │   ├── AuditMap.vue           # Carte Mapbox GL (3ᵉ instance) — trace, findings, aperçus
 │   │   ├── auditMapFeatures.ts    # Construction des features GeoJSON de la carte
 │   │   ├── auditMapLayers.ts      # Déclaration et style des couches Mapbox
@@ -470,7 +473,7 @@ src-tauri/
 │   ├── gestionMode.rs    # Gestion des modes d'exécution
 │   ├── settings.rs       # Système de paramètres de configuration
 │   ├── import_gpx.rs     # Import de fichiers GPX
-│   ├── gpx_audit/        # Module Audit GPX (15 fichiers + tests)
+│   ├── gpx_audit/        # Module Audit GPX (16 fichiers + tests)
 │   ├── gpx_multiride/    # Module Multiride (12 fichiers + tests)
 │   ├── gpx_communes/     # Module Communes (8 fichiers + tests)
 │   ├── gpx_altimetrie/   # Module Altimétrie (6 fichiers + tests)
@@ -493,13 +496,13 @@ src-tauri/
 - `gestionMode.rs` : CRUD des modes d'exécution, lecture/écriture du `.env`, fichier `ModeExe.toml`
 - `settings.rs` : Lecture/écriture des paramètres TOML, chiffrement des secrets (AES-256-GCM)
 - `import_gpx.rs` : Parsing GPX, calcul de stats (Haversine), détection d'éditeur, registre de traces
-- `gpx_audit/` : Module Audit GPX (détection AR/RP, moteur de correction, archive d'audit, réécriture GPX) — 15 fichiers : `types.rs`, `geometry.rs`, `consolidation.rs`, `ar.rs`, `rp.rs`, `anchor.rs`, `corrections.rs`, `migration.rs`, `export.rs`, `archive.rs`, `overlay.rs`, `preview.rs`, `routing.rs`, `pipeline.rs`, `commands.rs`. Détails au § « Audit GPX » ci-dessous.
+- `gpx_audit/` : Module Audit GPX (détection AR/RP, moteur de correction, archive d'audit, réécriture GPX) — 16 fichiers : `types.rs`, `geometry.rs`, `consolidation.rs`, `ar.rs`, `rp.rs`, `anchor.rs`, `corrections.rs`, `edit.rs`, `migration.rs`, `export.rs`, `archive.rs`, `overlay.rs`, `preview.rs`, `routing.rs`, `pipeline.rs`, `commands.rs`. Détails au § « Audit GPX » ci-dessous.
 - `gpx_multiride/` : Module Multiride (détection des portions répétées, ajustements, fichier de description) — 12 fichiers : `types.rs`, `projection.rs`, `resample.rs`, `runs.rs`, `direction.rs`, `segments.rs`, `adjustments.rs`, `editing.rs`, `file.rs`, `detection.rs`, `commands.rs`, plus `tests/`. Détails au § « Passage multiples » ci-dessous.
 - `gpx_communes/` : Module Communes (détection par hermes, lissage client, écriture de la description) — 8 fichiers : `types.rs`, `hermes.rs`, `geometry.rs`, `osm.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. `osm`/`pipeline` ne servent plus qu'au moteur Overpass historique, dormant. Détails au § « Détection des communes » ci-dessous.
 - `gpx_altimetrie/` : Module Altimétrie (profil, segments de pente, montées) — 6 fichiers : `types.rs`, `params.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Altimétrie » ci-dessous.
 - `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails) — `types.rs`, `geometry.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
 - `osm/` : Gestion partagée des données OSM — `types.rs`, `params.rs`, `inventory.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au même §.
-- `trace_info.rs` : Agrégation **en lecture seule** (`get_trace_info`) pour le volet Info de la carte — compteurs d'audit AR, segments Multiride, montées Altimétrie avec profil sous-échantillonné, communes distinctes. Aucun fichier n'est écrit ; chaque bloc est `None` si son artefact manque.
+- `trace_info.rs` : Agrégation **en lecture seule** (`get_trace_info`) pour le volet Info de la carte — compteurs d'audit (AR, RP et modifications manuelles), segments Multiride, montées Altimétrie avec profil sous-échantillonné, communes distinctes. Aucun fichier n'est écrit ; chaque bloc est `None` si son artefact manque.
 
 **Capacités Tauri** :
 - `default.json` : Permissions appliquées aux fenêtres `main` et `screen-bis`
@@ -911,7 +914,7 @@ L'application permet d'importer des fichiers GPX provenant de plateformes comme 
      - `mdi-repeat` : `pending` → **jaune**, forcée visible (barrière 2) ; `validated` → verte **seulement si `multiride_complete` est vrai**, jaune si des segments restent à examiner ; `none` → **blanche** au survol, le clic affiche le message bleu « Aucun passage multiple détecté sur cette trace. » ; `null` → **absente**, la détection n'a jamais été jouée.
      - `mdi-terrain` : trace non nettoyée → grise, le clic affiche « L'altimétrie n'est disponible qu'après le nettoyage de la trace. » ; trace propre sans sauvegarde utilisateur → **jaune, forcée visible** (validation à mener) ; `altimetrie_validated` → **verte**, au survol ; **blanche** si l'analyse validée ne contient aucune montée (`altimetrie_climb_count = 0`). Le clic ouvre `/altimetrie`.
      - `mdi-city` : cinq états — grise (trace non nettoyée, le clic explique la condition d'accès), jaune (traitement de ce circuit), orange (en attente), verte (détection faite, consultation) et rouge (à lancer) ; seuls le rouge et le vert sont actionnables.
-     **Volet Info** : à l'ouverture, `Circuit` appelle `useCircuitInfo().load(traceId)` → commande `get_trace_info`, qui agrège les artefacts sans transférer les archives complètes (profil réduit à ~120 points). Une ligne par catégorie, avec la date à droite : **aller-retours** puis **rond-points** (libellé rouge / jaune / vert selon l'avancement, compteurs traités en vert et non traités en rouge, date de l'archive sur la ligne des rond-points), **passages multiples** (libellé de la couleur de l'icône, compteurs colorés, date ; **ligne absente** si aucune description de détection n'existe, « Aucune détection » restant affiché quand la détection a été jouée sans portion répétée), **montées** (total global et nombre de fusionnées ; **toute la ligne passe en jaune** tant que l'analyse n'est pas validée, avec « Attente de validation » ; elle reprend sa couleur normale et affiche la date une fois validée). Le **profil d'altitude** n'est affiché que si des montées existent ; les **communes** viennent en dessous. Le **bloc d'audit est omis** pour une trace propre qui n'a jamais eu d'archive (trace `clean` d'origine, `audit.json` absent) : le repli « Audit : Aucune archive » n'apparaît que sur une trace encore à auditer. En **mode debug** (`appStore.isDebug`), l'identifiant de la trace est ajouté en pied avec une icône de copie dans le presse-papiers.
+     **Volet Info** : à l'ouverture, `Circuit` appelle `useCircuitInfo().load(traceId)` → commande `get_trace_info`, qui agrège les artefacts sans transférer les archives complètes (profil réduit à ~120 points). Une ligne par catégorie, avec la date à droite : **aller-retours** puis **rond-points** (libellé rouge / jaune / vert selon l'avancement, compteurs traités en vert et non traités en rouge, date de l'archive sur la ligne des rond-points), **modifications manuelles** (icône crayon violette, résumé « N départs · N arrivées · N reroutages » ou « Aucune », hors compteurs AR/RP), **passages multiples** (libellé de la couleur de l'icône, compteurs colorés, date ; **ligne absente** si aucune description de détection n'existe, « Aucune détection » restant affiché quand la détection a été jouée sans portion répétée), **montées** (total global et nombre de fusionnées ; **toute la ligne passe en jaune** tant que l'analyse n'est pas validée, avec « Attente de validation » ; elle reprend sa couleur normale et affiche la date une fois validée). Le **profil d'altitude** n'est affiché que si des montées existent ; les **communes** viennent en dessous. Le **bloc d'audit est omis** pour une trace propre qui n'a jamais eu d'archive (trace `clean` d'origine, `audit.json` absent) : le repli « Audit : Aucune archive » n'apparaît que sur une trace encore à auditer. En **mode debug** (`appStore.isDebug`), l'identifiant de la trace est ajouté en pied avec une icône de copie dans le presse-papiers.
      Les autres boutons de la ligne de titre (Groupes, Météo) restent à câbler.
 
 5. **Carte Mapbox** (`src/components/Accueil/Map.vue`) :
@@ -1049,7 +1052,7 @@ au pixel.
 
 ### Architecture
 
-1. **Module backend** (`src-tauri/src/gpx_audit/`) — 15 fichiers :
+1. **Module backend** (`src-tauri/src/gpx_audit/`) — 16 fichiers :
 
    | Fichier | Rôle |
    |---|---|
@@ -1061,13 +1064,14 @@ au pixel.
    | `anchor.rs` | Ancres d'accès d'une boucle RP (`rpAnchorIndices`, ANALYSE §13) — calcul dérivé et lazy. |
    | `pipeline.rs` | Orchestration de la détection : chargement GPX → consolidation → géométrie → AR → RP → fusion et renumérotation des findings (pendant de `runAudit()`). |
    | `corrections.rs` | Moteur de correction : `sync_indexes`, `apply_delete`, `apply_route`, `mark_fp` / `unmark_fp`, `undo_correction`, garde d'imbrication, absorption des faux positifs (CORRECTIONS §3 à §9). |
+   | `edit.rs` | **Éditions manuelles de la trace** : `apply_edit` (déport du départ/arrivée, portion), `reroute_segment` (profil ORS ou ligne brisée manuelle), `undo_edit`, `remove_edit` — plages, ids stables, ancres conservées, absorption des faux positifs, réalignement des findings. |
    | `preview.rs` | Aperçu **prospectif** d'une suppression : points conservés (bleu) / supprimés (gris), tronçons bleus des conservés, tracé gris et vecteur jaune de la plage supprimée. Les curseurs restent dans la trace ; la plage n'est bornée qu'à la trace. Recalculé à chaque pas de point. |
    | `overlay.rs` | Éléments de rendu : étiquettes des points et ancres de routage (IHM §5.1 / §5.4) — calculs métriques côté Rust, création des marqueurs côté front. |
    | `routing.rs` | Contrat d'échange avec OpenRouteService, partie algorithmique : test d'identité des deux tracés (longueurs à 2 %, Hausdorff ≤ 15 m). Le réseau vit côté front (`useAuditOrs.ts`). |
    | `export.rs` | Réécriture du GPX après audit (CORRECTIONS §5.4, IHM §20) : la trace de travail est écrite **telle quelle** (invariant C10), l'entête du source n'est pas reconstruite. |
    | `migration.rs` | **D1** (registre pré-audit ignoré) et **D2c** (purge des `cleaning.*.json` hérités) — câblés depuis `import_gpx.rs` (`load_registry` / `get_mode_dir`). |
    | `archive.rs` | **Archive d'audit** persistée (`traces/{trace_id}/audit.json`) : `AuditArchive`, `archive_path`, `build_archive`, `save_archive` (écriture atomique) et `load_archive` (lecture **tolérante** : archive absente, illisible, d'une version inconnue ou d'une autre trace → `None`). |
-   | `commands.rs` | Les **12 commandes Tauri** publiques + leurs implémentations testables sans `AppHandle`. |
+   | `commands.rs` | Les **16 commandes Tauri** publiques + leurs implémentations testables sans `AppHandle`. |
 
 2. **Store Frontend** (`src/stores/audit.ts`) — Pattern Setup Store, état **archivé** au fil des actions :
    - Types miroir des structs Rust (`AuditParams`, `AuditPoint`, `Finding`, `FindingKind`, `FindingStatus`, `AuditState`, `AuditDetectionResult`, `AuditArchive`, `DeletePreview`, `FindingOverlay`).
@@ -1081,13 +1085,15 @@ au pixel.
    - Garde-fou : sans `traceId` en query, retour à l'accueil avec notification.
    - `onBeforeRouteLeave` : en consultation, sortie **silencieuse** ; sinon **confirmation** si un travail existe (`pendingCount > 0` ou au moins un traitement), avec deux messages — anomalies encore à traiter, ou fichier GPX corrigé non créé alors que tout est traité. Puis `auditStore.reset()` (décision 9).
 
-4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue` (carte encadrée par anomalie, sparkline altimétrique **brute** de la trace de travail avec la plage de l'anomalie dans sa couleur d'état ; la synthèse en bas du panneau a été retirée), `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les poignées de la carte), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
+4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue` (cartes encadrées par anomalie et par modification, sparkline altimétrique **brute** de la trace de travail avec la plage dans la couleur d'état ; pied avec les boutons de déport et de portion, l'annulation de la dernière modification ; la synthèse a été retirée), `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les poignées de la carte), `AuditEditPanel.vue` (panneau de l'éditeur de trace), `AuditEditSegmentMenu.vue` (Voiture/Vélo/Manuel, validation du tracé manuel), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
 
-   **Panneau de routage automatique** : dès qu'une anomalie `pending` est sélectionnée, le panneau s'ouvre sur le **routage** — les ancres verte (début) et rouge (fin) sont posées et la requête ORS part. Elle est relancée à chaque déplacement d'ancre sur un nouveau point (anti-rebond 300 ms) ; `requestRoutes` **remplace** la requête en vol (compteur de génération, annulation silencieuse), et l'aperçu est vidé pendant le calcul. Tracés identiques → un seul tracé **violet** à la largeur de la trace sur liseré blanc et bouton « Appliquer le routage » ; différents → voiture (violet clair, plus large) **sous** le vélo (violet foncé), le profil coché portant le liseré blanc, radios + « Appliquer ». Un séparateur ferme la section avec **Faux positif**, **Suppression de points** (comportement actuel, refonte ultérieure) et **Annuler**. Les aperçus sont empilés **au-dessus** des traits d'anomalie ; le recadrage sur l'union a lieu une seule fois par anomalie, pas à chaque déplacement d'ancre.
+   **Panneau de routage automatique** : dès qu'une anomalie `pending` est sélectionnée, le panneau s'ouvre sur le **routage** — les ancres verte (début) et rouge (fin) sont posées et la requête ORS part. Elle est relancée à chaque déplacement d'ancre sur un nouveau point (anti-rebond 300 ms) ; `requestRoutes` **remplace** la requête en vol (compteur de génération, annulation silencieuse), et l'aperçu est vidé pendant le calcul. Tracés identiques → un seul tracé **violet** à la largeur de la trace sur liseré blanc et bouton « Appliquer le routage » ; différents → voiture (violet clair, plus large) **sous** le vélo (violet foncé), le profil coché portant le liseré blanc, radios + « Appliquer ». Un séparateur ferme la section avec **Faux positif**, **Suppression de points** et **Fermer**. Les aperçus sont empilés **au-dessus** des traits d'anomalie ; le recadrage sur l'union a lieu une seule fois par anomalie, pas à chaque déplacement d'ancre.
+
+   **Éditeur de trace** (`AuditEditPanel.vue`, `AuditEditSegmentMenu.vue`) : trois modes ouverts depuis le pied de `AuditFindingsPanel` — `start`, `end`, `portion` —, portés par le store (`editorMode`, `editorNodes`, `editorProfiles`, `editorCoords`, `editorStatus`). Déport : ancre de reprise/sortie accrochée à la trace, puis points libres ; si plusieurs passages sont proches, `editorAnchorCandidates` regroupe les index consécutifs et affiche des **étiquettes numérotées cliquables**. Portion : début sur la trace, points intermédiaires libres, fermeture par un clic sur la trace. Chaque segment est routé par `useAuditOrs` (un calcul à la fois) ou manuel ; les extrémités libres sont aimantées par `snapPoint` (commande `hermes_ors_snap`, repli HeiGIT), et l'altitude ORS (troisième coordonnée) est conservée jusqu'aux points insérés. « Terminer » construit la charge utile (`utils/auditEdit.ts`) et appelle `audit_apply_edit`. Après application, un clic sur un segment sélectionne `selectedEditSegment` et ouvre le menu (`audit_reroute_segment`) ; un segment manuel expose des poignées : **sommets déplaçables** et **point médian par sous-segment** (dépôt = nouveau sommet, subdivision récursive). La sélection cadre la modification ou le segment à **80 %** (`framePadding`, réserve du menu) ; l'ouverture d'un déport cadre la carte sur l'extrémité à **~2 km**. `audit_remove_edit` supprime une édition (restauration par ancres conservées), `audit_undo_edit` défait la dernière. `pruneEdits` élague les segments dont un point a disparu après une correction.
 
 5. **Composable réseau** (`src/composables/useAuditOrs.ts`) : requêtes OpenRouteService (profils voiture et vélo, deux clés en bascule automatique sur quota épuisé — `Systeme.Key.openRouteServiceClePrimaire` / `Systeme.Key.openRouteServiceCleSecondaire`, chiffrées en AES-256-GCM). Chaque appel remplace le précédent ; un résultat périmé est ignoré sans notification.
 
-6. **Carte** (`AuditMap.vue`) : 3ᵉ instance Mapbox GL, **distincte** de `Accueil/Map.vue` et de `Edition/EditionMap.vue`. Elle affiche la trace de travail (indigo), les zones d'anomalie (teal sans liseré hors sélection, couleur d'état épaissie et liserée pour la sélection), les aperçus (points restylés, tracé gris des points supprimés, vecteur jaune, routage violet) et les **poignées draggables** de suppression et de routage — pins vert/rouge partagés avec Multiride et Altimétrie. Chaque vue monte et détruit sa propre instance (`onUnmounted` → `map.remove()`).
+6. **Carte** (`AuditMap.vue`) : 3ᵉ instance Mapbox GL, **distincte** de `Accueil/Map.vue` et de `Edition/EditionMap.vue`. Elle affiche la trace de travail (indigo), les zones d'anomalie (teal sans liseré hors sélection, couleur d'état épaissie et liserée pour la sélection), les aperçus (points restylés, tracé gris des points supprimés, vecteur jaune, routage violet) et les **poignées draggables** de suppression et de routage — pins vert/rouge partagés avec Multiride et Altimétrie. Elle porte en plus les segments d'édition (une famille de couches par nature : départ, portions, arrivée — largeurs décroissantes 10/8/6 px, départ dessous pour rester visible), les pins des extrémités (vert/rouge, darken-3 si déportées), les poignées médianes et les sommets des tracés manuels, les étiquettes numérotées des ancres candidates et l'aperçu du chemin en cours d'édition. Chaque vue monte et détruit sa propre instance (`onUnmounted` → `map.remove()`).
 
 ### Migration et purge (D1 / D2c)
 
@@ -1113,14 +1119,18 @@ au pixel.
 | `audit_delete_preview(points, finding, start, end, close_m)` | Aperçu **prospectif** d'une suppression — la trace de travail n'est pas modifiée. |
 | `audit_routes_identical(car, car_distance, bike, bike_distance)` | Test d'identité des deux tracés ORS (2 %, Hausdorff ≤ 15 m dans les deux sens). |
 | `audit_apply_delete(trace_id, …, ds, de, next_point_id)` | Applique la suppression `[ds, de]`, resynchronise les index, absorbe les faux positifs imbriqués, enregistre l'undo. |
-| `audit_apply_route(trace_id, …, coords, profile, next_point_id)` | Remplace le segment par le tracé OpenRouteService (profil `car` / `bike`). |
+| `audit_apply_route(trace_id, …, coords, profile, next_point_id)` | Remplace le segment par le tracé OpenRouteService (profil `car` / `bike`) ; `coords` est un `RoutePoint[]` qui porte l'altitude ORS. |
 | `audit_mark_fp(findings, finding_id)` / `audit_unmark_fp(findings, finding_id)` | Marque / démarque une anomalie en faux positif. |
 | `audit_undo_correction(trace_id, points, findings, finding_id)` | Annule la correction d'une anomalie (restaure les points, retire les points insérés, réintègre les faux positifs absorbés). |
 | `audit_validate(trace_id, points, findings)` | **Point de non-retour.** Refuse tant qu'un finding est `pending`. Réécrit le GPX (backup `.orig` une seule fois), régénère geojson/stats/hash et pose `audit_status = "clean"` **et** `audit_archived = true`. Écrit le GPX **avant** `traces.json`. |
-| `audit_save_state(trace_id, params, total_distance_m, points, findings, validated)` | Écrit l'**archive d'audit** (`audit.json`, écriture atomique) et retourne son horodatage. Appelée après la détection puis après **chaque** traitement ; `validated = true` après une validation réussie. Jamais appelée par les aperçus. |
+| `audit_apply_edit(trace_id, points, findings, edits, payload)` | Applique une édition de trace (déport du départ/arrivée ou portion) : remplace la plage, insère le bloc aux ids stables, crée le `TraceEdit` (segments, ancres, undo), refuse un recouvrement d'anomalie à traiter et absorbe les faux positifs recouverts. Retourne `{ points, findings, edits }`. |
+| `audit_reroute_segment(trace_id, points, findings, edits, edit_id, segment_index, profile, coords)` | Remplace les points internes d'un segment : ORS (voiture/vélo, avec altitude) ou ligne brisée manuelle (sommets). Met à jour le profil, les ids insérés et le compteur de ré-routages (ORS uniquement). |
+| `audit_undo_edit(trace_id, points, findings, edits)` | Défait la dernière édition : retire ses points insérés, restaure les points remplacés à hauteur de ses ancres, restitue les faux positifs absorbés. |
+| `audit_remove_edit(trace_id, points, findings, edits, edit_id)` | Supprime une édition appliquée, même non dernière : restauration par ancres conservées ; refusée si une autre édition s'appuie sur ses points. |
+| `audit_save_state(trace_id, params, total_distance_m, points, findings, edits, validated)` | Écrit l'**archive d'audit** (`audit.json`, écriture atomique) et retourne son horodatage. Appelée après la détection puis après **chaque** traitement ou édition ; `validated = true` après une validation réussie. Jamais appelée par les aperçus. |
 | `audit_load_archive(trace_id)` | Relit l'archive d'une trace (`None` si absente, illisible, d'une version inconnue ou d'une autre trace) — reprise d'une session interrompue et consultation d'un audit appliqué. |
 
-> Référence complète des **93 commandes** Tauri dans [COMMANDS.md](./COMMANDS.md).
+> Référence complète des **98 commandes** Tauri dans [COMMANDS.md](./COMMANDS.md).
 
 ### Paramètres (`Audit.*`)
 
@@ -2044,7 +2054,7 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 | `get_keyframes` | Charge les keyframes persistés d'une trace pour un ratio (`None` si absent). |
 | `delete_keyframes` | Supprime le fichier keyframes d'un ratio (tolérant si absent). |
 
-> Référence complète des 93 commandes Tauri dans [COMMANDS.md](./COMMANDS.md).
+> Référence complète des 98 commandes Tauri dans [COMMANDS.md](./COMMANDS.md).
 
 ---
 
