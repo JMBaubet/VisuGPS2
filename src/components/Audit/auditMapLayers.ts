@@ -13,9 +13,10 @@
 // en teal.
 //
 // Ordre d'empilement (bas → haut) :
-//   routage appliqué, trace de travail, bornes Départ/Arrivée, traits des
-//   anomalies, aperçu de suppression, points des anomalies, aperçu de routage
-//   (liseré, voiture, vélo), traits de liaison.
+//   ancienne route des routages, halos des faux positifs, trace de travail,
+//   routage appliqué, bornes Départ/Arrivée, traits des anomalies, aperçu de
+//   suppression, points des anomalies, aperçu de routage (liseré, voiture,
+//   vélo), traits de liaison.
 //
 // Les cinq registres remplacent les `layerGroup` du HTML de référence ; le
 // contrat de `remove()` (retirer le layer **avant** la source, sinon Mapbox
@@ -49,6 +50,10 @@ export const AUDIT_COLORS = {
   warn: '#dd3327',
   ctx: '#3ecf8e',
   fp: '#6ea8ff',
+  /** Faux positif sur la carte : gris, comme la trace de fond. */
+  fpGrey: '#9E9E9E',
+  /** Ancienne route d'une correction par routage — gris, sous la trace. */
+  oldRoute: '#9E9E9E',
   orig: '#8a919c',
   /** Routage appliqué (anomalie corrigée) — vert de validation. */
   applied: MAP_COLORS.validated,
@@ -79,6 +84,8 @@ export const AUDIT_MAP_ZOOM = 6
 
 /** Identifiants des couches, dans l'ordre d'empilement (bas → haut). */
 export const LAYER_IDS = {
+  origRoute: 'lyr-orig-route',
+  fpHalos: 'lyr-fp-halos',
   applied: 'lyr-applied',
   trace: 'lyr-trace',
   traceEnds: 'lyr-trace-ends',
@@ -223,7 +230,42 @@ export function initAuditLayers(
 ): void {
   const clickHandler = bindHandlers ? showPopupAt : undefined
 
-  // 1. Trace de base — indigo de la charte, sans liseré.
+  // 1. Ancienne route d'une correction par routage — gris épais, **sous** la
+  // trace : le tracé d'origine reste lisible là où il diverge du nouveau, et
+  // cliquable (popup du résumé de l'anomalie corrigée).
+  regs.applied.add(
+    LAYER_IDS.origRoute,
+    emptyFC(),
+    {
+      type: 'line',
+      paint: {
+        'line-color': AUDIT_COLORS.oldRoute,
+        'line-width': 10,
+        'line-opacity': 0.85,
+      },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    },
+    clickHandler,
+  )
+
+  // 2. Halos des faux positifs — gris, **plus larges que la trace** et dessous :
+  // la trace reste visible au centre, le halo montre l'emprise détectée.
+  regs.anomaly.add(
+    LAYER_IDS.fpHalos,
+    emptyFC(),
+    {
+      type: 'line',
+      paint: {
+        'line-color': AUDIT_COLORS.fpGrey,
+        'line-width': ['get', 'width'],
+        'line-opacity': 0.8,
+      },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    },
+    clickHandler,
+  )
+
+  // 3. Trace de base — indigo de la charte, sans liseré.
   regs.trace.add(LAYER_IDS.trace, emptyFC(), {
     type: 'line',
     paint: {
@@ -234,7 +276,7 @@ export function initAuditLayers(
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
 
-  // 2. Routage appliqué — **au-dessus de la trace** : le tracé corrigé suit la
+  // 4. Routage appliqué — **au-dessus de la trace** : le tracé corrigé suit la
   // trace de travail, il doit la recouvrir pour rester visible.
   regs.applied.add(
     LAYER_IDS.applied,

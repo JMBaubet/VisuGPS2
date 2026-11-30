@@ -20,6 +20,7 @@
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useAuditStore, type Finding, type LatLon } from '../../stores/audit'
 import { useUiStore } from '../../stores/ui'
+import { useAppStore } from '../../stores/app'
 import { useAuditOrs, type OrsProfile } from '../../composables/useAuditOrs'
 import { AUDIT_COLORS } from './auditMapLayers'
 import {
@@ -40,6 +41,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const auditStore = useAuditStore()
 const ui = useUiStore()
+const appStore = useAppStore()
 const ors = useAuditOrs()
 
 type PanelView = 'route' | 'delSel' | 'fpMode' | 'undoMode'
@@ -107,35 +109,6 @@ const delRange = computed<[number, number]>(
 const deleteBlocked = computed(
   () => delRange.value[1] - delRange.value[0] < 2,
 )
-
-/** Titre : « label · pts s → e » (à traiter) ou label seul (corrigée). */
-const title = computed(() => {
-  const f = props.finding
-  const part = f.parts[0]
-  if (f.status === 'corrected' || !part) return f.label
-  return `${f.label} · pts ${part.s + 1} → ${part.e + 1}`
-})
-
-/**
- * Note d'aide de la vue de suppression.
- *
- * Les deux curseurs sont conservés : quelle que soit l'anomalie, la plage
- * supprimée est l'intérieur de la plage réglée.
- */
-const deleteNote = computed(() =>
-  "Les poignées de début (verte) et de fin (rouge) sont conservées dans la trace : seuls les points entre elles seront supprimés. Les points bleus restent, les points gris disparaissent, le tracé gris suit la partie supprimée et le vecteur jaune la relie de bout en bout. Elles peuvent déborder l'emprise, jusqu'aux anomalies voisines sans les mordre.",
-)
-
-/** Note de la vue d'annulation, selon le type de correction. */
-const undoNote = computed(() => {
-  const kind =
-    props.finding.correction === 'delete'
-      ? 'points supprimés'
-      : props.finding.correction === 'route-car'
-        ? 'routage voiture'
-        : 'routage vélo'
-  return `Anomalie corrigée (${kind}). L'annulation restaure les points d'origine et remet le statut à « À traiter ».`
-})
 
 // ─── Cycle de vue ─────────────────────────────────────────────────────
 
@@ -458,13 +431,6 @@ function formatOrsDuration(seconds: number): string {
   return `${(seconds / 3600).toFixed(1).replace('.', ',')} h`
 }
 
-/** Note de la vue de choix lorsque les deux tracés sont identiques (§7.3). */
-const identicalNote = computed(() => {
-  const preview = routePreview.value
-  if (!preview?.identical || !preview.car) return ''
-  return `Tracé unique — voiture et vélo de route identiques (${formatKm(preview.car.distance)}).`
-})
-
 /** Relance manuelle après un échec. */
 function retry(): void {
   void runRequest()
@@ -509,8 +475,25 @@ async function applyRoute(): Promise<void> {
 
 <template>
   <v-card class="audit-action-panel" variant="elevated" elevation="8">
-    <v-card-title class="d-flex justify-space-between align-center text-body-2">
-      <span>{{ title }}</span>
+    <!-- En-tête compact : les bornes et la fermeture sur une seule ligne. -->
+    <div class="audit-action-panel__header">
+      <template v-if="!readonly && currentView === 'route'">
+        <v-chip size="small" color="success" variant="tonal" label>
+          Début · pt {{ routeRange[0] + 1 }}
+        </v-chip>
+        <v-chip size="small" color="error" variant="tonal" label>
+          Fin · pt {{ routeRange[1] + 1 }}
+        </v-chip>
+      </template>
+      <template v-else-if="currentView === 'delSel'">
+        <v-chip size="small" color="success" variant="tonal" label>
+          Début · pt {{ delRange[0] + 1 }}
+        </v-chip>
+        <v-chip size="small" color="error" variant="tonal" label>
+          Fin · pt {{ delRange[1] + 1 }}
+        </v-chip>
+      </template>
+      <v-spacer />
       <v-btn
         icon="mdi-close"
         size="small"
@@ -518,7 +501,16 @@ async function applyRoute(): Promise<void> {
         title="Fermer"
         @click="emit('close')"
       />
-    </v-card-title>
+    </div>
+
+    <!-- Résumé de détection : information de diagnostic, mode debug seulement,
+         sous les bornes. -->
+    <div
+      v-if="appStore.isDebug && finding.summary"
+      class="audit-action-panel__summary text-caption"
+    >
+      {{ finding.summary }}
+    </div>
 
     <!-- Vue routage — vue principale d'une anomalie à traiter -->
     <v-card-text v-if="currentView === 'route'">
@@ -527,14 +519,6 @@ async function applyRoute(): Promise<void> {
       </p>
 
       <template v-else>
-        <div class="d-flex flex-wrap ga-2 mb-2">
-          <v-chip size="small" color="success" variant="tonal" label>
-            Début · pt {{ routeRange[0] + 1 }}
-          </v-chip>
-          <v-chip size="small" color="error" variant="tonal" label>
-            Fin · pt {{ routeRange[1] + 1 }}
-          </v-chip>
-        </div>
         <p class="text-caption text-medium-emphasis mb-3">
           Déplacez les poignées <b class="text-success">verte</b> (début) et
           <b class="text-error">rouge</b> (fin) : l'itinéraire est recalculé
@@ -560,20 +544,12 @@ async function applyRoute(): Promise<void> {
         </v-alert>
 
         <template v-else-if="routePreview">
-          <v-alert
-            v-if="routePreview.identical"
-            density="compact"
-            variant="tonal"
-            type="info"
-            class="mb-2"
-          >
-            {{ identicalNote }}
-          </v-alert>
-
           <v-btn
             v-if="routePreview.identical"
             block
-            color="success"
+            variant="text"
+            color="#9C27B0"
+            prepend-icon="mdi-car"
             @click="applyRoute"
           >
             Appliquer le routage
@@ -630,63 +606,87 @@ async function applyRoute(): Promise<void> {
         >
           Suppression de points
         </v-btn>
-        <v-btn block variant="text" @click="emit('close')">Annuler</v-btn>
+        <v-btn block variant="text" prepend-icon="mdi-close" @click="emit('close')">
+          Fermer
+        </v-btn>
       </v-card-actions>
     </template>
 
     <!-- Vue suppression -->
     <v-card-text v-if="currentView === 'delSel'">
-      <v-alert density="compact" variant="tonal" type="warning" class="mb-4">
-        {{ deleteNote }}
-      </v-alert>
-
-      <div class="d-flex flex-wrap ga-2 mb-2">
-        <v-chip size="small" color="success" variant="tonal" label>
-          Début · pt {{ delRange[0] + 1 }}
-        </v-chip>
-        <v-chip size="small" color="error" variant="tonal" label>
-          Fin · pt {{ delRange[1] + 1 }}
-        </v-chip>
-      </div>
       <p class="text-caption text-medium-emphasis mb-0">
         Déplacez la poignée <b class="text-success">verte</b> (début) ou
-        <b class="text-error">rouge</b> (fin) sur la carte.
+        <b class="text-error">rouge</b> (fin) sur la carte. Seuls les points
+        entre elles seront supprimés.
       </p>
 
-      <v-row class="mt-3">
-        <v-col>
-          <v-btn block color="error" :disabled="deleteBlocked" @click="doDelete">
-            Supprimer
-          </v-btn>
-        </v-col>
-        <v-col>
-          <v-btn block variant="text" @click="cancelDelSel">Annuler</v-btn>
-        </v-col>
-      </v-row>
+      <v-btn
+        block
+        variant="text"
+        color="error"
+        prepend-icon="mdi-map-marker-path"
+        class="mt-3"
+        :disabled="deleteBlocked"
+        @click="doDelete"
+      >
+        Supprimer
+      </v-btn>
+      <v-btn block variant="text" prepend-icon="mdi-close" @click="cancelDelSel">
+        Annuler
+      </v-btn>
     </v-card-text>
 
     <!-- Vue faux positif -->
     <v-card-text v-if="currentView === 'fpMode'">
       <p class="text-body-2 mb-3">
-        Cette anomalie est marquée <b>faux positif</b> : elle sera laissée telle
-        quelle dans le GPX généré.
+        Cette anomalie a été corrigée.<br />
+        L'annulation rétablit les points d'origine et remet l'anomalie
+        « À traiter ».
       </p>
       <template v-if="readonly">
-        <p class="text-caption">Consultation : les corrections ne peuvent plus être modifiées.</p>
+        <p class="text-caption mb-2">
+          Consultation : les corrections ne peuvent plus être modifiées.
+        </p>
       </template>
-      <v-btn v-else block variant="tonal" prepend-icon="mdi-undo" @click="unmarkFp">
-        Retirer le marqueur
+      <v-btn
+        v-else
+        block
+        variant="text"
+        color="warning"
+        prepend-icon="mdi-undo"
+        @click="unmarkFp"
+      >
+        Annuler la correction
+      </v-btn>
+      <v-btn block variant="text" prepend-icon="mdi-close" @click="emit('close')">
+        Fermer
       </v-btn>
     </v-card-text>
 
     <!-- Vue annulation -->
     <v-card-text v-if="currentView === 'undoMode'">
-      <p class="text-body-2 mb-3">{{ undoNote }}</p>
+      <p class="text-body-2 mb-3">
+        Cette anomalie a été corrigée.<br />
+        L'annulation rétablit les points d'origine et remet l'anomalie
+        « À traiter ».
+      </p>
       <template v-if="readonly">
-        <p class="text-caption">Consultation : les corrections ne peuvent plus être modifiées.</p>
+        <p class="text-caption mb-2">
+          Consultation : les corrections ne peuvent plus être modifiées.
+        </p>
       </template>
-      <v-btn v-else block color="warning" prepend-icon="mdi-undo" @click="undo">
+      <v-btn
+        v-else
+        block
+        variant="text"
+        color="warning"
+        prepend-icon="mdi-undo"
+        @click="undo"
+      >
         Annuler la correction
+      </v-btn>
+      <v-btn block variant="text" prepend-icon="mdi-close" @click="emit('close')">
+        Fermer
       </v-btn>
     </v-card-text>
   </v-card>
@@ -699,6 +699,18 @@ async function applyRoute(): Promise<void> {
   left: 16px;
   width: 320px;
   z-index: 10;
+}
+
+.audit-action-panel__summary {
+  padding: 0 12px 4px;
+}
+
+.audit-action-panel__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 4px;
 }
 
 .route-option {

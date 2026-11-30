@@ -340,7 +340,11 @@ function onHandleDrag(role: 'start' | 'end', marker: mapboxgl.Marker): void {
   const snapped = snapToPoint(
     projectedTrace,
     { x: target.x, y: target.y },
-    { currentIndex: currentPoint - 1 },
+    {
+      currentIndex: currentPoint - 1,
+      // Une poignée glissée revient toujours sur la trace, même loin d'elle.
+      maxDistancePx: Number.POSITIVE_INFINITY,
+    },
   )
   if (snapped === null) return
 
@@ -378,6 +382,14 @@ function endDrag(): void {
   const changed =
     current.startPoint !== passage.pointEntree ||
     current.endPoint !== passage.pointSortie
+
+  // Au relâchement, les poignées sont replacées sur les points retenus :
+  // Mapbox les aurait laissées à la position du pointeur.
+  const start = pointAtNumber(current.startPoint)
+  const end = pointAtNumber(current.endPoint)
+  if (start) startHandle.value?.setLngLat([start.lon, start.lat])
+  if (end) endHandle.value?.setLngLat([end.lon, end.lat])
+
   if (!changed) {
     resetDraft()
     return

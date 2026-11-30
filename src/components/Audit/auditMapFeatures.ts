@@ -11,6 +11,7 @@
 
 import type { AuditPoint, Finding, MapOverlay } from '../../stores/audit'
 import { MAP_COLORS, selectionWidth } from '../../utils/mapTheme'
+import { PIN_COLORS } from '../../utils/mapPins'
 import { AUDIT_COLORS } from './auditMapLayers'
 
 /** Propriétés visuelles et popup portées par une feature. */
@@ -74,10 +75,20 @@ function lineFeature(
 export interface FindingRender {
   /** Traits à publier dans `lyr-anomaly-lines`. */
   lines: GeoJSON.Feature[]
+  /**
+   * Traits des faux positifs : halo gris **plus large que la trace**, publié
+   * dans une couche placée sous elle (la trace reste visible).
+   */
+  fpLines: GeoJSON.Feature[]
   /** Points à publier dans `lyr-anomaly-points`. */
   points: GeoJSON.Feature[]
   /** Tracé de routage appliqué (anomalie corrigée), sinon collection vide. */
   applied: GeoJSON.FeatureCollection
+  /**
+   * Ancienne route d'une correction par routage (points d'origine), gris épais
+   * sous la trace. Collection vide sinon.
+   */
+  origRoute: GeoJSON.FeatureCollection
   /**
    * Coordonnées couvertes par le rendu : le composant en déduit les bornes de
    * centrage (`fitBounds`) sans reconstruire la géométrie.
@@ -120,10 +131,19 @@ export function buildFindingRender(
   points: AuditPoint[],
   overlay: MapOverlay | null,
   selectedId: string | null = null,
+  showSummary = false,
 ): FindingRender {
   const lines: GeoJSON.Feature[] = []
   const out: GeoJSON.Feature[] = []
   const bounds: [number, number][] = []
+  // Le résumé est une information de diagnostic : il n'est publié dans les
+  // popups qu'en mode debug.
+  const summaryRows = showSummary && finding.summary ? [finding.summary] : []
+  /** Ancienne route d'un routage appliqué, gris épais sous la trace. */
+  let origRoute: GeoJSON.FeatureCollection = {
+    type: 'FeatureCollection',
+    features: [],
+  }
 
   // ─── Anomalie corrigée : points d'origine en gris ──────────────────
   if (finding.status === 'corrected') {
@@ -149,10 +169,34 @@ export function buildFindingRender(
         features: [
           lineFeature(coords, {
             popupHtml: popupHtml(finding.label, [
+              ...summaryRows,
               `Tracé de routage appliqué (${kind})`,
               `points insérés : <strong>${coords.length}</strong>`,
             ]),
           }),
+        ],
+      }
+      // Le tracé routé peut sortir des points d'origine : il participe au
+      // cadrage de l'anomalie sélectionnée.
+      bounds.push(...coords)
+    }
+
+    // Tracé d'origine (route remplacée, ou points supprimés) : gris épais sous
+    // la trace. Il porte le résumé de l'anomalie, comme le trait non corrigé —
+    // sans lui, une anomalie corrigée n'aurait plus de trait à cliquer.
+    if (undo && orig.length >= 2) {
+      origRoute = {
+        type: 'FeatureCollection',
+        features: [
+          lineFeature(
+            orig.map((p) => [p.lon, p.lat] as [number, number]),
+            {
+              popupHtml: popupHtml(finding.label, [
+                ...summaryRows,
+                "Tracé d'origine (avant correction)",
+              ]),
+            },
+          ),
         ],
       }
     }
@@ -166,6 +210,7 @@ export function buildFindingRender(
           stroke: '#ffffff',
           strokeWidth: 1.2,
           popupHtml: popupHtml(finding.label, [
+            ...summaryRows,
             `Point d'origine · ex-pt <strong>${(undo?.firstNo ?? 1) + rank}</strong>`,
           ]),
         }),
@@ -178,12 +223,12 @@ export function buildFindingRender(
       const bounds2: Array<{ pt: { lat: number; lon: number } | undefined; color: string; text: string }> = [
         {
           pt: routeUndo?.startPt,
-          color: AUDIT_COLORS.selA,
+          color: PIN_COLORS.start,
           text: 'Point Début de la correction (conservé)',
         },
         {
           pt: routeUndo?.endPt,
-          color: AUDIT_COLORS.selB,
+          color: PIN_COLORS.end,
           text: 'Point Fin de la correction (conservé)',
         },
       ]
@@ -197,6 +242,7 @@ export function buildFindingRender(
             stroke: '#ffffff',
             strokeWidth: 1.2,
             popupHtml: popupHtml(finding.label, [
+              ...summaryRows,
               `${b.text} · lat/lon : <strong>${coordText(b.pt.lat, b.pt.lon)}</strong>`,
             ]),
           }),
@@ -205,14 +251,52 @@ export function buildFindingRender(
       }
     }
 
-    return { lines, points: out, applied, bounds }
+    return { lines, fpLines: [], points: out, applied, origRoute, bounds }
   }
 
   const isFp = finding.status === 'fp'
-  const col = isFp ? AUDIT_COLORS.fp : AUDIT_COLORS.warn
+  // Faux positif : halo gris plus large **sous** la trace ; ses points restent
+  // gris. Les autres anomalies restent au-dessus, en teal / couleur d'état.
+  const col = isFp ? AUDIT_COLORS.fpGrey : AUDIT_COLORS.warn
   const selected = finding.id === selectedId
+  const fpLines: GeoJSON.Feature[] = []
+
+  /** Portion poussée dans `fpLines` (halo) ou `lines` (au-dessus). */
+  function pushSegment(
+    coords: [number, number][],
+    normalWidth: number,
+    fpWidth: number,
+    opacity: number,
+    popup: string,
+  ): void {
+    if (isFp) {
+      fpLines.push(
+        lineFeature(coords, {
+          width: selected ? selectionWidth(fpWidth) : fpWidth,
+          popupHtml: popup,
+        }),
+      )
+      return
+    }
+    lines.push(
+      lineFeature(
+        coords,
+        segmentLineProps(col, normalWidth, selected, opacity, popup),
+      ),
+    )
+  }
+
   const part0 = finding.parts[0]
-  if (!part0) return { lines, points: out, applied: { type: 'FeatureCollection', features: [] }, bounds }
+  if (!part0) {
+    return {
+      lines,
+      fpLines: [],
+      points: out,
+      applied: { type: 'FeatureCollection', features: [] },
+      origRoute,
+      bounds,
+    }
+  }
   const s = part0.s
   const e = part0.e
 
@@ -225,40 +309,30 @@ export function buildFindingRender(
     const zone: [number, number][] = []
     for (let i = s; i <= e; i++) zone.push(lngLat(points, i))
     if (zone.length >= 2) {
-      lines.push(
-        lineFeature(
-          zone,
-          segmentLineProps(
-            col,
-            6,
-            selected,
-            0.8,
-            popupHtml(finding.label, [
-              finding.summary,
-              `Emprise : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
-            ]),
-          ),
-        ),
+      pushSegment(
+        zone,
+        6,
+        8,
+        0.8,
+        popupHtml(finding.label, [
+          ...summaryRows,
+          `Emprise : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
+        ]),
       )
     }
 
     const core: [number, number][] = []
     for (let i = cs; i <= ce; i++) core.push(lngLat(points, i))
     if (core.length >= 2) {
-      lines.push(
-        lineFeature(
-          core,
-          segmentLineProps(
-            col,
-            8,
-            selected,
-            0.95,
-            popupHtml(finding.label, [
-              part1?.text ?? '',
-              `Cœur : <strong>${ptNo(cs)} → ${ptNo(ce)}</strong>`,
-            ]),
-          ),
-        ),
+      pushSegment(
+        core,
+        8,
+        10,
+        0.95,
+        popupHtml(finding.label, [
+          part1?.text ?? '',
+          `Cœur : <strong>${ptNo(cs)} → ${ptNo(ce)}</strong>`,
+        ]),
       )
     }
     bounds.push(...zone)
@@ -283,11 +357,13 @@ export function buildFindingRender(
             ? 'ancre de routage amont — début de la zone remplacée par défaut'
             : 'ancre de routage aval — fin de la zone remplacée par défaut'
         html = popupHtml(finding.label, [
+          ...summaryRows,
           `${role} · pt <strong>${ptNo(i)}</strong>`,
           `lat/lon : <strong>${coordText(lat, lon)}</strong>`,
         ])
       } else {
         html = popupHtml(finding.label, [
+          ...summaryRows,
           `pt <strong>${ptNo(i)}</strong>`,
           `lat/lon : <strong>${coordText(lat, lon)}</strong>`,
         ])
@@ -312,20 +388,15 @@ export function buildFindingRender(
     const coords: [number, number][] = []
     for (let i = s; i <= e; i++) coords.push(lngLat(points, i))
     if (coords.length >= 2) {
-      lines.push(
-        lineFeature(
-          coords,
-          segmentLineProps(
-            col,
-            8,
-            selected,
-            0.95,
-            popupHtml(finding.label, [
-              finding.summary,
-              `Points : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
-            ]),
-          ),
-        ),
+      pushSegment(
+        coords,
+        8,
+        10,
+        0.95,
+        popupHtml(finding.label, [
+          ...summaryRows,
+          `Points : <strong>${ptNo(s)} → ${ptNo(e)}</strong>`,
+        ]),
       )
     }
     bounds.push(...coords)
@@ -342,6 +413,7 @@ export function buildFindingRender(
             stroke: '#ffffff',
             strokeWidth: 1.5,
             popupHtml: popupHtml(finding.label, [
+              ...summaryRows,
               `pt <strong>${ptNo(i)}</strong>`,
               `lat/lon : <strong>${coordText(lat, lon)}</strong>`,
             ]),
@@ -375,5 +447,5 @@ export function buildFindingRender(
     }
   }
 
-  return { lines, points: out, applied: { type: 'FeatureCollection', features: [] }, bounds }
+  return { lines, fpLines, points: out, applied: { type: 'FeatureCollection', features: [] }, origRoute, bounds }
 }

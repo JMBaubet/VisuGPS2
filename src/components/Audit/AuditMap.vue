@@ -30,6 +30,7 @@ import {
   type LabelItem,
 } from '../../stores/audit'
 import { useSettingsStore } from '../../stores/settings'
+import { useAppStore } from '../../stores/app'
 import MapStyleWidget from '../map/MapStyleWidget.vue'
 import {
   AUDIT_COLORS,
@@ -64,6 +65,7 @@ const ACTION_PANEL_RESERVE = 336
 
 const auditStore = useAuditStore()
 const settingsStore = useSettingsStore()
+const appStore = useAppStore()
 
 const mapContainer = ref<HTMLDivElement | null>(null)
 const map = shallowRef<mapboxgl.Map | null>(null)
@@ -393,6 +395,9 @@ function clearAnalysis(): void {
   if (map.value) {
     regs.anomaly.update(LAYER_IDS.anomalyLines, emptyFC())
     regs.anomaly.update(LAYER_IDS.anomalyPoints, emptyFC())
+    regs.anomaly.update(LAYER_IDS.fpHalos, emptyFC())
+    regs.applied.update(LAYER_IDS.applied, emptyFC())
+    regs.applied.update(LAYER_IDS.origRoute, emptyFC())
   }
   regs.del.update(LAYER_IDS.delJoin, emptyFC())
   regs.del.update(LAYER_IDS.delRemoved, emptyFC())
@@ -440,7 +445,9 @@ function renderAnalysis(): void {
     if (points.length === 0) return
 
     const lineFeatures: GeoJSON.Feature[] = []
+    const fpLineFeatures: GeoJSON.Feature[] = []
     const appliedFeatures: GeoJSON.Feature[] = []
+    const origRouteFeatures: GeoJSON.Feature[] = []
     boundsListByFinding.clear()
     basePointsByFinding.clear()
 
@@ -451,9 +458,11 @@ function renderAnalysis(): void {
         points,
         overlay,
         auditStore.selectedFindingId,
+        appStore.isDebug,
       )
 
       lineFeatures.push(...render.lines)
+      fpLineFeatures.push(...render.fpLines)
       basePointsByFinding.set(finding.id, render.points)
       boundsListByFinding.set(finding.id, render.bounds)
 
@@ -463,6 +472,8 @@ function renderAnalysis(): void {
       // tracé d'un routage dès qu'une suppression corrigée suivait dans la
       // liste : l'ordre des anomalies décidait de l'affichage.
       appliedFeatures.push(...render.applied.features)
+      // Ancienne route des routages appliqués — gris épais, sous la trace.
+      origRouteFeatures.push(...render.origRoute.features)
 
       const anchors = overlay?.anchors
       if (
@@ -480,9 +491,17 @@ function renderAnalysis(): void {
       type: 'FeatureCollection',
       features: lineFeatures,
     })
+    regs.anomaly.update(LAYER_IDS.fpHalos, {
+      type: 'FeatureCollection',
+      features: fpLineFeatures,
+    })
     regs.applied.update(LAYER_IDS.applied, {
       type: 'FeatureCollection',
       features: appliedFeatures,
+    })
+    regs.applied.update(LAYER_IDS.origRoute, {
+      type: 'FeatureCollection',
+      features: origRouteFeatures,
     })
     publishAnomalyPoints()
     // L'aperçu en cours est rejoué : un re-rendu ne doit pas l'effacer.
@@ -536,6 +555,7 @@ function publishAnomalyPoints(): void {
           strokeWidth: 1,
           popupHtml:
             `<div><strong>${finding.label}</strong></div>` +
+            summaryRow(finding) +
             `<div>pt <strong>${style.index + 1}</strong> · ${
               style.kept ? 'conservé' : 'à supprimer'
             }</div>`,
@@ -549,6 +569,16 @@ function publishAnomalyPoints(): void {
     type: 'FeatureCollection',
     features,
   })
+}
+
+/**
+ * Ligne de résumé de l'anomalie dans un popup : information de diagnostic,
+ * publiée seulement en mode debug.
+ */
+function summaryRow(finding: Finding): string {
+  return appStore.isDebug && finding.summary
+    ? `<div>${finding.summary}</div>`
+    : ''
 }
 
 /** Dérive d'une feature de point sa version « en aperçu » (copie). */
@@ -573,6 +603,7 @@ function applyPreviewStyle(
     properties.strokeWidth = 1
     properties.popupHtml =
       `<div><strong>${finding.label}</strong></div>` +
+      summaryRow(finding) +
       `<div>pt <strong>${index + 1}</strong> · ${
         style.kept ? 'conservé' : 'à supprimer'
       }</div>`
@@ -685,6 +716,8 @@ function onHandleDrag(
   const target = instance.project(marker.getLngLat())
   const index = snapToPoint(handleProjected, target, {
     currentIndex: range[role],
+    // Une poignée glissée revient toujours sur la trace, même loin d'elle.
+    maxDistancePx: Number.POSITIVE_INFINITY,
   })
   if (index === null) return
 
@@ -720,12 +753,18 @@ function endHandleDrag(kind: 'delete' | 'route'): void {
   handleDrag = null
   handleProjected = []
   handleDomain = null
+  // Au relâchement, la poignée est replacée sur le point de trace retenu :
+  // Mapbox l'aurait laissée à la position du pointeur.
   if (kind === 'delete') {
     const range = auditStore.deleteRange
     if (range) {
+      positionDeleteHandles(range)
       lastPreviewRange = [range[0], range[1]]
       void refreshDeletePreview(range)
     }
+  } else {
+    const range = auditStore.routeRange
+    if (range) positionRouteHandles(range)
   }
 }
 
@@ -940,9 +979,16 @@ function renderRoutePreview(): void {
       putPoints(LAYER_IDS.previewBikePts, bike, AUDIT_COLORS.routeBike, 3)
     }
 
-    // Recadrage sur l'union des tracés : une seule fois par anomalie, pour ne
-    // pas déplacer la carte pendant le réglage des ancres.
+    // Recadrage sur l'union des tracés **et du segment détecté** : la route
+    // proposée entre les ancres peut être plus courte que l'aller-retour, qui
+    // doit rester entièrement visible. Une seule fois par anomalie, pour ne pas
+    // déplacer la carte pendant le réglage des ancres.
     const findingId = auditStore.selectedFindingId
+    const anomalyBounds = findingId
+      ? boundsListByFinding.get(findingId)
+      : undefined
+    if (anomalyBounds) extend(anomalyBounds)
+
     if (bounds && map.value && findingId && routeFitFor !== findingId) {
       routeFitFor = findingId
       map.value.fitBounds(bounds, {
@@ -1031,7 +1077,7 @@ function leaderColor(cls: string): string {
     case 'keep':
       return AUDIT_COLORS.delKeep
     case 'fpl':
-      return AUDIT_COLORS.fp
+      return AUDIT_COLORS.fpGrey
     default:
       return AUDIT_COLORS.labelLeader
   }
@@ -1073,9 +1119,9 @@ function applyLabelStyle(span: HTMLElement, cls: string): void {
       span.style.color = '#d6dbe3'
       break
     case 'fpl':
-      span.style.background = '#17304f'
-      span.style.borderColor = '#3b5e8f'
-      span.style.color = '#a8ccff'
+      span.style.background = '#33383f'
+      span.style.borderColor = '#6b7280'
+      span.style.color = '#d6dbe3'
       break
     case 'keep':
       span.style.borderColor = AUDIT_COLORS.delKeep
@@ -1310,6 +1356,15 @@ watch(
   () => {
     renderAnalysis()
     renderLabels()
+  },
+)
+
+// Le résumé des popups suit le mode debug : un basculement reconstruit les
+// features pour les popups déjà publiés.
+watch(
+  () => appStore.isDebug,
+  () => {
+    renderAnalysis()
   },
 )
 

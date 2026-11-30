@@ -161,6 +161,15 @@ function onApplyClicked() {
   dialogApplyOpen.value = true
 }
 
+/**
+ * Depuis le dialogue de sortie : créer le GPX au lieu de quitter sans lui.
+ * Le dialogue se referme et la confirmation d'application prend le relais.
+ */
+function onExitApply() {
+  dialogExitOpen.value = false
+  onApplyClicked()
+}
+
 async function onApplyConfirmed() {
   dialogApplyOpen.value = false
   try {
@@ -195,7 +204,6 @@ async function onApplyConfirmed() {
       <AuditFindingsPanel
         :findings="auditStore.findings"
         :selected-id="auditStore.selectedFindingId"
-        :total-distance-m="auditStore.totalDistanceM"
         @select="onFindingSelected"
       />
 
@@ -229,6 +237,7 @@ async function onApplyConfirmed() {
         :treated-count="treatedCount"
         @confirm="onExitConfirmed"
         @cancel="dialogExitOpen = false"
+        @apply="onExitApply"
       />
 
       <ConfirmApplyDialog

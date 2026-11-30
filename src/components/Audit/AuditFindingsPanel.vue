@@ -30,15 +30,24 @@
                 title="Anomalie traitée"
               />
               <v-icon
+                v-if="f.status === 'fp'"
+                icon="mdi-map-marker-path"
+                size="18"
+                color="#9E9E9E"
+                title="Faux positif"
+              />
+              <v-icon
                 v-if="f.correction === 'route-car'"
                 icon="mdi-car"
                 size="18"
+                :color="AUDIT_COLORS.routeCar"
                 title="Routage voiture"
               />
               <v-icon
                 v-else-if="f.correction === 'route-bike'"
                 icon="mdi-bike"
                 size="18"
+                :color="AUDIT_COLORS.routeBike"
                 title="Routage vélo"
               />
               <v-icon
@@ -56,9 +65,20 @@
               :total-distance-m="profileData.totalM"
             />
 
-            <div class="audit-finding__range">{{ rangeText(f) }}</div>
-            <div class="audit-finding__label">{{ f.label }}</div>
-            <div class="audit-finding__summary">{{ f.summary }}</div>
+            <div class="audit-finding__range">
+              <span class="audit-finding__range-item">
+                <span class="audit-finding__range-label">Début&nbsp;:</span>
+                <span class="audit-finding__range-value">
+                  {{ formatKm(rangeValues(f).startM) }}
+                </span>
+              </span>
+              <span class="audit-finding__range-item">
+                <span class="audit-finding__range-label">Longueur&nbsp;:</span>
+                <span class="audit-finding__range-value">
+                  {{ formatKm(rangeValues(f).lengthM) }}
+                </span>
+              </span>
+            </div>
           </v-list-item>
         </v-list>
 
@@ -69,10 +89,6 @@
           text="La trace est propre."
         />
       </div>
-
-      <v-divider />
-
-      <AuditSynthesis :findings="findings" :total-distance-m="totalDistanceM" />
     </div>
   </v-navigation-drawer>
 </template>
@@ -94,14 +110,12 @@ import {
 } from '../../utils/altitudeProfile'
 import { AUDIT_COLORS } from './auditMapLayers'
 import ProfileSparkline from '../ProfileSparkline.vue'
-import AuditSynthesis from './AuditSynthesis.vue'
 
 const auditStore = useAuditStore()
 
 defineProps<{
   findings: Finding[]
   selectedId: string | null
-  totalDistanceM: number
 }>()
 
 const emit = defineEmits<{
@@ -179,16 +193,14 @@ function formatKm(meters: number): string {
   })} km`
 }
 
-/** « Début : 3,21 km   Longueur : 0,14 km », sur l'emprise détectée. */
-function rangeText(f: Finding): string {
+/** Début et longueur de l'emprise détectée, en mètres. */
+function rangeValues(f: Finding): { startM: number; lengthM: number } {
   const part = f.parts[0]
-  if (!part) return ''
+  if (!part) return { startM: 0, lengthM: 0 }
   const { distances } = profileData.value
   const startM = distances[part.s] ?? 0
   const endM = distances[part.e] ?? startM
-  return `Début : ${formatKm(startM)}   Longueur : ${formatKm(
-    Math.max(0, endM - startM),
-  )}`
+  return { startM, lengthM: Math.max(0, endM - startM) }
 }
 
 function kindColor(f: Finding): string {
@@ -243,21 +255,32 @@ function kindColor(f: Finding): string {
 }
 
 .audit-finding__range {
-  margin-top: 4px;
-  font-size: 11px;
-  line-height: 1.6;
-  color: rgba(var(--v-theme-on-surface), 0.8);
-}
-
-.audit-finding__label {
-  margin-top: 2px;
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.audit-finding__summary {
-  font-size: 11px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
   line-height: 1.5;
-  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.audit-finding__range-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+/* Libellé discret, valeur blanche et plus grande : la lecture porte sur le
+   chiffre, le libellé ne fait que le nommer. */
+.audit-finding__range-label {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+}
+
+.audit-finding__range-value {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: rgb(var(--v-theme-on-surface));
 }
 </style>

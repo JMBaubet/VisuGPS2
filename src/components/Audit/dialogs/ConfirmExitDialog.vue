@@ -6,37 +6,59 @@
     @update:model-value="emit('update:modelValue', $event)"
   >
     <v-card>
-      <v-card-title>
-        {{
-          pendingCount > 0
-            ? 'Anomalies en cours de traitement'
-            : 'Fichier GPX non créé'
-        }}
+      <v-card-title class="d-flex align-center ga-2">
+        <v-icon icon="mdi-alert" color="warning" />
+        <span>
+          {{
+            pendingCount > 0
+              ? 'Anomalies en cours de traitement'
+              : 'Fichier GPX corrigé non créé'
+          }}
+        </span>
       </v-card-title>
       <v-card-text>
+        <p class="mb-2">
+          Vos modifications sont archivées.</p>
+          <p><i>Elles seront restituées à la
+          prochaine ouverture de la vue.
+        </i></p>
         <p v-if="pendingCount > 0">
           <b>{{ pendingCount }}</b> anomalie(s) restent à traiter : le fichier
           GPX ne pourra pas être créé tant qu'elles n'auront pas toutes été
           corrigées ou marquées faux positif.
         </p>
-        <p v-else>
-          Les <b>{{ treatedCount }}</b> anomalie(s) détectées ont toutes été
-          traitées, mais <b>le fichier GPX n'a pas été créé</b> : utilisez
-          « Appliquer » pour l'écrire.
-        </p>
-        <p class="mt-2">
-          L'audit en cours est archivé : il sera restitué à la prochaine
-          ouverture de la vue Audit.
-        </p>
+        
+        <template v-else>
+          <p class="mb-1">
+            Les <b>{{ treatedCount }}</b> anomalie(s) détectées ont toutes été
+            traitées.
+          </p>
+          <p class="text-warning mb-1">
+            Cependant, le fichier GPX corrigé n'a pas été créé :
+          </p>
+          <p class="ml-4 mb-1">- Cliquez sur « Sauvegarder » pour le créer</p>
+        </template>
       </v-card-text>
       <v-card-actions>
+        <v-btn variant="text" prepend-icon="mdi-close" @click="emit('cancel')">
+          Fermer
+        </v-btn>
         <v-spacer />
-        <v-btn variant="text" @click="emit('cancel')">Rester</v-btn>
         <v-btn
-          :color="pendingCount > 0 ? 'warning' : 'primary'"
+          variant="text"
+          color="info"
+          prepend-icon="mdi-check-circle"
           @click="emit('confirm')"
         >
           Quitter
+        </v-btn>
+        <v-btn
+          v-if="pendingCount === 0"
+          color="success"
+          prepend-icon="mdi-lock-check"
+          @click="emit('apply')"
+        >
+          Sauvegarder
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -69,5 +91,7 @@ const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   confirm: []
   cancel: []
+  /** Créer le GPX (toutes les anomalies étant traitées). */
+  apply: []
 }>()
 </script>
