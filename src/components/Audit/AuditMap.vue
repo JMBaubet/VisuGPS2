@@ -44,7 +44,7 @@ import {
   initAuditLayers,
   publishLabelLeaders,
 } from './auditMapLayers'
-import { buildFindingRender } from './auditMapFeatures'
+import { buildEditRender, buildFindingRender } from './auditMapFeatures'
 import { snapToPoint } from '../../algorithms/segmentBounds'
 import {
   clampCorrectionRange,
@@ -200,7 +200,7 @@ function rebootstrapLayers(): void {
 
   detachRegistries(regs)
   attachRegistries(regs, instance)
-  initAuditLayers(instance, regs, showPopupAt, false)
+  initAuditLayers(instance, regs, showPopupAt, undefined, false)
   applyMapRelief(instance, mode3DSetting(), 0)
   replayCurrentState(false)
 }
@@ -239,7 +239,7 @@ async function initializeMap(token: string): Promise<void> {
   instance.on('load', () => {
     mapReady.value = true
     attachRegistries(regs, instance)
-    initAuditLayers(instance, regs, showPopupAt)
+    initAuditLayers(instance, regs, showPopupAt, onEditSegmentClick)
     applyMapRelief(instance, mode3DSetting(), 0)
 
     const queue = readyQueue.splice(0)
@@ -270,10 +270,46 @@ function replayCurrentState(fit = true): void {
   if (!map.value || !mapReady.value) return
   if (auditStore.working.length === 0) return
   renderBaseTrace(fit)
+  renderEdits()
   renderAnalysis()
   renderLabels()
   renderRoutePreview()
   renderRouteSliders()
+}
+
+/**
+ * Sélection d'un segment d'édition : le clic ne calcule rien, il publie le
+ * segment visé dans le store (liseré blanc) et laisse le panneau décider de la
+ * suite (menu de ré-routage).
+ */
+function onEditSegmentClick(e: mapboxgl.MapLayerMouseEvent): void {
+  e.originalEvent.stopPropagation()
+  const props = e.features?.[0]?.properties as
+    | { editId?: string; segmentIndex?: number }
+    | undefined
+  if (!props?.editId || props.segmentIndex === undefined) return
+  auditStore.selectEditSegment({
+    editId: props.editId,
+    segmentIndex: Number(props.segmentIndex),
+  })
+}
+
+/** Publie les segments des éditions manuelles (profil et sélection). */
+function renderEdits(): void {
+  whenMapReady(() => {
+    const features = buildEditRender(
+      auditStore.working,
+      auditStore.edits,
+      auditStore.selectedEditSegment,
+    )
+    const collection: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features,
+    }
+    regs.edits.update(LAYER_IDS.editCasing, collection)
+    regs.edits.update(LAYER_IDS.editLines, collection)
+    regs.edits.update(LAYER_IDS.editManual, collection)
+  })
 }
 
 function destroyMap(): void {
@@ -1346,6 +1382,9 @@ watch(
   () => auditStore.working,
   () => {
     renderBaseTrace(false)
+    // Les segments d'édition lisent leur géométrie dans la trace de travail :
+    // toute mutation de celle-ci les reconstruit.
+    renderEdits()
     renderAnalysis()
     renderLabels()
   },
@@ -1356,6 +1395,21 @@ watch(
   () => {
     renderAnalysis()
     renderLabels()
+  },
+)
+
+// Éditions et segment sélectionné : seuls les traits d'édition changent.
+watch(
+  () => auditStore.edits,
+  () => {
+    renderEdits()
+  },
+)
+
+watch(
+  () => auditStore.selectedEditSegment,
+  () => {
+    renderEdits()
   },
 )
 

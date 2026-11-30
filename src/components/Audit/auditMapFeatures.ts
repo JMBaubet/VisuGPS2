@@ -9,7 +9,13 @@
 // `stroke`, `strokeWidth`) et son `popupHtml`, conformément au rendu
 // data-driven de la référence.
 
-import type { AuditPoint, Finding, MapOverlay } from '../../stores/audit'
+import type {
+  AuditPoint,
+  Finding,
+  MapOverlay,
+  SelectedEditSegment,
+  TraceEdit,
+} from '../../stores/audit'
 import { MAP_COLORS, selectionWidth } from '../../utils/mapTheme'
 import { PIN_COLORS } from '../../utils/mapPins'
 import { AUDIT_COLORS } from './auditMapLayers'
@@ -448,4 +454,54 @@ export function buildFindingRender(
   }
 
   return { lines, fpLines, points: out, applied: { type: 'FeatureCollection', features: [] }, origRoute, bounds }
+}
+
+/**
+ * Rendu des segments des éditions manuelles : un trait par segment, coloré
+ * selon son profil (voiture, vélo) ou gris pointillé pour un tracé manuel.
+ *
+ * La géométrie est lue dans la trace de travail entre les deux bornes du
+ * segment (indexes retrouvés par identifiants stables) : un segment dont une
+ * borne a disparu — correction d'anomalie postérieure — n'est pas dessiné.
+ */
+export function buildEditRender(
+  points: AuditPoint[],
+  edits: TraceEdit[],
+  selected: SelectedEditSegment | null,
+): GeoJSON.Feature[] {
+  const indexById = new Map<number, number>()
+  points.forEach((point, index) => indexById.set(point.id, index))
+
+  const lines: GeoJSON.Feature[] = []
+  for (const edit of edits) {
+    edit.segments.forEach((segment, segmentIndex) => {
+      const start = indexById.get(segment.startId)
+      const end = indexById.get(segment.endId)
+      if (start === undefined || end === undefined || end <= start) return
+
+      const coords: [number, number][] = []
+      for (let i = start; i <= end; i++) coords.push(lngLat(points, i))
+
+      const manual = segment.profile === 'manual'
+      const color = manual
+        ? AUDIT_COLORS.editManual
+        : segment.profile === 'car'
+          ? AUDIT_COLORS.routeCar
+          : AUDIT_COLORS.routeBike
+      const isSelected =
+        selected?.editId === edit.id && selected.segmentIndex === segmentIndex
+
+      lines.push(
+        lineFeature(coords, {
+          color,
+          width: 6,
+          dashed: manual,
+          selected: isSelected,
+          editId: edit.id,
+          segmentIndex,
+        }),
+      )
+    })
+  }
+  return lines
 }

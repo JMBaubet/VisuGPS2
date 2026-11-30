@@ -23,6 +23,7 @@
 // refuse) et l'idempotence de `add()` sont conservés tels quels.
 
 import type {
+  FilterSpecification,
   GeoJSONSource,
   LayerSpecification,
   Map,
@@ -67,6 +68,8 @@ export const AUDIT_COLORS = {
   routeCar: '#BA68C8',
   /** Tracé ORS vélo de route — violet foncé (purple-darken-2). */
   routeBike: '#7B1FA2',
+  /** Segment manuel d'une édition de trace — gris, en pointillés. */
+  editManual: '#9E9E9E',
   delDrop: '#d9dde3',
   delKeep: '#8fc1ff',
   delJoin: MAP_COLORS.trace,
@@ -88,6 +91,9 @@ export const LAYER_IDS = {
   fpHalos: 'lyr-fp-halos',
   applied: 'lyr-applied',
   trace: 'lyr-trace',
+  editCasing: 'lyr-edit-casing',
+  editLines: 'lyr-edit-lines',
+  editManual: 'lyr-edit-manual',
   traceEnds: 'lyr-trace-ends',
   previewCasing: 'lyr-preview-casing',
   previewCar: 'lyr-preview-car',
@@ -165,10 +171,12 @@ export class LayerRegistry {
   }
 }
 
-/** Les cinq registres fonctionnels de la vue Audit (IHM §3.5). */
+/** Les six registres fonctionnels de la vue Audit (IHM §3.5). */
 export interface AuditRegistries {
   trace: LayerRegistry
   applied: LayerRegistry
+  /** Segments des éditions manuelles de la trace (mini éditeur). */
+  edits: LayerRegistry
   preview: LayerRegistry
   anomaly: LayerRegistry
   del: LayerRegistry
@@ -179,25 +187,28 @@ export function createRegistries(): AuditRegistries {
   return {
     trace: new LayerRegistry(),
     applied: new LayerRegistry(),
+    edits: new LayerRegistry(),
     preview: new LayerRegistry(),
     anomaly: new LayerRegistry(),
     del: new LayerRegistry(),
   }
 }
 
-/** Attache les cinq registres à la carte. */
+/** Attache les six registres à la carte. */
 export function attachRegistries(regs: AuditRegistries, map: Map): void {
   regs.trace.attach(map)
   regs.applied.attach(map)
+  regs.edits.attach(map)
   regs.preview.attach(map)
   regs.anomaly.attach(map)
   regs.del.attach(map)
 }
 
-/** Détache les cinq registres (destruction de la carte). */
+/** Détache les six registres (destruction de la carte). */
 export function detachRegistries(regs: AuditRegistries): void {
   regs.trace.attach(null)
   regs.applied.attach(null)
+  regs.edits.attach(null)
   regs.preview.attach(null)
   regs.anomaly.attach(null)
   regs.del.attach(null)
@@ -207,6 +218,8 @@ export function detachRegistries(regs: AuditRegistries): void {
 const CLICKABLE_IDS: string[] = [
   LAYER_IDS.applied,
   LAYER_IDS.traceEnds,
+  LAYER_IDS.editLines,
+  LAYER_IDS.editManual,
   LAYER_IDS.anomalyLines,
   LAYER_IDS.anomalyPoints,
 ]
@@ -226,9 +239,11 @@ export function initAuditLayers(
   map: Map,
   regs: AuditRegistries,
   showPopupAt: (e: MapLayerMouseEvent) => void,
+  onEditSegmentClick?: (e: MapLayerMouseEvent) => void,
   bindHandlers = true,
 ): void {
   const clickHandler = bindHandlers ? showPopupAt : undefined
+  const editClickHandler = bindHandlers ? onEditSegmentClick : undefined
 
   // 1. Ancienne route d'une correction par routage — gris épais, **sous** la
   // trace : le tracé d'origine reste lisible là où il diverge du nouveau, et
@@ -291,6 +306,51 @@ export function initAuditLayers(
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     },
     clickHandler,
+  )
+
+  // 5. Segments des éditions manuelles — au-dessus de la trace : le profil
+  // porte la couleur (voiture, vélo) et le segment sélectionné un liseré blanc.
+  // Le profil manuel est en pointillés gris.
+  regs.edits.add(LAYER_IDS.editCasing, emptyFC(), {
+    type: 'line',
+    filter: ['==', ['get', 'selected'], true] as unknown as FilterSpecification,
+    paint: {
+      'line-color': '#ffffff',
+      'line-width': 9,
+      'line-opacity': 0.95,
+    },
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+  })
+  regs.edits.add(
+    LAYER_IDS.editLines,
+    emptyFC(),
+    {
+      type: 'line',
+      filter: ['==', ['get', 'dashed'], false] as unknown as FilterSpecification,
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['get', 'width'],
+        'line-opacity': 0.95,
+      },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    },
+    editClickHandler,
+  )
+  regs.edits.add(
+    LAYER_IDS.editManual,
+    emptyFC(),
+    {
+      type: 'line',
+      filter: ['==', ['get', 'dashed'], true] as unknown as FilterSpecification,
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['get', 'width'],
+        'line-opacity': 0.95,
+        'line-dasharray': [1.5, 1.5],
+      },
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    },
+    editClickHandler,
   )
 
   // 3. Marqueurs Départ / Arrivée.

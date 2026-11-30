@@ -149,6 +149,75 @@ export interface AuditState {
   findings: Finding[]
 }
 
+// ─── Éditions manuelles de la trace (mini éditeur) ────────────────────
+
+/** Nature d'une édition : déport d'une extrémité ou portion remplacée. */
+export type EditKind = 'start' | 'end' | 'portion'
+/** Profil d'un segment : routé voiture, routé vélo, ou tracé manuel (droit). */
+export type EditProfile = 'car' | 'bike' | 'manual'
+
+export interface EditSegment {
+  profile: EditProfile
+  startId: number
+  endId: number
+  pointIds: number[]
+  /** Nombre de ré-routages subis depuis la création. */
+  reroutes: number
+}
+
+export interface EditUndo {
+  origPts: AuditPoint[]
+  firstNo: number
+  absorbedFp: Finding[]
+}
+
+/** Édition appliquée à la trace de travail (miroir de `TraceEdit`). */
+export interface TraceEdit {
+  id: string
+  kind: EditKind
+  segments: EditSegment[]
+  insertedIds: number[]
+  undo: EditUndo
+}
+
+/** État retourné par les commandes d'édition. */
+export interface AuditEditState {
+  points: AuditPoint[]
+  findings: Finding[]
+  edits: TraceEdit[]
+}
+
+/** Borne d'un segment demandé : point du bloc inséré ou ancre conservée. */
+export type EditBoundary = { pointIndex: number } | { anchorId: number }
+
+export interface EditSegmentInput {
+  profile: EditProfile
+  start: EditBoundary
+  end: EditBoundary
+}
+
+export interface EditInputPoint {
+  lat: number
+  lon: number
+  ele?: number | null
+}
+
+/** Charge utile d'une édition (`audit_apply_edit`). */
+export interface ApplyEditPayload {
+  kind: EditKind
+  /** Plage remplacée (indexes inclusifs), ou `null` pour un prolongement. */
+  removed: { start: number; end: number } | null
+  /** Points insérés, dans l'ordre de la trace, bornes comprises. */
+  points: EditInputPoint[]
+  segments: EditSegmentInput[]
+}
+
+/** Segment sélectionné sur la carte (menu de ré-routage du panneau). */
+export interface SelectedEditSegment {
+  editId: string
+  segmentIndex: number
+}
+
 // ─── Archive disque de l'audit (`traces/{trace_id}/audit.json`) ───────
 
 /**
@@ -164,6 +233,8 @@ export interface AuditArchive {
   totalDistanceM: number
   points: AuditPoint[]
   findings: Finding[]
+  /** Éditions manuelles de la trace (absentes des archives antérieures). */
+  edits?: TraceEdit[]
 }
 
 // ─── Éléments de rendu de la carte (commande `audit_map_overlay`) ─────
@@ -259,6 +330,10 @@ export const useAuditStore = defineStore('audit', () => {
   const currentTraceId = ref<string | null>(null)
   const working = ref<AuditPoint[]>([])
   const findings = ref<Finding[]>([])
+  /** Éditions manuelles appliquées à la trace de travail, dans l'ordre. */
+  const edits = ref<TraceEdit[]>([])
+  /** Segment édité sélectionné sur la carte (menu de ré-routage), ou `null`. */
+  const selectedEditSegment = ref<SelectedEditSegment | null>(null)
   const params = ref<AuditParams | null>(null)
   const selectedFindingId = ref<string | null>(null)
   const nextPointId = ref<number>(0)
@@ -320,9 +395,16 @@ export const useAuditStore = defineStore('audit', () => {
    * modifiable** — un audit consulté ne se réapplique pas.
    */
   const canApply = computed(
-    () => !isConsultation.value && hasWorkInProgress.value && allProcessed.value,
+    () =>
+      !isConsultation.value &&
+      allProcessed.value &&
+      // Une édition manuelle est un travail à écrire : elle ouvre « Appliquer »
+      // même quand aucune anomalie n'a été traitée.
+      (hasWorkInProgress.value || edits.value.length > 0),
   )
   const totalFindings = computed(() => findings.value.length)
+  /** `true` quand au moins une édition manuelle est appliquée. */
+  const hasEdits = computed(() => edits.value.length > 0)
   /** Éléments de rendu de l'anomalie sélectionnée, ou `null`. */
   const selectedOverlay = computed(
     () => overlays.value.find((o) => o.id === selectedFindingId.value) ?? null,
@@ -361,6 +443,9 @@ export const useAuditStore = defineStore('audit', () => {
     currentTraceId.value = traceId
     working.value = result.points
     findings.value = result.findings
+    // Détection neuve : aucune édition manuelle ne la précède.
+    edits.value = []
+    selectedEditSegment.value = null
     params.value = result.params
     analysisDurationMs.value = result.durationMs
     totalDistanceM.value = result.totalDistanceM
@@ -532,6 +617,89 @@ export const useAuditStore = defineStore('audit', () => {
     deleteRange.value = range
   }
 
+  // ─── Éditions manuelles de la trace (mini éditeur) ──────────────
+
+  /**
+   * Publie l'état d'une commande d'édition : trace, findings réalignés et
+   * registre des modifications. L'archive est réécrite comme après toute
+   * mutation de la trace de travail.
+   */
+  async function adoptEditState(state: AuditEditState): Promise<void> {
+    working.value = state.points
+    findings.value = state.findings
+    edits.value = state.edits
+    selectedEditSegment.value = null
+    syncNextPointId()
+    await loadMapOverlays()
+    await persistOrWarn()
+  }
+
+  /**
+   * Applique une édition de trace (déport du départ/arrivée ou portion) :
+   * les points sont remplacés immédiatement, les segments sont enregistrés.
+   */
+  async function applyEdit(payload: ApplyEditPayload): Promise<void> {
+    assertEditable()
+    if (!currentTraceId.value) {
+      throw new Error("Aucune trace en cours d'audit.")
+    }
+    const state = await invoke<AuditEditState>('audit_apply_edit', {
+      traceId: currentTraceId.value,
+      points: working.value,
+      findings: findings.value,
+      edits: edits.value,
+      payload,
+    })
+    await adoptEditState(state)
+  }
+
+  /**
+   * Ré-routage d'un segment d'édition : voiture/vélo relancent le calcul sur
+   * le segment, manuel le remplace par une ligne droite.
+   */
+  async function rerouteSegment(
+    editId: string,
+    segmentIndex: number,
+    profile: EditProfile,
+    coords: LatLon[],
+  ): Promise<void> {
+    assertEditable()
+    if (!currentTraceId.value) {
+      throw new Error("Aucune trace en cours d'audit.")
+    }
+    const state = await invoke<AuditEditState>('audit_reroute_segment', {
+      traceId: currentTraceId.value,
+      points: working.value,
+      findings: findings.value,
+      edits: edits.value,
+      editId,
+      segmentIndex,
+      profile,
+      coords,
+    })
+    await adoptEditState(state)
+  }
+
+  /** Annule la dernière édition de trace (LIFO). */
+  async function undoEdit(): Promise<void> {
+    assertEditable()
+    if (!currentTraceId.value) {
+      throw new Error("Aucune trace en cours d'audit.")
+    }
+    const state = await invoke<AuditEditState>('audit_undo_edit', {
+      traceId: currentTraceId.value,
+      points: working.value,
+      findings: findings.value,
+      edits: edits.value,
+    })
+    await adoptEditState(state)
+  }
+
+  /** Sélectionne (ou désélectionne) un segment édité pour la carte. */
+  function selectEditSegment(selection: SelectedEditSegment | null): void {
+    selectedEditSegment.value = selection
+  }
+
   /**
    * Valide l'audit : réécrit le GPX, pose `audit_status = "clean"`.
    * Point de non-retour. La vue doit fermer après succès.
@@ -584,6 +752,8 @@ export const useAuditStore = defineStore('audit', () => {
     currentTraceId.value = traceId
     working.value = archive.points
     findings.value = archive.findings
+    edits.value = archive.edits ?? []
+    selectedEditSegment.value = null
     params.value = archive.params
     totalDistanceM.value = archive.totalDistanceM
     // La durée d'analyse n'est pas archivée : elle ne vaut que pour la
@@ -614,6 +784,7 @@ export const useAuditStore = defineStore('audit', () => {
       totalDistanceM: totalDistanceM.value,
       points: working.value,
       findings: findings.value,
+      edits: edits.value,
       validated,
     })
   }
@@ -642,6 +813,8 @@ export const useAuditStore = defineStore('audit', () => {
     currentTraceId.value = null
     working.value = []
     findings.value = []
+    edits.value = []
+    selectedEditSegment.value = null
     params.value = null
     selectedFindingId.value = null
     nextPointId.value = 0
@@ -697,6 +870,8 @@ export const useAuditStore = defineStore('audit', () => {
     currentTraceId,
     working,
     findings,
+    edits,
+    selectedEditSegment,
     params,
     selectedFindingId,
     nextPointId,
@@ -719,9 +894,14 @@ export const useAuditStore = defineStore('audit', () => {
     selectedOverlay,
     canApply,
     totalFindings,
+    hasEdits,
     // Actions
     runAudit,
     restore,
+    applyEdit,
+    rerouteSegment,
+    undoEdit,
+    selectEditSegment,
     applyDelete,
     applyRoute,
     markFp,
