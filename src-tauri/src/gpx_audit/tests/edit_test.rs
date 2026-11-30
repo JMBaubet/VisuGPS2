@@ -143,6 +143,42 @@ fn start_edit_replaces_points_before_the_rejoin() {
 }
 
 #[test]
+fn start_edit_with_waypoints_and_interiors() {
+    // Forme exacte produite par l'éditeur pour un départ : le bloc est dans
+    // l'ordre de la trace (nouveau départ en tête), chaque point de passage
+    // suivi de la géométrie du segment qui mène au suivant.
+    let points = make_points(5);
+    let result = apply_edit(
+        points,
+        Vec::new(),
+        Vec::new(),
+        payload(
+            EditKind::Start,
+            Some((0, 1)),
+            // F2 (nouveau départ), intérieur F2→F1, F1, intérieur F1→ancre.
+            vec![point(10), point(11), point(12), point(13)],
+            vec![
+                segment(EditProfile::Car, knot(0), knot(2)),
+                segment(EditProfile::Bike, knot(2), anchor(3)),
+            ],
+        ),
+    )
+    .expect("départ avec points de passage accepté");
+
+    assert_eq!(ids(&result.points), vec![6, 7, 8, 9, 3, 4, 5]);
+    let edit = &result.edits[0];
+    assert_eq!(edit.segments.len(), 2);
+    assert_eq!(edit.segments[0].profile, EditProfile::Car);
+    assert_eq!(edit.segments[0].start_id, 6);
+    assert_eq!(edit.segments[0].end_id, 8);
+    assert_eq!(edit.segments[0].point_ids, vec![7]);
+    assert_eq!(edit.segments[1].profile, EditProfile::Bike);
+    assert_eq!(edit.segments[1].start_id, 8);
+    assert_eq!(edit.segments[1].end_id, 3);
+    assert_eq!(edit.segments[1].point_ids, vec![9]);
+}
+
+#[test]
 fn start_edit_extends_when_the_rejoin_is_the_first_point() {
     // Reprise sur le premier point : rien n'est supprimé, la trace est
     // simplement prolongée vers l'amont.

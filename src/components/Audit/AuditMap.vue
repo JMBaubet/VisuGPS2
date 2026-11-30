@@ -331,20 +331,34 @@ function clearEditorMarkers(): void {
   editorMarkers = []
 }
 
-/** Portion de trace qui sera remplacée par le déport en cours. */
+/** Portion de trace qui sera remplacée par l'édition en cours. */
 function replacedSpanCoords(): { lat: number; lon: number }[] {
   const mode = auditStore.editorMode
-  const anchor = auditStore.editorNodes[0]
-  if (!mode || !anchor || anchor.anchorId === null) return []
-  const index = auditStore.working.findIndex((p) => p.id === anchor.anchorId)
+  if (!mode) return []
+  const points = auditStore.working
+  const nodes = auditStore.editorNodes
+
+  if (mode === 'portion') {
+    const first = nodes[0]
+    const last = nodes[nodes.length - 1]
+    if (!first || !last || nodes.length < 2) return []
+    if (first.anchorId === null || last.anchorId === null) return []
+    const from = points.findIndex((p) => p.id === first.anchorId)
+    const to = points.findIndex((p) => p.id === last.anchorId)
+    if (from < 0 || to <= from + 1) return []
+    return points.slice(from + 1, to).map((p) => ({ lat: p.lat, lon: p.lon }))
+  }
+
+  // Départ : l'ancre est le dernier nœud (les points de passage sont préfixés) ;
+  // arrivée : elle ouvre la liste.
+  const anchor = mode === 'start' ? nodes[nodes.length - 1] : nodes[0]
+  if (!anchor || anchor.anchorId === null) return []
+  const index = points.findIndex((p) => p.id === anchor.anchorId)
   if (index < 0) return []
-  const to =
-    mode === 'start' ? index - 1 : mode === 'end' ? auditStore.working.length - 1 : index
   const from = mode === 'start' ? 0 : index + 1
+  const to = mode === 'start' ? index - 1 : points.length - 1
   if (to < from) return []
-  return auditStore.working
-    .slice(from, to + 1)
-    .map((p) => ({ lat: p.lat, lon: p.lon }))
+  return points.slice(from, to + 1).map((p) => ({ lat: p.lat, lon: p.lon }))
 }
 
 /** Publie le chemin en cours (profil, géométrie) et ses nœuds. */
@@ -385,21 +399,31 @@ function renderEditorMarkers(): void {
   nodes.forEach((node, index) => {
     const anchored = node.anchorId !== null
     const color = anchored
-      ? isStart
-        ? PIN_COLORS.start
-        : PIN_COLORS.end
+      ? mode === 'portion'
+        ? index === 0
+          ? PIN_COLORS.start
+          : PIN_COLORS.end
+        : isStart
+          ? PIN_COLORS.start
+          : PIN_COLORS.end
       : '#7E57C2'
     const title = anchored
-      ? isStart
-        ? 'Point de reprise'
-        : 'Point de sortie'
-      : isStart
+      ? mode === 'portion'
         ? index === 0
-          ? 'Nouveau départ'
-          : 'Point de passage'
-        : index === nodes.length - 1
-          ? 'Nouvelle arrivée'
-          : 'Point de passage'
+          ? 'Début de la portion'
+          : 'Fin de la portion'
+        : isStart
+          ? 'Point de reprise'
+          : 'Point de sortie'
+      : mode === 'portion'
+        ? 'Point de passage'
+        : isStart
+          ? index === 0
+            ? 'Nouveau départ'
+            : 'Point de passage'
+          : index === nodes.length - 1
+            ? 'Nouvelle arrivée'
+            : 'Point de passage'
     const element = createPinElement(color, title)
     if (!element) return
     element.style.zIndex = '2400'
@@ -430,9 +454,21 @@ function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
     const projected = auditStore.working.map((point) =>
       instance.project([point.lon, point.lat]),
     )
+    // Trace multiple : plusieurs points se superposent à l'écran. Le départ
+    // s'accroche au plus petit index (premier passage), l'arrivée au plus
+    // grand (dernier passage) ; en portion, le début prend le premier, la fin
+    // le dernier. `snapToPoint` départage les superpositions par proximité de
+    // l'index de référence.
+    const lastIndex = auditStore.working.length - 1
+    const preferLast =
+      auditStore.editorMode === 'end' ||
+      (auditStore.editorMode === 'portion' && nodes.length === 1)
     const snapped = snapToPoint(projected, event.point, {
-      currentIndex: 0,
+      currentIndex: preferLast ? lastIndex : 0,
       maxDistancePx: 30,
+      // Les passages d'une trace multiple ne sont pas superposés au pixel :
+      // quelques pixels de tolérance suffisent à départager les occurrences.
+      overlapTolerancePx: 8,
     })
     if (snapped === null) {
       auditStore.setEditorMessage('Cliquez plus près de la trace pour poser ce point.')

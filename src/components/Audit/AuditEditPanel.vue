@@ -86,6 +86,17 @@
       >
         Retirer le dernier point
       </v-btn>
+      <v-btn
+        v-if="auditStore.editorMode === 'portion'"
+        block
+        variant="text"
+        color="error"
+        prepend-icon="mdi-delete-outline"
+        :disabled="!canDeletePortion"
+        @click="deletePortion"
+      >
+        Supprimer la portion
+      </v-btn>
       <v-btn block variant="text" prepend-icon="mdi-close" @click="cancel">
         Annuler
       </v-btn>
@@ -124,6 +135,8 @@ import { useAuditOrs } from '../../composables/useAuditOrs'
 import { AUDIT_COLORS } from './auditMapLayers'
 import {
   buildEndEditPayload,
+  buildPortionDeletePayload,
+  buildPortionEditPayload,
   buildStartEditPayload,
 } from '../../utils/auditEdit'
 
@@ -183,7 +196,22 @@ const canFinish = computed(
 )
 
 const canRemove = computed(
-  () => auditStore.editorNodes.length > 1 && !routing.value,
+  () =>
+    !routing.value &&
+    (auditStore.editorMode === 'portion'
+      ? auditStore.editorNodes.length > 2
+      : auditStore.editorNodes.length > 1),
+)
+
+/** Charge utile de la suppression de portion, quand elle est possible. */
+const portionDeletion = computed(() =>
+  auditStore.editorMode === 'portion'
+    ? buildPortionDeletePayload(auditStore.editorNodes, auditStore.working)
+    : null,
+)
+
+const canDeletePortion = computed(
+  () => portionDeletion.value !== null && !routing.value && !applying.value,
 )
 
 /**
@@ -274,11 +302,34 @@ function cancel(): void {
   auditStore.cancelEdit()
 }
 
+/** Supprime la portion comprise entre les deux bornes. */
+async function deletePortion(): Promise<void> {
+  const payload = portionDeletion.value
+  if (!payload) return
+  applying.value = true
+  try {
+    await auditStore.applyEdit(payload)
+    ui.showSuccess('Portion supprimée de la trace.')
+    auditStore.cancelEdit()
+  } catch (error) {
+    const message =
+      typeof error === 'string' ? error : 'Suppression refusée.'
+    auditStore.setEditorMessage(message)
+  } finally {
+    applying.value = false
+  }
+}
+
 /** Applique l'édition construite et ferme l'éditeur. */
 async function finish(): Promise<void> {
   const mode = auditStore.editorMode
   if (!mode) return
-  const build = mode === 'start' ? buildStartEditPayload : buildEndEditPayload
+  const build =
+    mode === 'start'
+      ? buildStartEditPayload
+      : mode === 'end'
+        ? buildEndEditPayload
+        : buildPortionEditPayload
   const payload = build(
     auditStore.editorNodes,
     auditStore.editorProfiles,

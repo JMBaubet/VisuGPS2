@@ -90,12 +90,12 @@
         />
       </div>
 
-      <!-- Éditeur de trace : déport des extrémités (la portion arrive avec le
-           même mode, un bouton s'y ajoute). -->
+      <!-- Éditeur de trace : déport des extrémités et portion remplacée. -->
       <v-divider />
       <div class="audit-findings__footer">
         <v-btn
           block
+          size="small"
           color="primary"
           variant="tonal"
           prepend-icon="mdi-map-marker-up"
@@ -106,6 +106,7 @@
         </v-btn>
         <v-btn
           block
+          size="small"
           color="primary"
           variant="tonal"
           prepend-icon="mdi-map-marker-down"
@@ -113,6 +114,17 @@
           @click="emit('edit', 'end')"
         >
           Déporter l'Arrivée
+        </v-btn>
+        <v-btn
+          block
+          size="small"
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-pencil"
+          :disabled="editDisabled"
+          @click="emit('edit', 'portion')"
+        >
+          Modifier une portion
         </v-btn>
       </div>
     </div>
@@ -248,14 +260,24 @@ function kindColor(f: Finding): string {
 </script>
 
 <style scoped>
+/* Le contenu du tiroir est une colonne dont seule la liste défile : le pied
+   (boutons de l'éditeur) reste toujours visible, quelle que soit la hauteur
+   de la fenêtre. */
+:deep(.v-navigation-drawer__content) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .audit-findings {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1 1 auto;
   min-height: 0;
 }
+
 .audit-findings-list {
-  flex: 1;
+  flex: 1 1 0;
   overflow-y: auto;
   min-height: 0;
 }
@@ -267,11 +289,7 @@ function kindColor(f: Finding): string {
   flex-direction: column;
   gap: 4px;
   flex: 0 0 auto;
-  padding: 12px;
-}
-
-:deep(.v-navigation-drawer__content) {
-  overflow: hidden;
+  padding: 8px 12px 12px;
 }
 
 /* Même présentation que les cartes d'Altimétrie : cadre par défaut, violet à

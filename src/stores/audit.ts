@@ -804,8 +804,24 @@ export const useAuditStore = defineStore('audit', () => {
     if (editorNodes.value.length >= maxAnchors) return
 
     const last = working.value.length - 1
+    // Portion : le second clic borne la fin ; il doit suivre le début et la
+    // plage remplacée ne doit pas recouvrir une anomalie à traiter.
+    let portionSpan: [number, number] | null = null
+    if (mode === 'portion' && editorNodes.value.length === 1) {
+      const first = editorNodes.value[0].anchorId
+      const firstIndex =
+        first === null ? -1 : working.value.findIndex((p) => p.id === first)
+      if (firstIndex < 0) return
+      if (index <= firstIndex) {
+        editorMessage.value =
+          'Le point de fin doit suivre le point de début sur la trace.'
+        return
+      }
+      if (index - firstIndex > 1) portionSpan = [firstIndex + 1, index - 1]
+    }
     const span: [number, number] | null =
-      mode === 'start'
+      portionSpan ??
+      (mode === 'start'
         ? index > 0
           ? [0, index - 1]
           : null
@@ -813,7 +829,7 @@ export const useAuditStore = defineStore('audit', () => {
           ? index < last
             ? [index + 1, last]
             : null
-          : null
+          : null)
     if (span) {
       const blocked = findings.value.find((finding) => {
         if (finding.status !== 'pending') return false
@@ -829,6 +845,11 @@ export const useAuditStore = defineStore('audit', () => {
     const node: EditNode = { lat: point.lat, lon: point.lon, anchorId: point.id }
     editorNodes.value = [...editorNodes.value, node]
 
+    if (mode === 'portion' && editorNodes.value.length === 1) {
+      editorMessage.value =
+        'Cliquez le point de fin de la portion sur la trace.'
+      return
+    }
     if (mode === 'portion' && editorNodes.value.length === 2) {
       editorProfiles.value = [editorNextProfile.value]
       editorCoords.value = [[]]
@@ -915,6 +936,29 @@ export const useAuditStore = defineStore('audit', () => {
       editorCoords.value = editorCoords.value.slice(1)
       editorStatus.value = editorStatus.value.slice(1)
       editorErrors.value = editorErrors.value.slice(1)
+      return
+    }
+    if (mode === 'portion') {
+      // Les deux ancres restent : on retire le dernier point de passage et on
+      // fusionne les deux segments qu'il séparait (le segment amont repart en
+      // calcul jusqu'à la borne de fin).
+      if (editorNodes.value.length <= 2) return
+      const knot = editorNodes.value.length - 2
+      const nodes = [...editorNodes.value]
+      nodes.splice(knot, 1)
+      editorNodes.value = nodes
+      const profiles = [...editorProfiles.value]
+      profiles.splice(knot, 1)
+      editorProfiles.value = profiles
+      const coords = [...editorCoords.value]
+      coords.splice(knot - 1, 2, [])
+      editorCoords.value = coords
+      const status = [...editorStatus.value]
+      status.splice(knot - 1, 2, 'idle')
+      editorStatus.value = status
+      const errors = [...editorErrors.value]
+      errors.splice(knot - 1, 2, null)
+      editorErrors.value = errors
       return
     }
     if (editorNodes.value.length <= 1) return
