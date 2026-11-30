@@ -42,6 +42,8 @@ export interface AuditPoint {
 export interface LatLon {
   lat: number
   lon: number
+  /** Altitude ORS (m), quand le service la renvoie. */
+  ele?: number | null
 }
 
 export interface FindingPair {
@@ -177,6 +179,10 @@ export interface TraceEdit {
   kind: EditKind
   segments: EditSegment[]
   insertedIds: number[]
+  /** Ancre conservée avant le bloc inséré (arrivée, portion), si elle existe. */
+  anchorBeforeId?: number | null
+  /** Ancre conservée après le bloc inséré (départ, portion), si elle existe. */
+  anchorAfterId?: number | null
   undo: EditUndo
 }
 
@@ -216,6 +222,8 @@ export interface ApplyEditPayload {
 export interface SelectedEditSegment {
   editId: string
   segmentIndex: number
+  /** Cadrer toute la modification (clic dans la liste) plutôt qu'un segment. */
+  whole?: boolean
 }
 
 // ─── Éditeur de trace (état de la session en cours) ───────────────────
@@ -230,6 +238,8 @@ export type EditorMode = 'start' | 'end' | 'portion'
 export interface EditNode {
   lat: number
   lon: number
+  /** Altitude du point libre, quand ORS la fournit. */
+  ele?: number | null
   anchorId: number | null
 }
 
@@ -523,6 +533,7 @@ export const useAuditStore = defineStore('audit', () => {
     working.value = state.points
     findings.value = state.findings
     deletePreview.value = null
+    pruneEdits()
     syncNextPointId()
     await loadMapOverlays()
     await persistOrWarn()
@@ -557,6 +568,7 @@ export const useAuditStore = defineStore('audit', () => {
     })
     working.value = state.points
     findings.value = state.findings
+    pruneEdits()
     syncNextPointId()
     await loadMapOverlays()
     await persistOrWarn()
@@ -658,6 +670,32 @@ export const useAuditStore = defineStore('audit', () => {
   // ─── Éditions manuelles de la trace (mini éditeur) ──────────────
 
   /**
+   * Élague les segments d'édition dont les points ont disparu (correction
+   * d'anomalie ou autre édition). L'édition et son instantané d'annulation
+   * restent : seule la ré-édition du segment disparaît, la géométrie étant
+   * déjà intégrée à la trace.
+   */
+  function pruneEdits(): void {
+    if (edits.value.length === 0) return
+    const ids = new Set(working.value.map((point) => point.id))
+    let changed = false
+    const next = edits.value.map((edit) => {
+      const segments = edit.segments.filter(
+        (segment) =>
+          ids.has(segment.startId) &&
+          ids.has(segment.endId) &&
+          segment.pointIds.every((id) => ids.has(id)),
+      )
+      if (segments.length === edit.segments.length) return edit
+      changed = true
+      return { ...edit, segments }
+    })
+    edits.value = next
+    // Les index des segments peuvent avoir glissé : la sélection est abandonnée.
+    if (changed) selectedEditSegment.value = null
+  }
+
+  /**
    * Publie l'état d'une commande d'édition : trace, findings réalignés et
    * registre des modifications. L'archive est réécrite comme après toute
    * mutation de la trace de travail.
@@ -667,6 +705,7 @@ export const useAuditStore = defineStore('audit', () => {
     findings.value = state.findings
     edits.value = state.edits
     selectedEditSegment.value = null
+    pruneEdits()
     syncNextPointId()
     await loadMapOverlays()
     await persistOrWarn()
@@ -714,6 +753,25 @@ export const useAuditStore = defineStore('audit', () => {
       segmentIndex,
       profile,
       coords,
+    })
+    await adoptEditState(state)
+  }
+
+  /**
+   * Supprime une édition appliquée, même si elle n'est pas la dernière :
+   * la trace est restaurée autour de ses ancres conservées.
+   */
+  async function removeEdit(editId: string): Promise<void> {
+    assertEditable()
+    if (!currentTraceId.value) {
+      throw new Error("Aucune trace en cours d'audit.")
+    }
+    const state = await invoke<AuditEditState>('audit_remove_edit', {
+      traceId: currentTraceId.value,
+      points: working.value,
+      findings: findings.value,
+      edits: edits.value,
+      editId,
     })
     await adoptEditState(state)
   }
@@ -800,68 +858,93 @@ export const useAuditStore = defineStore('audit', () => {
     const mode = editorMode.value
     const point = working.value[index]
     if (!mode || !point) return
-    const maxAnchors = mode === 'portion' ? 2 : 1
-    if (editorNodes.value.length >= maxAnchors) return
 
-    const last = working.value.length - 1
-    // Portion : le second clic borne la fin ; il doit suivre le début et la
-    // plage remplacée ne doit pas recouvrir une anomalie à traiter.
-    let portionSpan: [number, number] | null = null
-    if (mode === 'portion' && editorNodes.value.length === 1) {
-      const first = editorNodes.value[0].anchorId
-      const firstIndex =
-        first === null ? -1 : working.value.findIndex((p) => p.id === first)
+    /** Refuse la plage si une anomalie encore à traiter s'y trouve. */
+    const refuseOnAnomaly = (span: [number, number]): boolean => {
+      const blocked = findings.value.find((finding) => {
+        if (finding.status !== 'pending') return false
+        const part = finding.parts[0]
+        return part !== undefined && part.e >= span[0] && part.s <= span[1]
+      })
+      if (!blocked) return false
+      editorMessage.value = `La portion recouvre « ${blocked.label} », encore à traiter.`
+      return true
+    }
+
+    if (mode === 'portion') {
+      if (editorNodes.value.length === 0) {
+        editorNodes.value = [
+          {
+            lat: point.lat,
+            lon: point.lon,
+            ele: point.ele ?? null,
+            anchorId: point.id,
+          },
+        ]
+        editorMessage.value =
+          'Ajoutez des points intermédiaires, puis cliquez le point de fin sur la trace.'
+        return
+      }
+      const nodes = editorNodes.value
+      const last = nodes[nodes.length - 1]
+      // Portion déjà refermée (dernier nœud = borne de fin).
+      if (nodes.length > 1 && last?.anchorId !== null) return
+      const first = nodes[0]
+      if (first.anchorId === null) return
+      const firstIndex = working.value.findIndex(
+        (candidate) => candidate.id === first.anchorId,
+      )
       if (firstIndex < 0) return
       if (index <= firstIndex) {
         editorMessage.value =
           'Le point de fin doit suivre le point de début sur la trace.'
         return
       }
-      if (index - firstIndex > 1) portionSpan = [firstIndex + 1, index - 1]
+      if (index - firstIndex > 1) {
+        if (refuseOnAnomaly([firstIndex + 1, index - 1])) return
+      }
+      const node: EditNode = {
+        lat: point.lat,
+        lon: point.lon,
+        ele: point.ele ?? null,
+        anchorId: point.id,
+      }
+      editorNodes.value = [...nodes, node]
+      editorProfiles.value = [...editorProfiles.value, editorNextProfile.value]
+      editorCoords.value = [...editorCoords.value, []]
+      editorStatus.value = [...editorStatus.value, 'idle']
+      editorErrors.value = [...editorErrors.value, null]
+      editorMessage.value =
+        'Portion refermée. Ajustez les points de passage ou Terminez.'
+      return
     }
+
+    // Déport d'une extrémité : une seule ancre.
+    if (editorNodes.value.length >= 1) return
+    const last = working.value.length - 1
     const span: [number, number] | null =
-      portionSpan ??
-      (mode === 'start'
+      mode === 'start'
         ? index > 0
           ? [0, index - 1]
           : null
-        : mode === 'end'
-          ? index < last
-            ? [index + 1, last]
-            : null
-          : null)
-    if (span) {
-      const blocked = findings.value.find((finding) => {
-        if (finding.status !== 'pending') return false
-        const part = finding.parts[0]
-        return part !== undefined && part.e >= span[0] && part.s <= span[1]
-      })
-      if (blocked) {
-        editorMessage.value = `La portion recouvre « ${blocked.label} », encore à traiter.`
-        return
-      }
-    }
+        : index < last
+          ? [index + 1, last]
+          : null
+    if (span && refuseOnAnomaly(span)) return
 
-    const node: EditNode = { lat: point.lat, lon: point.lon, anchorId: point.id }
-    editorNodes.value = [...editorNodes.value, node]
-
-    if (mode === 'portion' && editorNodes.value.length === 1) {
-      editorMessage.value =
-        'Cliquez le point de fin de la portion sur la trace.'
-      return
-    }
-    if (mode === 'portion' && editorNodes.value.length === 2) {
-      editorProfiles.value = [editorNextProfile.value]
-      editorCoords.value = [[]]
-      editorStatus.value = ['idle']
-      editorErrors.value = [null]
-      editorMessage.value =
-        'Cliquez les points de passage entre les deux bornes, puis Terminer.'
-      return
-    }
-    if (mode !== 'portion') {
-      editorMessage.value = anchorHint(mode)
-    }
+    editorNodes.value = [
+      {
+        lat: point.lat,
+        lon: point.lon,
+        ele: point.ele ?? null,
+        anchorId: point.id,
+      },
+    ]
+    editorProfiles.value = []
+    editorCoords.value = []
+    editorStatus.value = []
+    editorErrors.value = []
+    editorMessage.value = anchorHint(mode)
   }
 
   /**
@@ -874,7 +957,7 @@ export const useAuditStore = defineStore('audit', () => {
       // Le premier clic doit être une ancre sur la trace.
       return
     }
-    const node: EditNode = { lat, lon, anchorId: null }
+    const node: EditNode = { lat, lon, ele: null, anchorId: null }
     const profile = editorNextProfile.value
 
     if (mode === 'start') {
@@ -899,12 +982,29 @@ export const useAuditStore = defineStore('audit', () => {
       return
     }
 
-    // Portion : insertion avant la borne de fin ; le segment coupé repart en
-    // calcul, la moitié amont garde son profil, la nouvelle reçoit le courant.
+    // Portion encore ouverte (seul le début est posé, ou le dernier nœud est
+    // un point intermédiaire) : le nouveau point s'ajoute en fin de chemin.
+    const nodes = editorNodes.value
+    const last = nodes[nodes.length - 1]
+    const closed = nodes.length > 1 && last?.anchorId !== null
+    if (!closed) {
+      editorNodes.value = [...nodes, node]
+      editorProfiles.value = [...editorProfiles.value, profile]
+      editorCoords.value = [...editorCoords.value, []]
+      editorStatus.value = [...editorStatus.value, 'idle']
+      editorErrors.value = [...editorErrors.value, null]
+      editorMessage.value =
+        'Ajoutez des points intermédiaires, puis cliquez le point de fin sur la trace.'
+      return
+    }
+
+    // Portion refermée : insertion avant la borne de fin ; le segment coupé
+    // repart en calcul, la moitié amont garde son profil, la nouvelle reçoit
+    // le profil courant.
     const at = editorNodes.value.length - 1
-    const nodes = [...editorNodes.value]
-    nodes.splice(at, 0, node)
-    editorNodes.value = nodes
+    const closedNodes = [...editorNodes.value]
+    closedNodes.splice(at, 0, node)
+    editorNodes.value = closedNodes
 
     const profiles = [...editorProfiles.value]
     profiles.splice(at, 0, profile)
@@ -939,14 +1039,27 @@ export const useAuditStore = defineStore('audit', () => {
       return
     }
     if (mode === 'portion') {
+      const nodes = editorNodes.value
+      const last = nodes[nodes.length - 1]
+      const closed = nodes.length > 1 && last?.anchorId !== null
+      if (!closed) {
+        // Portion ouverte : on retire le dernier point intermédiaire.
+        if (nodes.length <= 1) return
+        editorNodes.value = nodes.slice(0, -1)
+        editorProfiles.value = editorProfiles.value.slice(0, -1)
+        editorCoords.value = editorCoords.value.slice(0, -1)
+        editorStatus.value = editorStatus.value.slice(0, -1)
+        editorErrors.value = editorErrors.value.slice(0, -1)
+        return
+      }
       // Les deux ancres restent : on retire le dernier point de passage et on
       // fusionne les deux segments qu'il séparait (le segment amont repart en
       // calcul jusqu'à la borne de fin).
-      if (editorNodes.value.length <= 2) return
-      const knot = editorNodes.value.length - 2
-      const nodes = [...editorNodes.value]
-      nodes.splice(knot, 1)
-      editorNodes.value = nodes
+      if (nodes.length <= 2) return
+      const knot = nodes.length - 2
+      const trimmed = [...editorNodes.value]
+      trimmed.splice(knot, 1)
+      editorNodes.value = trimmed
       const profiles = [...editorProfiles.value]
       profiles.splice(knot, 1)
       editorProfiles.value = profiles
@@ -967,6 +1080,25 @@ export const useAuditStore = defineStore('audit', () => {
     editorCoords.value = editorCoords.value.slice(0, -1)
     editorStatus.value = editorStatus.value.slice(0, -1)
     editorErrors.value = editorErrors.value.slice(0, -1)
+  }
+
+  /**
+   * Aimante un point de passage libre sur la voirie : ORS renvoie les
+   * coordonnées réellement accrochées au réseau, à la place du clic. Les
+   * ancres de trace ne bougent jamais.
+   */
+  function snapEditorNode(index: number, coord: LatLon): void {
+    const node = editorNodes.value[index]
+    if (!node || node.anchorId !== null) return
+    if (node.lat === coord.lat && node.lon === coord.lon) return
+    const nodes = [...editorNodes.value]
+    nodes[index] = {
+      ...node,
+      lat: coord.lat,
+      lon: coord.lon,
+      ele: coord.ele ?? node.ele ?? null,
+    }
+    editorNodes.value = nodes
   }
 
   /** Publie l'état d'un segment calculé (ou en échec). */
@@ -1207,6 +1339,7 @@ export const useAuditStore = defineStore('audit', () => {
     restore,
     applyEdit,
     rerouteSegment,
+    removeEdit,
     undoEdit,
     selectEditSegment,
     beginEdit,
@@ -1216,6 +1349,7 @@ export const useAuditStore = defineStore('audit', () => {
     editorAddAnchor,
     editorAddFree,
     editorRemoveLast,
+    snapEditorNode,
     setEditorSegment,
     editorForceManual,
     applyDelete,

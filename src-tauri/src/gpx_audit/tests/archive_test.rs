@@ -314,6 +314,8 @@ fn test_archive_round_trips_manual_edits() {
             reroutes: 2,
         }],
         inserted_ids: vec![4, 5],
+        anchor_before_id: None,
+        anchor_after_id: Some(1),
         undo: EditUndo {
             orig_pts: make_points(2),
             first_no: 1,

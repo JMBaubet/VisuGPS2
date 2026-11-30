@@ -92,8 +92,12 @@ export const LAYER_IDS = {
   applied: 'lyr-applied',
   trace: 'lyr-trace',
   editCasing: 'lyr-edit-casing',
-  editLines: 'lyr-edit-lines',
-  editManual: 'lyr-edit-manual',
+  editStart: 'lyr-edit-start',
+  editStartManual: 'lyr-edit-start-manual',
+  editPortion: 'lyr-edit-portion',
+  editPortionManual: 'lyr-edit-portion-manual',
+  editEnd: 'lyr-edit-end',
+  editEndManual: 'lyr-edit-end-manual',
   editDraft: 'lyr-edit-draft',
   editDraftManual: 'lyr-edit-draft-manual',
   traceEnds: 'lyr-trace-ends',
@@ -220,8 +224,12 @@ export function detachRegistries(regs: AuditRegistries): void {
 const CLICKABLE_IDS: string[] = [
   LAYER_IDS.applied,
   LAYER_IDS.traceEnds,
-  LAYER_IDS.editLines,
-  LAYER_IDS.editManual,
+  LAYER_IDS.editStart,
+  LAYER_IDS.editStartManual,
+  LAYER_IDS.editPortion,
+  LAYER_IDS.editPortionManual,
+  LAYER_IDS.editEnd,
+  LAYER_IDS.editEndManual,
   LAYER_IDS.anomalyLines,
   LAYER_IDS.anomalyPoints,
 ]
@@ -310,50 +318,60 @@ export function initAuditLayers(
     clickHandler,
   )
 
-  // 5. Segments des éditions manuelles — au-dessus de la trace : le profil
-  // porte la couleur (voiture, vélo) et le segment sélectionné un liseré blanc.
-  // Le profil manuel est en pointillés gris.
+  // 5. Segments des éditions manuelles — au-dessus de la trace. L'ordre des
+  // couches fixe l'empilement : départ (le plus large) sous les portions, elles
+  // mêmes sous l'arrivée (le plus fin). Deux couches par famille pour le style
+  // plein ou pointillé (tracé manuel).
   regs.edits.add(LAYER_IDS.editCasing, emptyFC(), {
     type: 'line',
     filter: ['==', ['get', 'selected'], true] as unknown as FilterSpecification,
     paint: {
       'line-color': '#ffffff',
-      'line-width': 9,
+      'line-width': ['get', 'casingWidth'],
       'line-opacity': 0.95,
     },
     layout: { 'line-cap': 'round', 'line-join': 'round' },
   })
-  regs.edits.add(
-    LAYER_IDS.editLines,
-    emptyFC(),
-    {
-      type: 'line',
-      filter: ['==', ['get', 'dashed'], false] as unknown as FilterSpecification,
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': ['get', 'width'],
-        'line-opacity': 0.95,
+  const editFamily = (
+    solidId: string,
+    dashedId: string,
+    kind: string,
+  ): void => {
+    regs.edits.add(
+      solidId,
+      emptyFC(),
+      {
+        type: 'line',
+        filter: ['all', ['==', ['get', 'kind'], kind], ['==', ['get', 'dashed'], false]] as unknown as FilterSpecification,
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': ['get', 'width'],
+          'line-opacity': 0.95,
+        },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
       },
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-    },
-    editClickHandler,
-  )
-  regs.edits.add(
-    LAYER_IDS.editManual,
-    emptyFC(),
-    {
-      type: 'line',
-      filter: ['==', ['get', 'dashed'], true] as unknown as FilterSpecification,
-      paint: {
-        'line-color': ['get', 'color'],
-        'line-width': ['get', 'width'],
-        'line-opacity': 0.95,
-        'line-dasharray': [1.5, 1.5],
+      editClickHandler,
+    )
+    regs.edits.add(
+      dashedId,
+      emptyFC(),
+      {
+        type: 'line',
+        filter: ['all', ['==', ['get', 'kind'], kind], ['==', ['get', 'dashed'], true]] as unknown as FilterSpecification,
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': ['get', 'width'],
+          'line-opacity': 0.95,
+          'line-dasharray': [1.5, 1.5],
+        },
+        layout: { 'line-cap': 'butt', 'line-join': 'round' },
       },
-      layout: { 'line-cap': 'butt', 'line-join': 'round' },
-    },
-    editClickHandler,
-  )
+      editClickHandler,
+    )
+  }
+  editFamily(LAYER_IDS.editStart, LAYER_IDS.editStartManual, 'start')
+  editFamily(LAYER_IDS.editPortion, LAYER_IDS.editPortionManual, 'portion')
+  editFamily(LAYER_IDS.editEnd, LAYER_IDS.editEndManual, 'end')
 
   // 6. Chemin en cours d'édition : au-dessus des segments appliqués, sans
   // clic (c'est un aperçu). Les segments manuels et la portion remplacée sont

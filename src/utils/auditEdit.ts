@@ -32,11 +32,11 @@ export interface EditPath {
 }
 
 function inputPoint(node: EditNode): EditInputPoint {
-  return { lat: node.lat, lon: node.lon, ele: null }
+  return { lat: node.lat, lon: node.lon, ele: node.ele ?? null }
 }
 
 function inputCoord(coord: LatLon): EditInputPoint {
-  return { lat: coord.lat, lon: coord.lon, ele: null }
+  return { lat: coord.lat, lon: coord.lon, ele: coord.ele ?? null }
 }
 
 function segmentInput(

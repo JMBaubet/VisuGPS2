@@ -29,7 +29,7 @@ use super::preview::{delete_preview, DeletePreview};
 use super::routing::routes_identical;
 use super::types::{
     ApplyEditPayload, AuditDetectionResult, AuditEditState, AuditParams, AuditPoint, AuditState,
-    CorrectionType, EditProfile, Finding, FindingStatus, LatLon, TraceEdit,
+    CorrectionType, EditProfile, Finding, FindingStatus, LatLon, RoutePoint, TraceEdit,
 };
 
 // ─── Lecture des paramètres ───────────────────────────────────────────
@@ -269,7 +269,7 @@ pub fn audit_apply_route(
     finding_id: String,
     start: usize,
     end: usize,
-    coords: Vec<LatLon>,
+    coords: Vec<RoutePoint>,
     profile: String,
     next_point_id: u32,
 ) -> Result<AuditState, String> {
@@ -360,7 +360,7 @@ pub fn audit_reroute_segment(
     edit_id: String,
     segment_index: usize,
     profile: EditProfile,
-    coords: Vec<LatLon>,
+    coords: Vec<RoutePoint>,
 ) -> Result<AuditEditState, String> {
     let state = super::edit::reroute_segment(
         points,
@@ -378,6 +378,26 @@ pub fn audit_reroute_segment(
         segment_index,
         profile,
         state.points.len()
+    );
+    Ok(state)
+}
+
+/// Supprime une édition appliquée, même si elle n'est pas la dernière.
+#[tauri::command]
+pub fn audit_remove_edit(
+    trace_id: String,
+    points: Vec<AuditPoint>,
+    findings: Vec<Finding>,
+    edits: Vec<TraceEdit>,
+    edit_id: String,
+) -> Result<AuditEditState, String> {
+    let state = super::edit::remove_edit(points, findings, edits, &edit_id)?;
+    println!(
+        "[audit] remove_edit trace={} edit={} -> {} points, {} modifications",
+        trace_id,
+        edit_id,
+        state.points.len(),
+        state.edits.len()
     );
     Ok(state)
 }

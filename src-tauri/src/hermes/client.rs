@@ -174,6 +174,31 @@ impl HermesClient {
         .await
     }
 
+    /// Aimante un point sur le réseau routier (`POST {orsBaseUrl}/snap/{profile}`).
+    ///
+    /// Corps ORS : `{ "locations": [[lon, lat]] }` ; la réponse porte la
+    /// coordonnée accrochée et la distance parcourue pour l'atteindre.
+    pub async fn ors_snap(
+        &self,
+        profile: &str,
+        longitude: f64,
+        latitude: f64,
+        timeout: Duration,
+    ) -> Result<serde_json::Value, String> {
+        let url = format!("{}/snap/{}", self.ors_base_url, profile);
+        let body = serde_json::json!({
+            "locations": [[longitude, latitude]],
+        });
+        self.send_json(
+            reqwest::Method::POST,
+            &url,
+            Some(body.to_string()),
+            timeout,
+            false,
+        )
+        .await
+    }
+
     async fn send_json<T: DeserializeOwned>(
         &self,
         method: reqwest::Method,

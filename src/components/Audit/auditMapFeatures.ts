@@ -486,18 +486,21 @@ export function buildEditRender(
       for (let i = start; i <= end; i++) coords.push(lngLat(points, i))
 
       const manual = segment.profile === 'manual'
-      const color = manual
-        ? AUDIT_COLORS.editManual
-        : segment.profile === 'car'
-          ? AUDIT_COLORS.routeCar
-          : AUDIT_COLORS.routeBike
+      // La nature de la modification donne la couleur ; le profil ne décide
+      // plus que du style (trait pointillé pour un tracé manuel). Les largeurs
+      // décroissantes rendent lisibles des tracés superposés : départ (le plus
+      // large, dessous), portion, arrivée (le plus fin, dessus).
+      const color = editKindColor(edit)
+      const width = edit.kind === 'start' ? 10 : edit.kind === 'end' ? 6 : 8
       const isSelected =
         selected?.editId === edit.id && selected.segmentIndex === segmentIndex
 
       lines.push(
         lineFeature(coords, {
           color,
-          width: 6,
+          width,
+          casingWidth: width + 4,
+          kind: edit.kind,
           dashed: manual,
           selected: isSelected,
           editId: edit.id,
@@ -509,10 +512,23 @@ export function buildEditRender(
   return lines
 }
 
-/** Couleur d'un segment selon son profil (chartes des trois cartes). */
+/** Couleur d'un segment selon son profil (aperçu d'édition). */
 function editProfileColor(profile: EditProfile): string {
   if (profile === 'manual') return AUDIT_COLORS.editManual
   return profile === 'car' ? AUDIT_COLORS.routeCar : AUDIT_COLORS.routeBike
+}
+
+/**
+ * Couleur d'une édition appliquée, par nature : départ en vert, arrivée en
+ * rouge, portion en vert clair, portion supprimée en bleu-gris foncé.
+ */
+export function editKindColor(edit: TraceEdit): string {
+  if (edit.kind === 'start') return '#4CAF50'
+  if (edit.kind === 'end') return '#F44336'
+  if (edit.insertedIds.length === 0 && edit.undo.origPts.length > 0) {
+    return '#455A64'
+  }
+  return '#8BC34A'
 }
 
 /**

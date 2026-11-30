@@ -41,6 +41,7 @@ import AuditFindingsPanel from '../components/Audit/AuditFindingsPanel.vue'
 import AuditMap from '../components/Audit/AuditMap.vue'
 import AuditActionPanel from '../components/Audit/AuditActionPanel.vue'
 import AuditEditPanel from '../components/Audit/AuditEditPanel.vue'
+import AuditEditSegmentMenu from '../components/Audit/AuditEditSegmentMenu.vue'
 import ConfirmExitDialog from '../components/Audit/dialogs/ConfirmExitDialog.vue'
 import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
@@ -139,7 +140,8 @@ function onFindingSelected(findingId: string) {
   // Pendant une édition, la liste ne change pas la sélection : le clic de
   // carte appartient au chemin en cours.
   if (auditStore.editorMode) return
-  // Changer d'anomalie abandonne les aperçus en cours.
+  // Changer d'anomalie abandonne les aperçus en cours et le menu de segment.
+  auditStore.selectEditSegment(null)
   auditStore.clearDeletePreview()
   auditStore.clearRoutePreview()
   auditStore.setRouteRange(null)
@@ -154,8 +156,33 @@ function onEditRequested(mode: EditorMode) {
   auditStore.clearDeletePreview()
   auditStore.clearRoutePreview()
   auditStore.setRouteRange(null)
+  auditStore.selectEditSegment(null)
   auditStore.selectFinding(null)
   auditStore.beginEdit(mode)
+}
+
+/** Supprime une édition de trace appliquée (déport, portion). */
+async function onRemoveEdit(editId: string) {
+  try {
+    await auditStore.removeEdit(editId)
+    ui.showSuccess('Modification supprimée.')
+  } catch (error) {
+    const message =
+      typeof error === 'string' ? error : 'Suppression impossible.'
+    ui.showError(message)
+  }
+}
+
+/** Annule la dernière édition de trace appliquée. */
+async function onUndoEdit() {
+  try {
+    await auditStore.undoEdit()
+    ui.showSuccess('Dernière modification annulée.')
+  } catch (error) {
+    const message =
+      typeof error === 'string' ? error : 'Annulation impossible.'
+    ui.showError(message)
+  }
 }
 
 /** Ferme le panneau d'action (désélection) — les aperçus sont abandonnés. */
@@ -226,6 +253,8 @@ async function onApplyConfirmed() {
         :selected-id="auditStore.selectedFindingId"
         @select="onFindingSelected"
         @edit="onEditRequested"
+        @undo-edit="onUndoEdit"
+        @remove-edit="onRemoveEdit"
       />
 
       <!-- Zone centrale : carte d'audit (rendu des anomalies et étiquettes). -->
@@ -248,6 +277,10 @@ async function onApplyConfirmed() {
           />
 
           <AuditEditPanel v-if="auditStore.editorMode" />
+
+          <AuditEditSegmentMenu
+            v-if="auditStore.selectedEditSegment && !auditStore.editorMode"
+          />
         </div>
       </v-main>
 

@@ -16,7 +16,7 @@ use crate::gpx_audit::corrections::{apply_delete, apply_route, mark_fp, undo_cor
 use crate::gpx_audit::pipeline::{self, renumber_findings};
 use crate::gpx_audit::types::{
     AuditPoint, AuditState, CorrectionType, Finding, FindingContext, FindingContextIds,
-    FindingKind, FindingPart, FindingStatus, LatLon, PartRole,
+    FindingKind, FindingPart, FindingStatus, PartRole, RoutePoint,
 };
 use crate::import_gpx::{
     get_geojson_path, get_trace_gpx_path, get_traces_path, load_registry, save_registry, Point3D,
@@ -266,13 +266,15 @@ fn test_apply_route_validates_profile() {
     let points = make_trace_points(20);
     let findings = vec![make_finding("ar-1", FindingKind::Ar, 5, 10)];
     let coords = vec![
-        LatLon {
+        RoutePoint {
             lat: 45.0,
             lon: 2.0,
+            ele: None,
         },
-        LatLon {
+        RoutePoint {
             lat: 45.0,
             lon: 2.1,
+            ele: None,
         },
     ];
     let err = apply_route(points, findings, "ar-1", 5, 8, coords, "unknown", 100)
@@ -284,9 +286,10 @@ fn test_apply_route_validates_profile() {
 fn test_apply_route_rejects_incomplete_tracé() {
     let points = make_trace_points(20);
     let findings = vec![make_finding("ar-1", FindingKind::Ar, 5, 10)];
-    let coords = vec![LatLon {
+    let coords = vec![RoutePoint {
         lat: 45.0,
         lon: 2.0,
+        ele: None,
     }];
     let err = apply_route(
         points,
@@ -309,13 +312,15 @@ fn test_apply_route_with_anchor_only_coords_empties_interior() {
     let points = make_trace_points(20);
     let findings = vec![make_finding("ar-1", FindingKind::Ar, 5, 10)];
     let coords = vec![
-        LatLon {
+        RoutePoint {
             lat: points[3].lat,
             lon: points[3].lon,
+            ele: None,
         },
-        LatLon {
+        RoutePoint {
             lat: points[6].lat,
             lon: points[6].lon,
+            ele: None,
         },
     ];
 

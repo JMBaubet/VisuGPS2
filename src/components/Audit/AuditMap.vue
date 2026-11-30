@@ -26,8 +26,10 @@ import 'mapbox-gl/dist/mapbox-gl.css'
 import {
   useAuditStore,
   type DeletePreview,
+  type EditorMode,
   type Finding,
   type LabelItem,
+  type SelectedEditSegment,
 } from '../../stores/audit'
 import { useSettingsStore } from '../../stores/settings'
 import { useAppStore } from '../../stores/app'
@@ -296,9 +298,88 @@ function onEditSegmentClick(e: mapboxgl.MapLayerMouseEvent): void {
     | { editId?: string; segmentIndex?: number }
     | undefined
   if (!props?.editId || props.segmentIndex === undefined) return
+  // Le menu du segment remplace le panneau d'action de l'anomalie.
+  auditStore.selectFinding(null)
   auditStore.selectEditSegment({
     editId: props.editId,
     segmentIndex: Number(props.segmentIndex),
+  })
+}
+
+/**
+ * Cadre une modification (clic dans la liste) ou un segment (clic sur la
+ * carte) à 80 % de l'espace utile, en réservant la place du menu.
+ */
+function fitEditSegment(selection: SelectedEditSegment): void {
+  whenMapReady(() => {
+    const instance = map.value
+    if (!instance) return
+    const edit = auditStore.edits.find((item) => item.id === selection.editId)
+    if (!edit) return
+    const points = auditStore.working
+    const indexById = new Map<number, number>()
+    points.forEach((point, index) => indexById.set(point.id, index))
+
+    const segments = selection.whole
+      ? edit.segments
+      : [edit.segments[selection.segmentIndex]].filter(
+          (segment) => segment !== undefined,
+        )
+
+    const bounds = new mapboxgl.LngLatBounds()
+    let count = 0
+    for (const segment of segments) {
+      if (!segment) continue
+      const start = indexById.get(segment.startId)
+      const end = indexById.get(segment.endId)
+      if (start === undefined || end === undefined || end < start) continue
+      for (let index = start; index <= end; index++) {
+        bounds.extend([points[index].lon, points[index].lat])
+        count++
+      }
+    }
+    if (count < 2) return
+    instance.fitBounds(bounds, {
+      padding: framePadding(instance.getContainer(), {
+        left: ACTION_PANEL_RESERVE,
+      }),
+      duration: 600,
+    })
+  })
+}
+
+/** Zoom permettant de voir un rayon de `radiusM` mètres autour d'une latitude. */
+function zoomForRadius(
+  instance: mapboxgl.Map,
+  lat: number,
+  radiusM: number,
+): number {
+  const container = instance.getContainer()
+  const usableWidth = Math.max(1, container.clientWidth - ACTION_PANEL_RESERVE)
+  const usableHeight = Math.max(1, container.clientHeight)
+  const radiusPx = Math.max(1, Math.min(usableWidth, usableHeight) / 2)
+  const metersPerPixel = radiusM / radiusPx
+  const zoom = Math.log2(
+    (156543.03392 * Math.cos((lat * Math.PI) / 180)) / metersPerPixel,
+  )
+  return Math.min(20, Math.max(1, zoom))
+}
+
+/** Centre la carte sur l'extrémité à déporter, avec un rayon d'environ 2 km. */
+function focusEditExtremity(mode: EditorMode): void {
+  if (mode !== 'start' && mode !== 'end') return
+  const points = auditStore.working
+  if (points.length === 0) return
+  const point = mode === 'start' ? points[0] : points[points.length - 1]
+  whenMapReady(() => {
+    const instance = map.value
+    if (!instance) return
+    instance.easeTo({
+      center: [point.lon, point.lat],
+      zoom: zoomForRadius(instance, point.lat, 2000),
+      padding: { left: ACTION_PANEL_RESERVE },
+      duration: 600,
+    })
   })
 }
 
@@ -314,9 +395,17 @@ function renderEdits(): void {
       type: 'FeatureCollection',
       features,
     }
-    regs.edits.update(LAYER_IDS.editCasing, collection)
-    regs.edits.update(LAYER_IDS.editLines, collection)
-    regs.edits.update(LAYER_IDS.editManual, collection)
+    for (const id of [
+      LAYER_IDS.editCasing,
+      LAYER_IDS.editStart,
+      LAYER_IDS.editStartManual,
+      LAYER_IDS.editPortion,
+      LAYER_IDS.editPortionManual,
+      LAYER_IDS.editEnd,
+      LAYER_IDS.editEndManual,
+    ]) {
+      regs.edits.update(id, collection)
+    }
   })
 }
 
@@ -434,12 +523,40 @@ function renderEditorMarkers(): void {
   })
 }
 
+/** Indice du point de trace le plus proche du clic, ou `null` (40 px). */
+function editorSnapIndex(event: mapboxgl.MapMouseEvent): number | null {
+  const instance = map.value
+  if (!instance) return null
+  const nodes = auditStore.editorNodes
+  const projected = auditStore.working.map((point) =>
+    instance.project([point.lon, point.lat]),
+  )
+  // Trace multiple : plusieurs points se superposent à l'écran. Le départ
+  // s'accroche au plus petit index (premier passage), l'arrivée et la fin de
+  // portion au plus grand (dernier passage).
+  const lastIndex = auditStore.working.length - 1
+  const preferLast =
+    auditStore.editorMode === 'end' ||
+    (auditStore.editorMode === 'portion' && nodes.length > 0)
+  return snapToPoint(projected, event.point, {
+    currentIndex: preferLast ? lastIndex : 0,
+    maxDistancePx: 40,
+    // Les passages d'une trace multiple ne sont pas superposés au pixel :
+    // quelques pixels de tolérance suffisent à départager les occurrences.
+    overlapTolerancePx: 8,
+  })
+}
+
 /**
- * Clic de l'éditeur : le premier clic (ou les deux premiers en portion) pose
- * une ancre accrochée à la trace ; les suivants ajoutent des points libres.
+ * Clic de l'éditeur :
+ * - déport : le premier clic pose l'ancre, les suivants sont libres ;
+ * - portion : le premier clic pose le début, les clics loin de la trace
+ *   ajoutent des points intermédiaires, et un clic **près de la trace**
+ *   referme la portion sur son point de fin.
  */
 function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
-  if (!auditStore.editorMode) return
+  const mode = auditStore.editorMode
+  if (!mode) return
   // Un segment est en cours de calcul : on attend son résultat avant d'en
   // ajouter un autre (les index du panneau restent stables).
   if (auditStore.editorStatus.includes('pending')) return
@@ -447,34 +564,29 @@ function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
   if (!instance || auditStore.working.length === 0) return
 
   const nodes = auditStore.editorNodes
-  const needsAnchor =
-    auditStore.editorMode === 'portion' ? nodes.length < 2 : nodes.length === 0
+  const last = nodes[nodes.length - 1]
+  const firstAnchorPending = nodes.length === 0
+  const portionClosed =
+    mode === 'portion' && nodes.length > 1 && last?.anchorId !== null
+  // Une portion est ouverte du premier clic jusqu'à la borne de fin : un clic
+  // près de la trace la referme, un clic libre ajoute un point intermédiaire.
+  const portionOpen = mode === 'portion' && nodes.length > 0 && !portionClosed
 
-  if (needsAnchor) {
-    const projected = auditStore.working.map((point) =>
-      instance.project([point.lon, point.lat]),
-    )
-    // Trace multiple : plusieurs points se superposent à l'écran. Le départ
-    // s'accroche au plus petit index (premier passage), l'arrivée au plus
-    // grand (dernier passage) ; en portion, le début prend le premier, la fin
-    // le dernier. `snapToPoint` départage les superpositions par proximité de
-    // l'index de référence.
-    const lastIndex = auditStore.working.length - 1
-    const preferLast =
-      auditStore.editorMode === 'end' ||
-      (auditStore.editorMode === 'portion' && nodes.length === 1)
-    const snapped = snapToPoint(projected, event.point, {
-      currentIndex: preferLast ? lastIndex : 0,
-      maxDistancePx: 30,
-      // Les passages d'une trace multiple ne sont pas superposés au pixel :
-      // quelques pixels de tolérance suffisent à départager les occurrences.
-      overlapTolerancePx: 8,
-    })
-    if (snapped === null) {
-      auditStore.setEditorMessage('Cliquez plus près de la trace pour poser ce point.')
+  const mayAnchor = firstAnchorPending || portionOpen
+  if (mayAnchor) {
+    const snapped = editorSnapIndex(event)
+    if (snapped !== null) {
+      auditStore.editorAddAnchor(snapped)
       return
     }
-    auditStore.editorAddAnchor(snapped)
+    if (firstAnchorPending) {
+      auditStore.setEditorMessage(
+        'Cliquez plus près de la trace pour poser ce point.',
+      )
+      return
+    }
+    // Portion ouverte et clic loin de la trace : point intermédiaire.
+    auditStore.editorAddFree(event.lngLat.lat, event.lngLat.lng)
     return
   }
 
@@ -501,6 +613,7 @@ function destroyMap(): void {
   clearDeleteHandles()
   clearRouteHandles()
   clearEditorMarkers()
+  clearExtremityMarkers()
   handleDrag = null
   handleProjected = []
   handleDomain = null
@@ -548,12 +661,60 @@ function fcLines(
   }
 }
 
+/** Pins des extrémités de la trace (départ vert, arrivée rouge). */
+let extremityMarkers: mapboxgl.Marker[] = []
+
+/** Retire les pins des extrémités. */
+function clearExtremityMarkers(): void {
+  for (const marker of extremityMarkers) marker.remove()
+  extremityMarkers = []
+}
+
+/**
+ * Affiche les pins des extrémités : vert et rouge ordinaires, ou leurs
+ * variantes darken-3 quand l'extrémité a été déportée.
+ */
+function renderExtremityPins(): void {
+  clearExtremityMarkers()
+  const instance = map.value
+  const points = auditStore.working
+  if (!instance || points.length < 2) return
+  const deportedStart = auditStore.edits.some((edit) => edit.kind === 'start')
+  const deportedEnd = auditStore.edits.some((edit) => edit.kind === 'end')
+  const start = points[0]
+  const end = points[points.length - 1]
+  const pins = [
+    {
+      lat: start.lat,
+      lon: start.lon,
+      color: deportedStart ? '#2E7D32' : PIN_COLORS.start,
+      title: deportedStart ? 'Départ déporté' : 'Départ',
+    },
+    {
+      lat: end.lat,
+      lon: end.lon,
+      color: deportedEnd ? '#C62828' : PIN_COLORS.end,
+      title: deportedEnd ? 'Arrivée déportée' : 'Arrivée',
+    },
+  ]
+  for (const pin of pins) {
+    const element = createPinElement(pin.color, pin.title)
+    if (!element) continue
+    element.style.zIndex = '2300'
+    const marker = new mapboxgl.Marker({ element, anchor: 'bottom' })
+      .setLngLat([pin.lon, pin.lat])
+      .addTo(instance)
+    extremityMarkers.push(marker)
+  }
+}
+
 function renderBaseTrace(fit = false): void {
   whenMapReady(() => {
     const points = auditStore.working
     if (points.length < 2) {
       regs.trace.update(LAYER_IDS.trace, emptyFC())
       regs.trace.update(LAYER_IDS.traceEnds, emptyFC())
+      clearExtremityMarkers()
       return
     }
 
@@ -563,6 +724,7 @@ function renderBaseTrace(fit = false): void {
       fcLine(coords, AUDIT_COLORS.trace, MAP_WIDTHS.trace, 0.95),
     )
 
+    renderExtremityPins()
     const start = coords[0]
     const end = coords[coords.length - 1]
     regs.trace.update(LAYER_IDS.traceEnds, {
@@ -1575,18 +1737,22 @@ watch(
   },
 )
 
-// Éditions et segment sélectionné : seuls les traits d'édition changent.
+// Éditions et segment sélectionné : les traits et les pins d'extrémité
+// dépendent de la présence d'un déport du départ ou de l'arrivée.
 watch(
   () => auditStore.edits,
   () => {
     renderEdits()
+    renderExtremityPins()
   },
 )
 
 watch(
   () => auditStore.selectedEditSegment,
-  () => {
+  (selection) => {
     renderEdits()
+    // Un segment sélectionné (liste ou carte) est cadré à 80 % de l'espace.
+    if (selection) fitEditSegment(selection)
   },
 )
 
@@ -1605,12 +1771,13 @@ watch(
   },
 )
 
-// Curseur en croix pendant une édition.
+// Curseur en croix pendant une édition et cadrage de l'extrémité à déporter.
 watch(
   () => auditStore.editorMode,
   (mode) => {
     const instance = map.value
     if (instance) instance.getCanvas().style.cursor = mode ? 'crosshair' : ''
+    if (mode) focusEditExtremity(mode)
   },
 )
 

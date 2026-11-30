@@ -152,6 +152,20 @@ pub struct LatLon {
     pub lon: f64,
 }
 
+/// Point d'un itinéraire ORS : coordonnées et altitude éventuelle.
+///
+/// Les réponses ORS demandées avec `elevation: true` portent l'altitude en
+/// troisième coordonnée ; elle est conservée pour les points insérés dans la
+/// trace (profil altimétrique et GPX).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutePoint {
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(default)]
+    pub ele: Option<f64>,
+}
+
 // ─── Point et résultat de détection ───────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -253,6 +267,12 @@ pub struct TraceEdit {
     pub segments: Vec<EditSegment>,
     /// Tous les points insérés par l'édition (nœuds et points de routage).
     pub inserted_ids: Vec<u32>,
+    /// Ancre conservée avant le bloc inséré (arrivée, portion), si elle existe.
+    #[serde(default)]
+    pub anchor_before_id: Option<u32>,
+    /// Ancre conservée après le bloc inséré (départ, portion), si elle existe.
+    #[serde(default)]
+    pub anchor_after_id: Option<u32>,
     pub undo: EditUndo,
 }
 

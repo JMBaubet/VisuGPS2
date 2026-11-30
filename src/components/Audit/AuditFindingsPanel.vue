@@ -83,33 +83,110 @@
         </v-list>
 
         <v-empty-state
-          v-else
+          v-else-if="auditStore.edits.length === 0"
           icon="mdi-check-circle"
           title="Aucune anomalie"
           text="La trace est propre."
         />
+
+        <!-- Modifications manuelles de la trace (déports et portions) : elles
+             ne sont pas des anomalies, mais restent listées et supprimables. -->
+        <template v-if="auditStore.edits.length > 0">
+          <v-divider class="mt-2" />
+          <v-list-subheader>Modifications de trace</v-list-subheader>
+          <v-list nav>
+            <v-list-item
+              v-for="edit in sortedEdits"
+              :key="edit.id"
+              class="audit-finding audit-edit-card"
+              @click="selectEdit(edit)"
+            >
+              <!-- En-tête compact : icône de nature, nombre de segments,
+                   suppression à droite. Le numéro d'occurrence ne sert pas. -->
+              <div class="audit-finding__header">
+                <v-icon
+                  :icon="editIcon(edit.kind)"
+                  :color="editColor(edit.kind)"
+                  size="18"
+                  :title="editLabel(edit.kind)"
+                />
+                <span class="audit-edit-card__count">
+                  {{ editSegmentsLabel(edit) }}
+                </span>
+                <v-spacer />
+                <v-btn
+                  icon="mdi-delete-outline"
+                  size="small"
+                  variant="text"
+                  color="error"
+                  title="Supprimer cette modification"
+                  :disabled="editDisabled"
+                  @click.stop="emit('remove-edit', edit.id)"
+                />
+              </div>
+
+              <!-- Profil altimétrique de la trace, avec la plage modifiée. -->
+              <ProfileSparkline
+                class="mt-1"
+                :profile="profileData.profile"
+                :ranges="editRanges(edit)"
+                :total-distance-m="profileData.totalM"
+              />
+
+              <!-- Portion : bornage du début ; déports : Départ / Arrivée en
+                   gris, puis la longueur. -->
+              <div class="audit-finding__range">
+                <span
+                  v-if="edit.kind === 'portion'"
+                  class="audit-finding__range-item"
+                >
+                  <span class="audit-finding__range-label">Début&nbsp;:</span>
+                  <span class="audit-finding__range-value">
+                    {{ formatKm(editStartM(edit)) }}
+                  </span>
+                </span>
+                <span v-else class="audit-finding__range-label">
+                  {{ editStartLabel(edit.kind) }}
+                </span>
+                <span class="audit-finding__range-item">
+                  <span class="audit-finding__range-label">
+                    Longueur&nbsp;:
+                  </span>
+                  <span class="audit-finding__range-value">
+                    {{ formatKm(editLengthM(edit)) }}
+                  </span>
+                </span>
+              </div>
+
+            </v-list-item>
+          </v-list>
+        </template>
       </div>
 
       <!-- Éditeur de trace : déport des extrémités et portion remplacée. -->
       <v-divider />
       <div class="audit-findings__footer">
+        <!-- Un seul déport par extrémité : le bouton disparaît dès qu'il a
+             été appliqué (il revient si la modification est supprimée). -->
         <v-btn
+          v-if="!hasStartEdit"
           block
           size="small"
-          color="primary"
+          color="#4CAF50"
           variant="tonal"
-          prepend-icon="mdi-map-marker-up"
+          prepend-icon="mdi-ray-start-arrow"
           :disabled="editDisabled"
           @click="emit('edit', 'start')"
         >
           Déporter le Départ
         </v-btn>
         <v-btn
+          v-if="!hasEndEdit"
           block
           size="small"
-          color="primary"
+          color="#F44336"
           variant="tonal"
-          prepend-icon="mdi-map-marker-down"
+          prepend-icon="mdi-ray-end-arrow"
           :disabled="editDisabled"
           @click="emit('edit', 'end')"
         >
@@ -118,13 +195,26 @@
         <v-btn
           block
           size="small"
-          color="primary"
+          color="#8BC34A"
           variant="tonal"
-          prepend-icon="mdi-pencil"
+          prepend-icon="mdi-ray-start-vertex-end"
           :disabled="editDisabled"
           @click="emit('edit', 'portion')"
         >
           Modifier une portion
+        </v-btn>
+
+        <!-- Annulation de la dernière édition appliquée (LIFO). -->
+        <v-btn
+          v-if="auditStore.edits.length > 0"
+          block
+          size="small"
+          variant="text"
+          prepend-icon="mdi-undo"
+          :disabled="undoDisabled"
+          @click="emit('undo-edit')"
+        >
+          Annuler la dernière modification
         </v-btn>
       </div>
     </div>
@@ -142,8 +232,10 @@
 import { computed } from 'vue'
 import {
   useAuditStore,
+  type EditKind,
   type EditorMode,
   type Finding,
+  type TraceEdit,
 } from '../../stores/audit'
 import {
   cumulativeDistances,
@@ -164,11 +256,148 @@ const emit = defineEmits<{
   select: [findingId: string]
   /** Ouverture de l'éditeur de trace (déport du départ ou de l'arrivée). */
   edit: [mode: EditorMode]
+  /** Annulation de la dernière édition appliquée. */
+  'undo-edit': []
+  /** Suppression d'une édition appliquée. */
+  'remove-edit': [editId: string]
 }>()
+
+/** Couleurs des modifications : départ, arrivée, portion. */
+const EDIT_COLORS = {
+  start: '#4CAF50',
+  end: '#F44336',
+  portion: '#8BC34A',
+} as const
+
+/** Icône d'une modification selon sa nature. */
+function editIcon(kind: EditKind): string {
+  if (kind === 'start') return 'mdi-ray-start-arrow'
+  if (kind === 'end') return 'mdi-ray-end-arrow'
+  return 'mdi-ray-start-vertex-end'
+}
+
+/** Couleur de l'icône et de la plage de profil. */
+function editColor(kind: EditKind): string {
+  return EDIT_COLORS[kind]
+}
+
+/** Libellé d'une modification selon sa nature. */
+function editLabel(kind: EditKind): string {
+  if (kind === 'start') return 'Départ déporté'
+  if (kind === 'end') return 'Arrivée déportée'
+  return 'Portion modifiée'
+}
+
+/** Libellé de gauche de la ligne de synthèse. */
+function editStartLabel(kind: EditKind): string {
+  if (kind === 'start') return 'Départ'
+  if (kind === 'end') return 'Arrivée'
+  return 'Portion'
+}
+
+/** Détail d'une modification : segments, ou mention de suppression. */
+function editSegmentsLabel(edit: TraceEdit): string {
+  if (edit.kind === 'portion' && edit.insertedIds.length === 0) {
+    return 'points supprimés'
+  }
+  const count = edit.segments.length
+  return `${count} segment${count > 1 ? 's' : ''}`
+}
+
+/** Ancres d'une modification (repli sur les segments pour les archives sans ancres). */
+function editAnchors(edit: TraceEdit): { before: number | null; after: number | null } {
+  const before =
+    edit.anchorBeforeId ??
+    (edit.kind === 'start' ? null : edit.segments[0]?.startId ?? null)
+  const after =
+    edit.anchorAfterId ??
+    (edit.kind === 'end'
+      ? null
+      : edit.segments[edit.segments.length - 1]?.endId ?? null)
+  return { before, after }
+}
+
+/** Plage de la trace touchée par la modification, en mètres. */
+function editSpan(edit: TraceEdit): { startM: number; endM: number } | null {
+  const { distances } = profileData.value
+  const points = auditStore.working
+  const indexOf = (id: number | null): number =>
+    id === null ? -1 : points.findIndex((point) => point.id === id)
+  const { before, after } = editAnchors(edit)
+  const lastM = distances[distances.length - 1] ?? 0
+
+  if (edit.kind === 'start') {
+    const index = indexOf(after)
+    if (index < 0) return null
+    return { startM: distances[0] ?? 0, endM: distances[index] ?? 0 }
+  }
+  if (edit.kind === 'end') {
+    const index = indexOf(before)
+    if (index < 0) return null
+    return { startM: distances[index] ?? 0, endM: lastM }
+  }
+  const startIndex = indexOf(before)
+  const endIndex = indexOf(after)
+  if (startIndex < 0 || endIndex < 0) return null
+  return {
+    startM: distances[startIndex] ?? 0,
+    endM: distances[endIndex] ?? 0,
+  }
+}
+
+/** Kilomètre de début de la modification. */
+function editStartM(edit: TraceEdit): number {
+  return editSpan(edit)?.startM ?? 0
+}
+
+/** Bande de la plage modifiée sur le profil. */
+function editRanges(edit: TraceEdit): ProfileRange[] {
+  const span = editSpan(edit)
+  if (!span || span.endM <= span.startM) return []
+  return [
+    { startM: span.startM, endM: span.endM, color: editColor(edit.kind) },
+  ]
+}
+
+/** Longueur de la modification : plage touchée, ou points supprimés. */
+function editLengthM(edit: TraceEdit): number {
+  if (
+    edit.kind === 'portion' &&
+    edit.insertedIds.length === 0 &&
+    edit.undo.origPts.length > 1
+  ) {
+    const distances = cumulativeDistances(edit.undo.origPts)
+    return distances[distances.length - 1] ?? 0
+  }
+  const span = editSpan(edit)
+  return span ? Math.max(0, span.endM - span.startM) : 0
+}
+
+/** Sélectionne le premier segment de la modification sur la carte. */
+function selectEdit(edit: TraceEdit): void {
+  if (edit.segments.length === 0) return
+  auditStore.selectFinding(null)
+  auditStore.selectEditSegment({
+    editId: edit.id,
+    segmentIndex: 0,
+    whole: true,
+  })
+}
 
 /** L'éditeur est indisponible en consultation et pendant une édition. */
 const editDisabled = computed(
   () => auditStore.isConsultation || auditStore.editorMode !== null,
+)
+
+/** L'annulation d'édition suit les mêmes restrictions que l'éditeur. */
+const undoDisabled = editDisabled
+
+/** Un déport du départ / de l'arrivée existe déjà : pas de doublon. */
+const hasStartEdit = computed(() =>
+  auditStore.edits.some((edit) => edit.kind === 'start'),
+)
+const hasEndEdit = computed(() =>
+  auditStore.edits.some((edit) => edit.kind === 'end'),
 )
 
 /**
@@ -183,6 +412,27 @@ const profileData = computed(() => {
     profile: fromGeoPoints(points, distances),
     totalM: distances[distances.length - 1] ?? 0,
   }
+})
+
+/**
+ * Modifications dans l'ordre de lecture de la trace : les départs d'abord,
+ * puis les portions, enfin l'arrivée ; à l'intérieur de chaque famille, par
+ * kilomètre de début.
+ */
+const sortedEdits = computed(() => {
+  const rank = (kind: EditKind): number =>
+    kind === 'start' ? 0 : kind === 'end' ? 2 : 1
+  return auditStore.edits
+    .map((edit, order) => ({ edit, order }))
+    .sort((a, b) => {
+      const family = rank(a.edit.kind) - rank(b.edit.kind)
+      if (family !== 0) return family
+      const startA = editSpan(a.edit)?.startM ?? 0
+      const startB = editSpan(b.edit)?.startM ?? 0
+      if (startA !== startB) return startA - startB
+      return a.order - b.order
+    })
+    .map((entry) => entry.edit)
 })
 
 /**
@@ -351,5 +601,25 @@ function kindColor(f: Finding): string {
   font-size: 0.95rem;
   font-weight: 600;
   color: rgb(var(--v-theme-on-surface));
+}
+
+/* Cartes des modifications de trace : même cadre que les anomalies, clic pour
+   sélectionner le premier segment. */
+.audit-edit-card {
+  cursor: pointer;
+  min-height: 0;
+  padding: 4px 8px 6px;
+  margin: 3px 8px;
+}
+
+/* Carte compacte : le graphique et la ligne de synthèse collent l'en-tête. */
+.audit-edit-card .audit-finding__range {
+  margin-top: 2px;
+}
+
+.audit-edit-card__count {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.65);
 }
 </style>

@@ -25,6 +25,10 @@ export const ORS_TIMEOUT_MS = 12000
 
 // Nouvelle URL HeiGIT unifiée (l'ancienne api.openrouteservice.org a été définitivement coupée le 24/11/2026 avec un 410 GONE)
 const ORS_BASE = 'https://api.heigit.org/openrouteservice/v2/directions'
+/** Service d'aimantation sur le réseau routier (même famille d'API). */
+const ORS_SNAP_BASE = 'https://api.heigit.org/openrouteservice/v2/snap'
+/** Délai maximal d'une aimantation : au-delà, le clic est conservé. */
+const SNAP_TIMEOUT_MS = 5000
 
 /** Profils interrogés, dans l'ordre du HTML de référence. */
 export type OrsProfile = 'driving-car' | 'cycling-road'
@@ -114,6 +118,8 @@ export function useAuditOrs() {
     const coords: LatLon[] = raw.map((c: number[]) => ({
       lat: c[1],
       lon: c[0],
+      // ORS (`elevation: true`) renvoie l'altitude en troisième coordonnée.
+      ele: Number.isFinite(c[2]) ? c[2] : null,
     }))
     const summary = feature?.properties?.summary ?? {}
     return {
@@ -348,5 +354,58 @@ export function useAuditOrs() {
     isLoading.value = false
   }
 
-  return { isLoading, activeKey, requestRoutes, cancel, readKeys }
+  /**
+   * Aimante un point sur le réseau routier : Hermes ORS d'abord, puis l'API
+   * publique. Retourne `null` si les deux échouent — l'appelant garde alors la
+   * coordonnée cliquée.
+   */
+  async function snapPoint(
+    profile: OrsProfile,
+    point: LatLon,
+  ): Promise<LatLon | null> {
+    // 1. Instance ORS de hermes (`POST {orsBaseUrl}/snap/{profile}`).
+    try {
+      const snapped = await invoke<{
+        lat: number
+        lon: number
+        snappedDistance: number
+      } | null>('hermes_ors_snap', {
+        profile,
+        lon: point.lon,
+        lat: point.lat,
+      })
+      if (snapped) return { lat: snapped.lat, lon: snapped.lon }
+    } catch {
+      /* repli sur l'API publique */
+    }
+
+    // 2. API publique HeiGIT (nécessite une clé).
+    try {
+      const key = await currentKey()
+      if (!key) return null
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), SNAP_TIMEOUT_MS)
+      const response = await fetch(`${ORS_SNAP_BASE}/${profile}`, {
+        method: 'POST',
+        headers: {
+          Authorization: key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          locations: [[point.lon, point.lat]],
+        }),
+        signal: controller.signal,
+      })
+      window.clearTimeout(timer)
+      if (!response.ok) return null
+      const body = await response.json()
+      const coords = body?.locations?.[0]?.location
+      if (!Array.isArray(coords) || coords.length < 2) return null
+      return { lat: coords[1], lon: coords[0] }
+    } catch {
+      return null
+    }
+  }
+
+  return { isLoading, activeKey, requestRoutes, snapPoint, cancel, readKeys }
 }

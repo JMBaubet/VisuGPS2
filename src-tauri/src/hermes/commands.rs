@@ -23,6 +23,8 @@ use super::wake;
 
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
 const ORS_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+/// Aimantation : réponse rapide attendue, sinon le clic d'origine est gardé.
+const ORS_SNAP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Lit la configuration et construit le client.
 async fn open(app: &tauri::AppHandle) -> Result<(HermesConfig, HermesClient), String> {
@@ -82,6 +84,61 @@ pub async fn hermes_ors_directions(
     client
         .ors_directions(&profile, &coordinates, config.request_timeout)
         .await
+}
+
+/// Résultat d'une aimantation ORS sur le réseau routier.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrsSnapResult {
+    pub lat: f64,
+    pub lon: f64,
+    pub snapped_distance: f64,
+}
+
+/// `POST {orsBaseUrl}/snap/{profile}` — accroche un point au réseau routier.
+///
+/// L'aimantation est **optionnelle** : une indisponibilité de hermes ou un
+/// point hors couverture rend `None`, l'appelant garde alors le clic d'origine.
+#[tauri::command]
+pub async fn hermes_ors_snap(
+    app: tauri::AppHandle,
+    profile: String,
+    lon: f64,
+    lat: f64,
+) -> Result<Option<OrsSnapResult>, String> {
+    let (_, client) = open(&app).await?;
+    let body = match client
+        .ors_snap(&profile, lon, lat, ORS_SNAP_TIMEOUT)
+        .await
+    {
+        Ok(body) => body,
+        Err(error) => {
+            println!("[hermes] aimantation ORS indisponible : {}", error);
+            return Ok(None);
+        }
+    };
+    let Some(location) = body.get("locations").and_then(|locations| locations.get(0))
+    else {
+        return Ok(None);
+    };
+    let Some(coords) = location.get("location").and_then(|c| c.as_array()) else {
+        return Ok(None);
+    };
+    if coords.len() < 2 {
+        return Ok(None);
+    }
+    let (Some(lon), Some(lat)) = (coords[0].as_f64(), coords[1].as_f64()) else {
+        return Ok(None);
+    };
+    let snapped_distance = location
+        .get("snapped_distance")
+        .and_then(|d| d.as_f64())
+        .unwrap_or(0.0);
+    Ok(Some(OrsSnapResult {
+        lat,
+        lon,
+        snapped_distance,
+    }))
 }
 
 /// Envoie le paquet magique Wake-on-LAN. Le polling de disponibilité est

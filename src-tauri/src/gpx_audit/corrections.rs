@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use super::types::{
     AuditPoint, AuditState, CorrectionType, Finding, FindingKind, FindingStatus, LatLon,
-    UndoDelete, UndoRecord, UndoRoute,
+    RoutePoint, UndoDelete, UndoRecord, UndoRoute,
 };
 
 // ─── Réalignement ─────────────────────────────────────────────────────
@@ -312,7 +312,7 @@ pub fn apply_route(
     finding_id: &str,
     start: usize,
     end: usize,
-    coords: Vec<LatLon>,
+    coords: Vec<RoutePoint>,
     profile: &str,
     next_point_id: u32,
 ) -> Result<AuditState, String> {
@@ -381,8 +381,8 @@ pub fn apply_route(
     let absorbed = absorb_fp_findings(&mut findings, finding_id, start + 1, end - 1);
 
     // Points insérés : coordonnées ORS **amputées de leurs deux extrémités** (les
-    // ancres ne sont pas dupliquées). `LatLon` ne porte pas d'élévation (contrat
-    // 01_TYPES_RS) : l'élévation ORS n'est pas propagée dans cette version.
+    // ancres ne sont pas dupliquées). L'altitude ORS (troisième coordonnée,
+    // demandée avec `elevation: true`) est conservée.
     let mids: Vec<AuditPoint> = coords
         .get(1..coords.len() - 1)
         .unwrap_or(&[])
@@ -392,7 +392,7 @@ pub fn apply_route(
             id: next_point_id.saturating_add(k as u32),
             lat: c.lat,
             lon: c.lon,
-            ele: None,
+            ele: c.ele,
         })
         .collect();
 

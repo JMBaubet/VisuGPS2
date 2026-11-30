@@ -187,21 +187,32 @@ const errorEntry = computed<{ index: number; message: string } | null>(() => {
   }
 })
 
+/** Portion refermée : le dernier nœud est la borne de fin sur la trace. */
+const portionClosed = computed(() => {
+  if (auditStore.editorMode !== 'portion') return false
+  const nodes = auditStore.editorNodes
+  const last = nodes[nodes.length - 1]
+  return nodes.length > 1 && Boolean(last) && last.anchorId !== null
+})
+
 /** Le chemin est complet et tous les segments sont calculés. */
-const canFinish = computed(
-  () =>
+const canFinish = computed(() => {
+  if (auditStore.editorMode === 'portion' && !portionClosed.value) return false
+  return (
     auditStore.editorNodes.length >= 2 &&
     segmentCount.value > 0 &&
-    auditStore.editorStatus.every((status) => status === 'ready'),
-)
+    auditStore.editorStatus.every((status) => status === 'ready')
+  )
+})
 
-const canRemove = computed(
-  () =>
-    !routing.value &&
-    (auditStore.editorMode === 'portion'
-      ? auditStore.editorNodes.length > 2
-      : auditStore.editorNodes.length > 1),
-)
+const canRemove = computed(() => {
+  if (routing.value) return false
+  const nodes = auditStore.editorNodes
+  if (auditStore.editorMode !== 'portion') return nodes.length > 1
+  const last = nodes[nodes.length - 1]
+  const closed = nodes.length > 1 && Boolean(last) && last.anchorId !== null
+  return closed ? nodes.length > 2 : nodes.length > 1
+})
 
 /** Charge utile de la suppression de portion, quand elle est possible. */
 const portionDeletion = computed(() =>
@@ -239,10 +250,30 @@ async function resolveSegments(): Promise<void> {
         continue
       }
 
-      const result = await ors.requestRoutes(
-        { lat: from.lat, lon: from.lon },
-        { lat: to.lat, lon: to.lon },
-      )
+      // Aimantation explicite des extrémités libres sur la voirie, avant le
+      // calcul : le point saute sur la route dès que le service répond.
+      const orsProfile =
+        segmentProfile === 'bike' ? 'cycling-road' : 'driving-car'
+      let fromPoint = { lat: from.lat, lon: from.lon }
+      let toPoint = { lat: to.lat, lon: to.lon }
+      if (from.anchorId === null) {
+        const snapped = await ors.snapPoint(orsProfile, fromPoint)
+        if (!auditStore.editorMode) return
+        if (snapped) {
+          fromPoint = snapped
+          auditStore.snapEditorNode(index, snapped)
+        }
+      }
+      if (to.anchorId === null) {
+        const snapped = await ors.snapPoint(orsProfile, toPoint)
+        if (!auditStore.editorMode) return
+        if (snapped) {
+          toPoint = snapped
+          auditStore.snapEditorNode(index + 1, snapped)
+        }
+      }
+
+      const result = await ors.requestRoutes(fromPoint, toPoint)
       // Édition annulée pendant le calcul : le résultat est sans objet.
       if (!auditStore.editorMode) return
       if (index >= auditStore.editorStatus.length) continue
@@ -259,6 +290,10 @@ async function resolveSegments(): Promise<void> {
         )
         break
       }
+      // ORS accroche les extrémités au réseau routier : ce sont ces
+      // coordonnées qui remplacent les clics libres (aimantation).
+      auditStore.snapEditorNode(index, route.coords[0])
+      auditStore.snapEditorNode(index + 1, route.coords[route.coords.length - 1])
       auditStore.setEditorSegment(
         index,
         'ready',

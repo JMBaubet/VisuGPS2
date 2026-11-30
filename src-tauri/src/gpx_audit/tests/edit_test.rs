@@ -4,7 +4,7 @@
 //! gardes (chevauchement d'une anomalie à traiter, chaîne discontinue), les
 //! points manuels (bloc vide), le réalignement des findings et l'annulation.
 
-use crate::gpx_audit::edit::{apply_edit, reroute_segment, undo_edit};
+use crate::gpx_audit::edit::{apply_edit, remove_edit, reroute_segment, undo_edit};
 use crate::gpx_audit::types::{
     ApplyEditPayload, AuditPoint, EditBoundary, EditInputPoint, EditKind, EditProfile,
     EditSegmentInput, Finding, FindingContext, FindingContextIds, FindingKind, FindingPart,
@@ -399,8 +399,16 @@ fn reroute_segment_replaces_interior_and_counts() {
         0,
         EditProfile::Car,
         vec![
-            crate::gpx_audit::types::LatLon { lat: 45.0001, lon: 3.0 },
-            crate::gpx_audit::types::LatLon { lat: 45.0002, lon: 3.0 },
+            crate::gpx_audit::types::RoutePoint {
+                lat: 45.0001,
+                lon: 3.0,
+                ele: Some(101.0),
+            },
+            crate::gpx_audit::types::RoutePoint {
+                lat: 45.0002,
+                lon: 3.0,
+                ele: Some(102.0),
+            },
         ],
     )
     .expect("ré-routage accepté");
@@ -408,6 +416,10 @@ fn reroute_segment_replaces_interior_and_counts() {
     // Le nœud manuel précédent appartenait au segment : il est remplacé par
     // les points de routage, dont les ids repartent après le maximum courant.
     assert_eq!(ids(&routed.points), vec![1, 6, 7, 3, 4, 5]);
+    // Altitude ORS conservée sur les points insérés.
+    assert_eq!(routed.points[1].ele, Some(101.0));
+    assert_eq!(routed.points[2].ele, Some(102.0));
+
     let segment = &routed.edits[0].segments[0];
     assert_eq!(segment.profile, EditProfile::Car);
     assert_eq!(segment.point_ids, vec![6, 7]);
@@ -462,4 +474,129 @@ fn reroute_refuses_an_unknown_segment() {
     )
     .expect_err("édition inconnue refusée");
     assert!(error.contains("introuvable"), "message attendu : {error}");
+}
+
+// ─── Suppression d'une édition ────────────────────────────────────────
+
+#[test]
+fn remove_start_edit_restores_prefix_even_after_later_edits() {
+    // Départ déporté, puis arrivée déportée : supprimer le départ (qui n'est
+    // plus la dernière édition) doit rendre le début d'origine et laisser
+    // l'arrivée en place ; les annulations s'appuient sur les ancres.
+    let points = make_points(6);
+    let first = apply_edit(
+        points,
+        Vec::new(),
+        Vec::new(),
+        payload(
+            EditKind::Start,
+            Some((0, 1)),
+            vec![point(10), point(11)],
+            vec![segment(EditProfile::Car, knot(0), anchor(3))],
+        ),
+    )
+    .expect("départ accepté");
+    assert_eq!(ids(&first.points), vec![7, 8, 3, 4, 5, 6]);
+
+    let second = apply_edit(
+        first.points,
+        first.findings,
+        first.edits,
+        payload(
+            EditKind::End,
+            Some((5, 5)),
+            vec![point(20), point(21)],
+            vec![segment(EditProfile::Bike, anchor(5), knot(1))],
+        ),
+    )
+    .expect("arrivée acceptée");
+    assert_eq!(ids(&second.points), vec![7, 8, 3, 4, 5, 9, 10]);
+
+    let removed = remove_edit(
+        second.points,
+        second.findings,
+        second.edits,
+        "edit-1",
+    )
+    .expect("départ supprimé");
+    assert_eq!(ids(&removed.points), vec![1, 2, 3, 4, 5, 9, 10]);
+    assert_eq!(removed.edits.len(), 1);
+    assert_eq!(removed.edits[0].id, "edit-2");
+
+    let undone = undo_edit(removed.points, removed.findings, removed.edits)
+        .expect("annulation de l'arrivée");
+    assert_eq!(ids(&undone.points), vec![1, 2, 3, 4, 5, 6]);
+    assert!(undone.edits.is_empty());
+}
+
+#[test]
+fn remove_portion_deletion_restores_the_interior() {
+    let points = make_points(6);
+    let applied = apply_edit(
+        points,
+        Vec::new(),
+        Vec::new(),
+        payload(
+            EditKind::Portion,
+            Some((2, 3)),
+            Vec::new(),
+            vec![segment(EditProfile::Manual, anchor(2), anchor(5))],
+        ),
+    )
+    .expect("suppression de portion acceptée");
+    assert_eq!(ids(&applied.points), vec![1, 2, 5, 6]);
+
+    let removed = remove_edit(
+        applied.points,
+        applied.findings,
+        applied.edits,
+        "edit-1",
+    )
+    .expect("portion restaurée");
+    assert_eq!(ids(&removed.points), vec![1, 2, 3, 4, 5, 6]);
+    assert!(removed.edits.is_empty());
+}
+
+#[test]
+fn remove_edit_refuses_when_another_edit_depends_on_its_points() {
+    // L'arrivée déportée s'accroche à un point inséré par le départ : le
+    // départ ne peut pas être retiré avant elle.
+    let points = make_points(6);
+    let first = apply_edit(
+        points,
+        Vec::new(),
+        Vec::new(),
+        payload(
+            EditKind::Start,
+            Some((0, 1)),
+            vec![point(10), point(11)],
+            vec![segment(EditProfile::Car, knot(0), anchor(3))],
+        ),
+    )
+    .expect("départ accepté");
+
+    let second = apply_edit(
+        first.points,
+        first.findings,
+        first.edits,
+        payload(
+            EditKind::End,
+            Some((1, 5)),
+            vec![point(20)],
+            vec![segment(EditProfile::Car, anchor(7), knot(0))],
+        ),
+    )
+    .expect("arrivée acceptée");
+
+    let error = remove_edit(
+        second.points,
+        second.findings,
+        second.edits,
+        "edit-1",
+    )
+    .expect_err("dépendance refusée");
+    assert!(
+        error.contains("s'appuie"),
+        "message de dépendance attendu : {error}"
+    );
 }

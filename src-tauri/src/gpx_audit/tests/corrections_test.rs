@@ -22,7 +22,8 @@ use crate::gpx_audit::migration::{cleanup_obsolete_cleaning_files, is_obsolete_r
 use crate::gpx_audit::rp::turn_text;
 use crate::gpx_audit::types::{
     AuditParams, AuditPoint, AuditState, CorrectionType, Finding, FindingContext, FindingContextIds, FindingKind,
-    FindingPair, FindingPart, FindingStatus, LatLon, PartRole, UndoDelete, UndoRecord, UndoRoute,
+    FindingPair, FindingPart, FindingStatus, PartRole, RoutePoint, UndoDelete,
+    UndoRecord, UndoRoute,
 };
 
 // ─── Fabriques de test ────────────────────────────────────────────────
@@ -802,11 +803,12 @@ fn test_apply_delete_rejects_non_pending() {
 // ─── Sous-étape 3.3 — apply_route ─────────────────────────────────────
 
 /// Tracé ORS factice : `n` points alignés vers le nord-est.
-fn make_coords(n: usize) -> Vec<LatLon> {
+fn make_coords(n: usize) -> Vec<RoutePoint> {
     (0..n)
-        .map(|k| LatLon {
+        .map(|k| RoutePoint {
             lat: 46.0 + (k as f64) * 0.001,
             lon: 4.0 + (k as f64) * 0.001,
+            ele: Some(200.0 + (k as f64) * 10.0),
         })
         .collect()
 }
@@ -916,9 +918,9 @@ fn test_apply_route_basic() {
     let anchor_end = state.points.iter().find(|p| p.id == 9).unwrap();
     assert_eq!((anchor_end.lat, anchor_end.ele), (45.009, Some(100.0)));
 
-    // Les points insérés ne portent pas d'élévation (LatLon sans `ele`).
+    // Les points insérés portent l'élévation ORS (coords[1] de make_coords).
     let mid = state.points.iter().find(|p| p.id == 100).unwrap();
-    assert_eq!((mid.lat, mid.lon, mid.ele), (46.001, 4.001, None));
+    assert_eq!((mid.lat, mid.lon, mid.ele), (46.001, 4.001, Some(210.0)));
 
     // Le finding aval est translaté du solde net (+1 point).
     let downstream = state.findings.iter().find(|f| f.id == "ar-2").unwrap();
@@ -1998,6 +2000,36 @@ fn test_apply_delete_beyond_the_extent_is_accepted() {
     assert_eq!(undo.anchor_right_id, Some(12));
 }
 
+/// L'altitude ORS (troisième coordonnée) est conservée sur les points insérés.
+#[test]
+fn test_apply_route_propagates_ors_elevation() {
+    let pts = make_points(12);
+    let findings = vec![ar_finding("ar-1", &pts, 4, 6, 5, &[])];
+    let coords = vec![
+        RoutePoint {
+            lat: 46.0,
+            lon: 4.0,
+            ele: Some(100.0),
+        },
+        RoutePoint {
+            lat: 46.001,
+            lon: 4.001,
+            ele: Some(125.0),
+        },
+        RoutePoint {
+            lat: 46.002,
+            lon: 4.002,
+            ele: Some(150.0),
+        },
+    ];
+
+    let state = apply_route(pts, findings, "ar-1", 3, 7, coords, "driving-car", 100)
+        .expect("routage accepté");
+    // Un seul point intercalaire : coords[1], avec son altitude.
+    assert_eq!(state.points[4].id, 100);
+    assert_eq!(state.points[4].ele, Some(125.0), "altitude ORS conservée");
+}
+
 /// Deux bornes étendues peuvent servir d'ancres de routage : les points avant
 /// le début et après la fin de l'emprise sont remplacés par le tracé ORS.
 #[test]
@@ -2005,8 +2037,8 @@ fn test_apply_route_beyond_the_extent_is_accepted() {
     let pts = make_points(20);
     let findings = vec![ar_finding("ar-1", &pts, 8, 12, 10, &[])];
     let coords = vec![
-        LatLon { lat: 45.001, lon: 3.0 },
-        LatLon { lat: 45.002, lon: 3.0 },
+        RoutePoint { lat: 45.001, lon: 3.0, ele: None },
+        RoutePoint { lat: 45.002, lon: 3.0, ele: None },
     ];
 
     let state = apply_route(pts, findings, "ar-1", 2, 17, coords, "driving-car", 100)

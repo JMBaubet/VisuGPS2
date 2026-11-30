@@ -25,7 +25,7 @@ use std::collections::HashSet;
 use super::corrections::{absorb_fp_findings, sync_indexes};
 use super::types::{
     ApplyEditPayload, AuditEditState, AuditPoint, EditBoundary, EditKind, EditProfile,
-    EditSegment, EditUndo, Finding, FindingStatus, LatLon, TraceEdit,
+    EditSegment, EditUndo, Finding, FindingStatus, RoutePoint, TraceEdit,
 };
 
 /// Applique une édition : remplace (ou insère) un bloc de points et enregistre
@@ -118,6 +118,23 @@ pub fn apply_edit(
         None => (Vec::new(), insert_at + 1),
     };
 
+    // Ancres conservées de part et d'autre du bloc : elles servent à restituer
+    // l'édition (suppression) même après d'autres modifications.
+    let first_segment = &payload.segments[0];
+    let last_segment = &payload.segments[payload.segments.len() - 1];
+    let anchor_before_id = match payload.kind {
+        EditKind::Start => None,
+        EditKind::End | EditKind::Portion => {
+            Some(boundary_id(&first_segment.start, &inserted)?)
+        }
+    };
+    let anchor_after_id = match payload.kind {
+        EditKind::End => None,
+        EditKind::Start | EditKind::Portion => {
+            Some(boundary_id(&last_segment.end, &inserted)?)
+        }
+    };
+
     // ─── 8. Remplacement, insertion et réalignement ──────────────────
     if let Some(r) = &payload.removed {
         points.drain(r.start..=r.end);
@@ -131,6 +148,8 @@ pub fn apply_edit(
         kind: payload.kind,
         segments,
         inserted_ids,
+        anchor_before_id,
+        anchor_after_id,
         undo: EditUndo {
             orig_pts,
             first_no,
@@ -159,7 +178,7 @@ pub fn reroute_segment(
     edit_id: &str,
     segment_index: usize,
     profile: EditProfile,
-    coords: Vec<LatLon>,
+    coords: Vec<RoutePoint>,
 ) -> Result<AuditEditState, String> {
     if profile == EditProfile::Manual && !coords.is_empty() {
         return Err("Un segment manuel ne porte pas de tracé routé.".to_string());
@@ -215,7 +234,7 @@ pub fn reroute_segment(
             id: base.saturating_add(k as u32),
             lat: c.lat,
             lon: c.lon,
-            ele: None,
+            ele: c.ele,
         })
         .collect();
     let new_ids: Vec<u32> = new_points.iter().map(|p| p.id).collect();
@@ -241,30 +260,61 @@ pub fn reroute_segment(
 /// Annule la dernière édition : retire les points insérés, restaure les points
 /// remplacés et les faux positifs absorbés.
 pub fn undo_edit(
-    mut points: Vec<AuditPoint>,
-    mut findings: Vec<Finding>,
-    mut edits: Vec<TraceEdit>,
+    points: Vec<AuditPoint>,
+    findings: Vec<Finding>,
+    edits: Vec<TraceEdit>,
 ) -> Result<AuditEditState, String> {
+    let mut edits = edits;
     let edit = edits
         .pop()
         .ok_or_else(|| "Aucune modification à annuler.".to_string())?;
+    let (points, mut findings) = revert_edit(points, findings, &edit)?;
+    sync_indexes(&points, &mut findings);
+    Ok(AuditEditState {
+        points,
+        findings,
+        edits,
+    })
+}
 
-    let inserted: HashSet<u32> = edit.inserted_ids.iter().copied().collect();
-    points.retain(|p| !inserted.contains(&p.id));
+/// Supprime une édition appliquée, quelle que soit sa position dans la pile.
+///
+/// La trace est restaurée autour des **ancres conservées** de l'édition, ce qui
+/// la rend indépendante des éditions voisines (leurs annulations s'appuient
+/// aussi sur leurs ancres). Refusée si une autre édition s'appuie encore sur un
+/// point inséré par celle-ci.
+pub fn remove_edit(
+    points: Vec<AuditPoint>,
+    findings: Vec<Finding>,
+    mut edits: Vec<TraceEdit>,
+    edit_id: &str,
+) -> Result<AuditEditState, String> {
+    let position = edits
+        .iter()
+        .position(|edit| edit.id == edit_id)
+        .ok_or_else(|| "Modification introuvable.".to_string())?;
+    let edit = edits[position].clone();
+    let removed: HashSet<u32> = edit.inserted_ids.iter().copied().collect();
 
-    let pos = edit
-        .undo
-        .first_no
-        .saturating_sub(1)
-        .min(points.len());
-    points.splice(pos..pos, edit.undo.orig_pts.clone());
-
-    for mut finding in edit.undo.absorbed_fp {
-        finding.status = FindingStatus::Fp;
-        finding.correction = None;
-        findings.push(finding);
+    for (index, other) in edits.iter().enumerate() {
+        if index == position {
+            continue;
+        }
+        for segment in &other.segments {
+            let depends = removed.contains(&segment.start_id)
+                || removed.contains(&segment.end_id)
+                || segment.point_ids.iter().any(|id| removed.contains(id));
+            if depends {
+                return Err(
+                    "Une autre modification s'appuie sur celle-ci ; annulez-la d'abord."
+                        .to_string(),
+                );
+            }
+        }
     }
 
+    let (points, mut findings) = revert_edit(points, findings, &edit)?;
+    edits.remove(position);
     sync_indexes(&points, &mut findings);
 
     Ok(AuditEditState {
@@ -272,6 +322,55 @@ pub fn undo_edit(
         findings,
         edits,
     })
+}
+
+/// Restaure la trace d'une édition : retire ses points insérés, réinsère les
+/// points remplacés à hauteur de ses ancres et restitue les faux positifs.
+fn revert_edit(
+    mut points: Vec<AuditPoint>,
+    mut findings: Vec<Finding>,
+    edit: &TraceEdit,
+) -> Result<(Vec<AuditPoint>, Vec<Finding>), String> {
+    let inserted: HashSet<u32> = edit.inserted_ids.iter().copied().collect();
+    points.retain(|point| !inserted.contains(&point.id));
+
+    if !edit.undo.orig_pts.is_empty() {
+        let (before, after) = edit_anchors(edit);
+        let anchor_position = after
+            .and_then(|id| points.iter().position(|point| point.id == id))
+            .or_else(|| {
+                before
+                    .and_then(|id| points.iter().position(|point| point.id == id))
+                    .map(|index| index + 1)
+            });
+        let position = anchor_position
+            .unwrap_or_else(|| edit.undo.first_no.saturating_sub(1).min(points.len()));
+        points.splice(position..position, edit.undo.orig_pts.clone());
+    }
+
+    for mut finding in edit.undo.absorbed_fp.clone() {
+        finding.status = FindingStatus::Fp;
+        finding.correction = None;
+        findings.push(finding);
+    }
+
+    Ok((points, findings))
+}
+
+/// Ancres conservées d'une édition, avec repli sur ses segments (archives
+/// antérieures à la publication des ancres).
+fn edit_anchors(edit: &TraceEdit) -> (Option<u32>, Option<u32>) {
+    if edit.anchor_before_id.is_some() || edit.anchor_after_id.is_some() {
+        return (edit.anchor_before_id, edit.anchor_after_id);
+    }
+    match edit.kind {
+        EditKind::Start => (None, edit.segments.last().map(|segment| segment.end_id)),
+        EditKind::End => (edit.segments.first().map(|segment| segment.start_id), None),
+        EditKind::Portion => (
+            edit.segments.first().map(|segment| segment.start_id),
+            edit.segments.last().map(|segment| segment.end_id),
+        ),
+    }
 }
 
 // ─── Validation du chemin ─────────────────────────────────────────────
