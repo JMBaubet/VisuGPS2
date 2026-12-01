@@ -7,6 +7,8 @@
 //! - `types` — contrats IPC et fichier ;
 //! - `params` — lecture des réglages `Tunnels.*` ;
 //! - `geometry` — projections et calculs purs, sans dépendance Tauri ;
+//! - `elevation` — lissage de l'altitude sous les tunnels validés (réécriture
+//!   des `<ele>` du GPX et relevé des valeurs d'origine) ;
 //! - `file` — lecture/écriture atomique et tolérante ;
 //! - `hermes` — conversion et commit de la détection par le serveur (moteur
 //!   nominal) ;
@@ -15,6 +17,7 @@
 
 pub mod commands;
 pub mod download;
+pub mod elevation;
 pub mod file;
 pub mod geometry;
 pub mod hermes;

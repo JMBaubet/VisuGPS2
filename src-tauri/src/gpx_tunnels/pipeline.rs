@@ -252,6 +252,7 @@ pub fn build_file(
         pbf_files,
         params: params.clone(),
         tunnels,
+        elevation_backups: Vec::new(),
     }
 }
 

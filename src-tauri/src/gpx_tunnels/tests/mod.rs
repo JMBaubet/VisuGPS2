@@ -2,6 +2,7 @@
 
 mod commands_test;
 mod download_test;
+mod elevation_test;
 mod file_test;
 mod geometry_test;
 mod hermes_test;
@@ -93,8 +94,7 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
             modified_at: Some("2026-10-20T08:00:00Z".to_string()),
         }],
         params: TunnelParams::default(),
-        tunnels: vec![
-            Tunnel {
+        tunnels: vec![            Tunnel {
                 id: "t-001".to_string(),
                 way_id: Some("w123456".to_string()),
                 way_ids: vec!["w123456".to_string()],
@@ -143,5 +143,6 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
                 valide: false,
             },
         ],
+        elevation_backups: Vec::new(),
     }
 }

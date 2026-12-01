@@ -139,6 +139,37 @@ pub struct TunnelFile {
     /// Tunnels triés par `startKm` croissant.
     #[serde(default)]
     pub tunnels: Vec<Tunnel>,
+    /// Altitudes d'origine des points lissés sous les tunnels validés.
+    ///
+    /// Le relevé vit à la **racine** du fichier, et non dans `Tunnel` : il doit
+    /// survivre à la réécriture du tableau `tunnels`, donc à la suppression d'un
+    /// tunnel validé, dont les altitudes restent à rétablir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elevation_backups: Vec<TunnelElevationBackup>,
+}
+
+/// Relevé des altitudes d'origine d'un groupe de tunnels lissé.
+///
+/// Une validation de tunnel réécrit les `<ele>` des points de l'**enveloppe**
+/// du groupe ; ce relevé permet de rétablir exactement la trace quand
+/// l'opérateur retire son marqueur d'examen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TunnelElevationBackup {
+    /// Identifiant du groupe lissé (celui de son premier tronçon).
+    pub tunnel_id: String,
+    /// Index du premier point modifié, dans l'ordre du fichier GPX.
+    pub first_index: usize,
+    /// Altitudes d'origine des points modifiés ; `None` = point sans `<ele>`.
+    pub eles: Vec<Option<f64>>,
+    /// Nombre de points du GPX au moment du lissage (garde d'indice).
+    pub point_count: usize,
+    /// Empreinte du premier point modifié (garde d'indice).
+    pub first_lat: f64,
+    pub first_lon: f64,
+    /// Empreinte du dernier point modifié (garde d'indice).
+    pub last_lat: f64,
+    pub last_lon: f64,
 }
 
 /// Référence d'un PBF utilisé, pour la traçabilité du fichier.

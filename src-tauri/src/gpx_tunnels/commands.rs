@@ -16,7 +16,7 @@
 //! OSM. Les téléchargements sont silencieux ; la progression est émise par
 //! l'événement `tunnels-progress`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,6 +24,7 @@ use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 
 use crate::gpx_audit::export::iso_now;
+use crate::gpx_audit::pipeline::load_gpx_points;
 use crate::gpx_communes::commands::{outside_coverage, serving_dataset};
 use crate::hermes::client::HermesClient;
 use crate::hermes::types::{coded, codes, HermesTunnelsDetectResponse};
@@ -33,6 +34,7 @@ use crate::import_gpx::{
 };
 
 use super::download;
+use super::elevation::{self, TraceAxis};
 use super::file;
 use super::geometry;
 use super::hermes::{build_detection_request, commit_hermes_detection};
@@ -76,6 +78,95 @@ fn resolve_trace(
 
 fn load_tunnel_file(mode_dir: &Path, trace_id: &str) -> Option<TunnelFile> {
     file::load_file(&file::file_path(mode_dir, trace_id), trace_id)
+}
+
+/// Rétablit les altitudes d'origine d'un lissage appliqué, avant une opération
+/// qui remplace `tunnels.json` (relance de la détection).
+///
+/// La correction altimétrique est un geste de l'opérateur : la relance de la
+/// détection la défait, comme les fusions et les tunnels manuels. Le fichier est
+/// reposé sans relevé et sans marqueur d'examen ; si la détection échoue ensuite,
+/// l'état reste cohérent (GPX d'origine, rien de validé).
+///
+/// Best-effort : un échec est journalisé et ne bloque pas la détection.
+fn discard_elevation_smoothing(
+    app: &tauri::AppHandle,
+    mode_dir: &Path,
+    trace_id: &str,
+) -> bool {
+    let Some(existing) = load_tunnel_file(mode_dir, trace_id) else {
+        return false;
+    };
+    if existing.elevation_backups.is_empty() {
+        return false;
+    }
+    let Ok((filename, gpx_path, _)) = resolve_trace(mode_dir, trace_id) else {
+        return false;
+    };
+    let axis = match load_gpx_points(&gpx_path) {
+        Ok(points) => TraceAxis::build(points),
+        Err(error) => {
+            eprintln!(
+                "[tunnels] {} : rétablissement d'altitude impossible : {}",
+                trace_id, error
+            );
+            return false;
+        }
+    };
+    let outcome = match elevation::recompute(&axis, &existing.elevation_backups, &[]) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!(
+                "[tunnels] {} : relevé d'altitude inexploitable : {}",
+                trace_id, error
+            );
+            return false;
+        }
+    };
+
+    let changed = match elevation::write_gpx_elevations(
+        mode_dir,
+        trace_id,
+        &gpx_path,
+        &outcome.updates,
+    ) {
+        Ok(changed) => changed,
+        Err(error) => {
+            eprintln!(
+                "[tunnels] {} : écriture du GPX rétabli impossible : {}",
+                trace_id, error
+            );
+            return false;
+        }
+    };
+
+    let mut cleared = existing;
+    cleared.elevation_backups = Vec::new();
+    cleared.updated_at = iso_now();
+    for tunnel in &mut cleared.tunnels {
+        tunnel.valide = false;
+    }
+    if let Err(error) = file::save_file(&file::file_path(mode_dir, trace_id), &cleared) {
+        eprintln!(
+            "[tunnels] {} : réécriture de tunnels.json impossible : {}",
+            trace_id, error
+        );
+    }
+
+    if changed {
+        crate::gpx_altimetrie::commands::generate_status(
+            mode_dir,
+            trace_id,
+            &gpx_path,
+            &filename,
+            crate::gpx_altimetrie::commands::read_params(app),
+        );
+        println!(
+            "[tunnels] {} : lissage d'altitude rétabli avant la détection.",
+            trace_id
+        );
+    }
+    changed
 }
 
 fn read_points_and_bbox(
@@ -454,6 +545,9 @@ pub async fn tunnels_prepare(
     let ignore_size_limit = ignore_size_limit.unwrap_or(false);
 
     let mode_dir = get_mode_dir(&app)?;
+    // Une détection remplace la description : le lissage d'altitude est défait
+    // avant, comme les fusions et les tunnels manuels.
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id);
     let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id)?;
     let (params, support) = read_config(&app).await;
     let Some(folder) = support.pbf_directory.as_deref().map(PathBuf::from) else {
@@ -597,6 +691,9 @@ pub async fn tunnels_detect(
         .map_err(|_| "Une préparation de tunnels est déjà en cours.".to_string())?;
 
     let mode_dir = get_mode_dir(&app)?;
+    // Une détection remplace la description : le lissage d'altitude est défait
+    // avant, comme les fusions et les tunnels manuels.
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id);
     let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id)?;
     let (params, support) = read_config(&app).await;
     let Some(folder) = support.pbf_directory.as_deref().map(PathBuf::from) else {
@@ -705,6 +802,10 @@ pub async fn tunnels_detect_hermes(
         );
     }
 
+    // Une détection remplace la description : le lissage d'altitude est défait
+    // avant, comme les fusions et les tunnels manuels.
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id);
+
     let points = load_trace_coordinates(&mode_dir, &trace_id)?;
     let reference_hash = trace_hash(&mode_dir, &trace_id);
 
@@ -757,6 +858,11 @@ pub async fn tunnels_detect_hermes(
 }
 
 /// Sauvegarde les tunnels édités et vaut validation opérateur.
+///
+/// C'est aussi le point d'application du **lissage d'altitude** : les relevés
+/// précédents sont d'abord rétablis dans le GPX, puis chaque groupe validé
+/// reçoit sa rampe (enveloppe du groupe). Quand le GPX change, ses dérivés
+/// altitude (stats, empreinte) et l'analyse altimétrique sont recalculés.
 #[tauri::command]
 pub async fn tunnels_save(
     app: tauri::AppHandle,
@@ -764,7 +870,7 @@ pub async fn tunnels_save(
     tunnels: Vec<Tunnel>,
 ) -> Result<TunnelFile, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let (_, gpx_path, _) = resolve_trace(&mode_dir, &trace_id)?;
+    let (filename, gpx_path, _) = resolve_trace(&mode_dir, &trace_id)?;
     let (params, _) = read_config(&app).await;
 
     let points = pipeline::load_points(&gpx_path)?;
@@ -783,7 +889,29 @@ pub async fn tunnels_save(
         .as_ref()
         .map(|file| file.pbf_files.clone())
         .unwrap_or_default();
-    let params = existing.map(|file| file.params).unwrap_or(params);
+    let params = existing
+        .as_ref()
+        .map(|file| file.params.clone())
+        .unwrap_or(params);
+    let previous_backups = existing
+        .as_ref()
+        .map(|file| file.elevation_backups.clone())
+        .unwrap_or_default();
+
+    // Altitudes : rétablissement des relevés précédents, puis rampe des groupes
+    // validés. Un relevé inexploitable interrompt la sauvegarde — mieux vaut ne
+    // rien écrire que produire un GPX incohérent.
+    let axis = TraceAxis::build(load_gpx_points(&gpx_path)?);
+    let outcome = elevation::recompute(&axis, &previous_backups, &tunnels)?;
+    // Journal de diagnostic : il dit pourquoi un profil ne bougerait pas (aucun
+    // groupe validé, ou un groupe validé sans point intérieur / sans ancre).
+    println!(
+        "[tunnels] {} : {} groupe(s) validé(s), {} rampe(s) calculée(s), {} point(s) modifié(s).",
+        trace_id,
+        elevation::validated_envelopes(&tunnels).len(),
+        outcome.backups.len(),
+        outcome.updates.len()
+    );
 
     let file = TunnelFile {
         version: FILE_VERSION,
@@ -793,15 +921,52 @@ pub async fn tunnels_save(
         pbf_files,
         params,
         tunnels,
+        elevation_backups: outcome.backups,
     };
 
-    file::save_file(&file::file_path(&mode_dir, &trace_id), &file)?;
+    let wrote_gpx =
+        elevation::write_gpx_elevations(&mode_dir, &trace_id, &gpx_path, &outcome.updates)?;
+
+    if let Err(error) = file::save_file(&file::file_path(&mode_dir, &trace_id), &file) {
+        // Rollback : le GPX ne doit pas conserver un lissage que le fichier ne
+        // décrit plus.
+        if wrote_gpx {
+            let reverse: BTreeMap<usize, Option<f64>> = outcome
+                .updates
+                .keys()
+                .map(|index| (*index, axis.points[*index].ele))
+                .collect();
+            if let Err(rollback) =
+                elevation::write_gpx_elevations(&mode_dir, &trace_id, &gpx_path, &reverse)
+            {
+                eprintln!(
+                    "[tunnels] {} : rétablissement du GPX après échec impossible : {}",
+                    trace_id, rollback
+                );
+            }
+        }
+        return Err(error);
+    }
+
     set_tunnel_state(
         &mode_dir,
         &trace_id,
         STATUS_SUCCESS,
         Some(group_count(&file.tunnels)),
     );
+
+    if wrote_gpx {
+        // L'analyse altimétrique est recalculée depuis le GPX corrigé : les
+        // montées sont une nouvelle proposition, la validation est reposée.
+        crate::gpx_altimetrie::commands::generate_status(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &filename,
+            crate::gpx_altimetrie::commands::read_params(&app),
+        );
+    }
+
     Ok(file)
 }
 

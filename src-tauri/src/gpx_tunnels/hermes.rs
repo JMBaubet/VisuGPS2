@@ -227,6 +227,9 @@ pub fn commit_hermes_detection(
         pbf_files: Vec::new(),
         params: params.clone(),
         tunnels,
+        // Une détection remplace le fichier : les lissages précédents ont été
+        // rétablis dans le GPX avant l'appel, il n'y a plus rien à relever.
+        elevation_backups: Vec::new(),
     };
 
     let path = file::file_path(mode_dir, trace_id);
