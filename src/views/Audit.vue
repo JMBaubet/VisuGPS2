@@ -26,7 +26,7 @@
  * Sous-étape 4.1 : squelette (toolbar, liste, dialogues). La carte et le panneau
  * d'action sont intégrés aux sous-étapes 4.2 et 4.3.
  */
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import {
@@ -46,6 +46,7 @@ import AuditEditSegmentMenu from '../components/Audit/AuditEditSegmentMenu.vue'
 import ConfirmExitDialog from '../components/Audit/dialogs/ConfirmExitDialog.vue'
 import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.vue'
 import UnlockEditionDialog from '../components/Audit/dialogs/UnlockEditionDialog.vue'
+import SaveProposalDialog from '../components/Audit/dialogs/SaveProposalDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import { loadEditionRatio } from '../utils/editionProgress'
 
@@ -61,6 +62,7 @@ const loading = ref(false)
 const dialogExitOpen = ref(false)
 const dialogApplyOpen = ref(false)
 const dialogUnlockOpen = ref(false)
+const dialogCompleteOpen = ref(false)
 /** Taux de segments verrouillés dans l'édition 3D de la trace (0..1). */
 const editionRatio = ref(0)
 
@@ -71,6 +73,28 @@ const traceName = computed(
 
 /** Anomalies traitées (corrigées ou marquées faux positif). */
 const treatedCount = computed(() => auditStore.correctedCount + auditStore.fpCount)
+
+/**
+ * Propose la sauvegarde dès que la dernière anomalie est traitée.
+ *
+ * Déclenché une seule fois par transition `> 0 → 0` : « Plus tard » ne réarme
+ * rien tant que le compteur n'est pas repassé par une anomalie restante. Un
+ * audit verrouillé ne produit jamais de transition (lecture seule).
+ */
+watch(
+  () => auditStore.pendingCount,
+  (count, previous) => {
+    if (previous <= 0 || count !== 0 || !auditStore.canApply) return
+    if (
+      dialogApplyOpen.value ||
+      dialogExitOpen.value ||
+      dialogUnlockOpen.value
+    ) {
+      return
+    }
+    dialogCompleteOpen.value = true
+  },
+)
 
 /** Valeur d'un paramètre numérique, avec repli sur la valeur par défaut. */
 function settingNumber(path: string, fallback: number): number {
@@ -124,6 +148,11 @@ onMounted(async () => {
       ui.showInfo('Aucune anomalie archivée pour cette trace.')
     } else if (!restored) {
       await auditStore.runAudit(traceId.value, buildParams())
+    }
+    // Reprise d'une archive `needs_review` déjà entièrement traitée : le GPX
+    // n'a jamais été créé, la sauvegarde est proposée dès l'ouverture.
+    if (restored && !clean && auditStore.canApply) {
+      dialogCompleteOpen.value = true
     }
   } catch (error) {
     const msg = typeof error === 'string' ? error : "Erreur d'audit."
@@ -260,6 +289,17 @@ async function onApplyConfirmed() {
     ui.showError(msg)
   }
 }
+
+/** « Plus tard » depuis la proposition de fin d'audit : rien n'est appliqué. */
+function onCompleteLater() {
+  dialogCompleteOpen.value = false
+}
+
+/** « Appliquer » depuis la proposition de fin d'audit. */
+function onCompleteApply() {
+  dialogCompleteOpen.value = false
+  void onApplyConfirmed()
+}
 </script>
 
 <template>
@@ -339,6 +379,13 @@ async function onApplyConfirmed() {
         :ratio="editionRatio"
         @confirm="onUnlockConfirmed"
         @cancel="dialogUnlockOpen = false"
+      />
+
+      <SaveProposalDialog
+        v-model="dialogCompleteOpen"
+        :treated-count="treatedCount"
+        @later="onCompleteLater"
+        @apply="onCompleteApply"
       />
     </v-layout>
   </v-app>
