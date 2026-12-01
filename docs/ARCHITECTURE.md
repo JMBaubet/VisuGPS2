@@ -599,7 +599,12 @@ l'opérateur. La carte du circuit le lit directement — sans lire
 jaune (à valider), en vert (validée) ou en **blanc** (validée sans aucune
 montée). Le nombre de montées est porté par `altimetrie_climb_count`, maintenu
 par `altimetrie_save` / `altimetrie_detect` et rattrapé par `get_traces` sur
-les analyses validées antérieures au champ.
+les analyses validées antérieures au champ. Le **D+ lissé** du profil est porté
+de la même façon par `altimetrie_dplus_m` : c'est la valeur affichée sur la
+carte du circuit, jamais les stats brutes d'import (qui additionnent le bruit
+altimétrique point à point et doublent souvent le chiffre d'un outil de
+routage). Sans analyse, le champ est `null` et la carte n'affiche aucun D+ ;
+`backfill_dplus` le rattrape pour les traces déjà analysées.
 
 ### 6. Informations de circuit (volet Info)
 

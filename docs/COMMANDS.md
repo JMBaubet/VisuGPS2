@@ -493,7 +493,10 @@ pub struct CommuneDetection {
 > `audit_validate` (le GPX réécrit change la trace). Il porte aussi
 > **`altimetrie_climb_count`**, le nombre de montées : la carte du circuit peut
 > ainsi colorer l'icône `mdi-terrain` sans lire de fichier — jaune à valider,
-> verte validée, **blanche** validée sans montée.
+> verte validée, **blanche** validée sans montée. Il porte enfin
+> **`altimetrie_dplus_m`**, le « D+ lissé » (somme des écarts positifs du profil
+> lissé) : c'est lui que la carte affiche, jamais les stats brutes d'import, et
+> rien du tout tant qu'aucune analyse n'existe.
 >
 > **Bornes et grille d'analyse** : la reconstruction **conserve les bornes
 > demandées** (celles que l'opérateur a placées, accrochées aux points de la
