@@ -329,6 +329,7 @@ async function onApplyConfirmed() {
 
       <ConfirmApplyDialog
         v-model="dialogApplyOpen"
+        :edition-ratio="editionRatio"
         @confirm="onApplyConfirmed"
         @cancel="dialogApplyOpen = false"
       />

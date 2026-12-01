@@ -21,7 +21,9 @@ import { ref, computed } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useCommunesStore } from './communes'
 import { useTunnelsStore } from './tunnels'
+import { useKeyframesStore } from './keyframes'
 import { useUiStore } from './ui'
+import { EDITION_ASPECTS } from '../utils/editionProgress'
 
 // ─── Types primaires ──────────────────────────────────────────────────
 
@@ -1191,7 +1193,9 @@ export const useAuditStore = defineStore('audit', () => {
    * Point de non-retour. La vue doit fermer après succès.
    *
    * L'archive est réécrite juste après, marquée `validated` : elle devient la
-   * pièce de consultation (et non plus une session de travail).
+   * pièce de consultation (et non plus une session de travail). Le GPX réécrit
+   * change la géométrie : les keyframes des deux ratios sont supprimés, l'édition
+   * caméra est à refaire (perte annoncée par le dialogue de déverrouillage).
    */
   async function validateAndRewrite(): Promise<unknown> {
     assertEditable()
@@ -1204,6 +1208,16 @@ export const useAuditStore = defineStore('audit', () => {
       points: working.value,
       findings: findings.value,
     })
+    // Invalidation de l'édition caméra. Best-effort : une suppression
+    // impossible ne remet pas en cause l'audit déjà appliqué.
+    const keyframesStore = useKeyframesStore()
+    for (const aspect of EDITION_ASPECTS) {
+      try {
+        await keyframesStore.clearKeyframes(traceId, aspect)
+      } catch (error) {
+        console.warn(`[audit] Keyframes non supprimés (${aspect}) :`, error)
+      }
+    }
     await persistOrWarn(true)
     dirty.value = false
     // Le GPX vient d'être réécrit : sa géométrie a changé, la détection des

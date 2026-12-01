@@ -17,6 +17,10 @@
           Cette action est <b>irréversible</b>. La trace sera ensuite marquée
           comme auditée et prête pour l'édition caméra.
         </p>
+        <p v-if="pct > 0" class="mt-2 text-warning">
+          L'édition 3D en cours (<b>{{ pct }} %</b>) sera perdue : le GPX réécrit
+          invalide les keyframes, qui seront supprimées.
+        </p>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
@@ -33,12 +37,30 @@
 /**
  * Confirmation avant réécriture du GPX — point de non-retour de l'audit
  * (décision 8 : la validation est ferme et non annulable).
+ *
+ * `editionRatio` porte l'avancement de l'édition caméra (0..1) quand la vue en
+ * connaît un : la réécriture invalide alors les keyframes, et la perte est
+ * annoncée avant de confirmer.
  */
-defineProps<{ modelValue: boolean }>()
+import { computed } from 'vue'
+
+const props = withDefaults(
+  defineProps<{
+    modelValue: boolean
+    /** Taux de segments verrouillés dans l'édition 3D (0..1). */
+    editionRatio?: number
+  }>(),
+  { editionRatio: 0 },
+)
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   confirm: []
   cancel: []
 }>()
+
+/** Pourcentage arrondi de l'édition 3D qui sera perdue. */
+const pct = computed(() =>
+  Math.round(Math.min(1, Math.max(0, props.editionRatio ?? 0)) * 100),
+)
 </script>
