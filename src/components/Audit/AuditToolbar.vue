@@ -37,11 +37,7 @@
         color="success"
         :disabled="!canApply"
         prepend-icon="mdi-check"
-        :title="
-          canApply
-            ? 'Appliquer les corrections et fermer'
-            : 'Toutes les anomalies doivent être traitées (ou marquées faux positif)'
-        "
+        :title="applyTitle"
         @click="emit('apply')"
       >
         Appliquer
@@ -94,6 +90,14 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
+
+/** Info-bulle du bouton « Appliquer » selon l'état du travail. */
+const applyTitle = computed(() => {
+  if (props.canApply) return 'Appliquer les corrections et fermer'
+  // Un audit déverrouillé mais intact n'a rien à réécrire.
+  if (props.pendingCount === 0) return 'Aucune modification à appliquer'
+  return 'Toutes les anomalies doivent être traitées (ou marquées faux positif)'
+})
 
 /** Info-bulle du chip : date d'archivage de l'audit consulté. */
 const consultationTitle = computed(() => {

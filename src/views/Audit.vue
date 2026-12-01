@@ -18,9 +18,10 @@
  * archive (avenant à la décision 6 — les findings sont désormais archivés) :
  * - trace `needs_review` sans archive → **détection** (comportement d'origine) ;
  * - trace `needs_review` avec archive → **reprise** de la session interrompue ;
- * - trace `clean` → **consultation** : l'audit appliqué est restitué depuis
- *   l'archive, en lecture seule (ni correction, ni annulation, ni nouvelle
- *   application).
+ * - trace `clean` → **consultation** de l'audit appliqué : lecture seule
+ *   verrouillée quand l'édition caméra dépasse le seuil paramétré
+ *   (`Audit.Application.seuilVerrouEdition`), déverrouillable pour la session
+ *   depuis le pied de la liste ; sous le seuil, l'audit reste modifiable.
  *
  * Sous-étape 4.1 : squelette (toolbar, liste, dialogues). La carte et le panneau
  * d'action sont intégrés aux sous-étapes 4.2 et 4.3.
@@ -44,6 +45,7 @@ import AuditEditPanel from '../components/Audit/AuditEditPanel.vue'
 import AuditEditSegmentMenu from '../components/Audit/AuditEditSegmentMenu.vue'
 import ConfirmExitDialog from '../components/Audit/dialogs/ConfirmExitDialog.vue'
 import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.vue'
+import UnlockEditionDialog from '../components/Audit/dialogs/UnlockEditionDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import { loadEditionRatio } from '../utils/editionProgress'
 
@@ -58,6 +60,9 @@ const ui = useUiStore()
 const loading = ref(false)
 const dialogExitOpen = ref(false)
 const dialogApplyOpen = ref(false)
+const dialogUnlockOpen = ref(false)
+/** Taux de segments verrouillés dans l'édition 3D de la trace (0..1). */
+const editionRatio = ref(0)
 
 const traceId = computed(() => (route.query.traceId as string | null) ?? null)
 const traceName = computed(
@@ -107,12 +112,12 @@ onMounted(async () => {
     if (clean) {
       // Le maximum des deux ratios protège une édition réalisée en 16:9 comme
       // en 4:3 : la réécriture du GPX invalide les deux.
-      const editionRatio = await loadEditionRatio(traceId.value)
+      editionRatio.value = await loadEditionRatio(traceId.value)
       const threshold = settingNumber(
         'Audit.Application.seuilVerrouEdition',
         20,
       )
-      locked = editionRatio * 100 > threshold
+      locked = editionRatio.value * 100 > threshold
     }
     const restored = await auditStore.restore(traceId.value, { clean, locked })
     if (!restored && clean) {
@@ -205,6 +210,19 @@ function onActionPanelClosed() {
   auditStore.selectFinding(null)
 }
 
+/**
+ * Confirme la levée du verrou : l'audit redevient modifiable pour la session.
+ * L'édition 3D n'est pas supprimée ici, mais elle le sera à la réapplication
+ * du GPX (avertissement porté par le dialogue).
+ */
+function onUnlockConfirmed() {
+  dialogUnlockOpen.value = false
+  auditStore.unlockEdition()
+  ui.showInfo(
+    "Audit déverrouillé : les corrections et l'éditeur de trace sont de nouveau disponibles.",
+  )
+}
+
 function onBackClicked() {
   router.push({ name: 'accueil' })
 }
@@ -267,6 +285,7 @@ async function onApplyConfirmed() {
         @edit="onEditRequested"
         @undo-edit="onUndoEdit"
         @remove-edit="onRemoveEdit"
+        @unlock="dialogUnlockOpen = true"
       />
 
       <!-- Zone centrale : carte d'audit (rendu des anomalies et étiquettes). -->
@@ -312,6 +331,13 @@ async function onApplyConfirmed() {
         v-model="dialogApplyOpen"
         @confirm="onApplyConfirmed"
         @cancel="dialogApplyOpen = false"
+      />
+
+      <UnlockEditionDialog
+        v-model="dialogUnlockOpen"
+        :ratio="editionRatio"
+        @confirm="onUnlockConfirmed"
+        @cancel="dialogUnlockOpen = false"
       />
     </v-layout>
   </v-app>

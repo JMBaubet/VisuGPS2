@@ -166,56 +166,71 @@
       <!-- Éditeur de trace : déport des extrémités et portion remplacée. -->
       <v-divider />
       <div class="audit-findings__footer">
-        <!-- Un seul déport par extrémité : le bouton disparaît dès qu'il a
-             été appliqué (il revient si la modification est supprimée). -->
+        <!-- Audit appliqué verrouillé (édition 3D au-dessus du seuil) : les
+             trois entrées de l'éditeur cèdent la place au déverrouillage. -->
         <v-btn
-          v-if="!hasStartEdit"
+          v-if="locked"
           block
           size="small"
-          color="#4CAF50"
+          color="warning"
           variant="tonal"
-          prepend-icon="mdi-ray-start-arrow"
-          :disabled="editDisabled"
-          @click="emit('edit', 'start')"
+          prepend-icon="mdi-lock-open-variant-outline"
+          @click="emit('unlock')"
         >
-          Déporter le Départ
+          Déverrouiller
         </v-btn>
-        <v-btn
-          v-if="!hasEndEdit"
-          block
-          size="small"
-          color="#F44336"
-          variant="tonal"
-          prepend-icon="mdi-ray-end-arrow"
-          :disabled="editDisabled"
-          @click="emit('edit', 'end')"
-        >
-          Déporter l'Arrivée
-        </v-btn>
-        <v-btn
-          block
-          size="small"
-          color="#8BC34A"
-          variant="tonal"
-          prepend-icon="mdi-ray-start-vertex-end"
-          :disabled="editDisabled"
-          @click="emit('edit', 'portion')"
-        >
-          Modifier une portion
-        </v-btn>
+        <template v-else>
+          <!-- Un seul déport par extrémité : le bouton disparaît dès qu'il a
+               été appliqué (il revient si la modification est supprimée). -->
+          <v-btn
+            v-if="!hasStartEdit"
+            block
+            size="small"
+            color="#4CAF50"
+            variant="tonal"
+            prepend-icon="mdi-ray-start-arrow"
+            :disabled="editDisabled"
+            @click="emit('edit', 'start')"
+          >
+            Déporter le Départ
+          </v-btn>
+          <v-btn
+            v-if="!hasEndEdit"
+            block
+            size="small"
+            color="#F44336"
+            variant="tonal"
+            prepend-icon="mdi-ray-end-arrow"
+            :disabled="editDisabled"
+            @click="emit('edit', 'end')"
+          >
+            Déporter l'Arrivée
+          </v-btn>
+          <v-btn
+            block
+            size="small"
+            color="#8BC34A"
+            variant="tonal"
+            prepend-icon="mdi-ray-start-vertex-end"
+            :disabled="editDisabled"
+            @click="emit('edit', 'portion')"
+          >
+            Modifier une portion
+          </v-btn>
 
-        <!-- Annulation de la dernière édition appliquée (LIFO). -->
-        <v-btn
-          v-if="auditStore.edits.length > 0"
-          block
-          size="small"
-          variant="text"
-          prepend-icon="mdi-undo"
-          :disabled="undoDisabled"
-          @click="emit('undo-edit')"
-        >
-          Annuler la dernière modification
-        </v-btn>
+          <!-- Annulation de la dernière édition appliquée (LIFO). -->
+          <v-btn
+            v-if="auditStore.edits.length > 0"
+            block
+            size="small"
+            variant="text"
+            prepend-icon="mdi-undo"
+            :disabled="undoDisabled"
+            @click="emit('undo-edit')"
+          >
+            Annuler la dernière modification
+          </v-btn>
+        </template>
       </div>
     </div>
   </v-navigation-drawer>
@@ -260,6 +275,8 @@ const emit = defineEmits<{
   'undo-edit': []
   /** Suppression d'une édition appliquée. */
   'remove-edit': [editId: string]
+  /** Demande de levée du verrou de consultation (audit déjà appliqué). */
+  unlock: []
 }>()
 
 /** Couleurs des modifications : départ, arrivée, portion. */
@@ -383,6 +400,9 @@ function selectEdit(edit: TraceEdit): void {
     whole: true,
   })
 }
+
+/** L'audit appliqué est verrouillé : le pied propose le déverrouillage. */
+const locked = computed(() => auditStore.isConsultation)
 
 /** L'éditeur est indisponible en consultation et pendant une édition. */
 const editDisabled = computed(

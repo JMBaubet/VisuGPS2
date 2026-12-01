@@ -12,9 +12,9 @@
 // État **archivé** (avenant à la décision 6) : le travail est écrit sur disque
 // au fil des actions, via `audit_save_state` (`traces/{trace_id}/audit.json`).
 // L'archive sert la **reprise** d'une session interrompue (`needs_review`) et la
-// **consultation** d'un audit validé (`clean`) — en lecture seule, sans
-// annulation possible : les enregistrements d'annulation n'ont de sens que dans
-// la session qui les a produits.
+// **consultation** d'un audit validé (`clean`). La consultation est verrouillée
+// en lecture seule tant que l'édition caméra dépasse le seuil paramétré ;
+// `unlockEdition` la lève pour la session, et la réapplication réécrit le GPX.
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
@@ -841,6 +841,18 @@ export const useAuditStore = defineStore('audit', () => {
     selectedEditSegment.value = selection
   }
 
+  /**
+   * Lève le verrou de consultation pour la session : l'audit redevient
+   * entièrement modifiable (corrections, éditeur de trace, réapplication).
+   *
+   * Aucune donnée n'est supprimée ici — les keyframes ne le seront qu'à la
+   * réécriture du GPX. `dirty` conserve son état : un audit intact reste sans
+   * modification en attente, donc sans « Appliquer » actif.
+   */
+  function unlockEdition(): void {
+    isConsultation.value = false
+  }
+
   // ─── Éditeur de trace (session en cours) ────────────────────────
 
   /** Remise à zéro complète de l'éditeur. */
@@ -1398,6 +1410,7 @@ export const useAuditStore = defineStore('audit', () => {
     removeEdit,
     undoEdit,
     selectEditSegment,
+    unlockEdition,
     beginEdit,
     cancelEdit,
     setEditorProfile,
