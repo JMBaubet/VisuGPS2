@@ -13,15 +13,10 @@
     </v-app-bar-title>
 
     <template #append>
-      <AuditProgressChip
-        :pending="pendingCount"
-        :corrected="correctedCount"
-        :fp="fpCount"
-        class="mr-3"
-      />
-
-      <!-- Consultation : l'audit est déjà appliqué, plus rien ne s'exporte ni
-           ne se corrige — le bouton « Appliquer » laisse place à un chip. -->
+      <!-- Consultation : audit appliqué et édition 3D au-dessus du seuil. La
+           seule action proposée est le déverrouillage, dans le pied de la
+           liste. L'application des corrections, elle, est portée par le
+           dialogue de proposition et la confirmation de sortie. -->
       <v-chip
         v-if="consultation"
         color="info"
@@ -31,17 +26,6 @@
       >
         Consultation
       </v-chip>
-
-      <v-btn
-        v-else
-        color="success"
-        :disabled="!canApply"
-        prepend-icon="mdi-check"
-        :title="applyTitle"
-        @click="emit('apply')"
-      >
-        Appliquer
-      </v-btn>
 
       <v-btn
         icon="mdi-cog-outline"
@@ -60,24 +44,19 @@
 
 <script setup lang="ts">
 /**
- * Barre supérieure de la vue Audit : retour, titre, badge de progression,
- * panneau Paramètres (flip-flop) et bouton « Appliquer ».
+ * Barre supérieure de la vue Audit : retour, titre, chip **Consultation** (audit
+ * appliqué verrouillé par l'édition 3D) et panneau Paramètres (flip-flop).
  *
- * Le bouton « Appliquer » reste désactivé tant que des anomalies sont à traiter
- * (décision 8 : gate strict `pending === 0`). En **consultation** (audit déjà
- * appliqué, trace `clean`), il cède la place à un chip : rien ne s'applique.
+ * L'action d'écriture du GPX ne vit plus dans la barre : elle est proposée par
+ * `SaveProposalDialog` dès que tout est traité, et reprise par la confirmation
+ * de sortie quand un travail reste à appliquer.
  */
 import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
-import AuditProgressChip from './AuditProgressChip.vue'
 
 const props = defineProps<{
   traceName: string
-  pendingCount: number
-  correctedCount: number
-  fpCount: number
-  canApply: boolean
-  /** Audit validé affiché en lecture seule. */
+  /** Audit validé affiché en lecture seule (édition 3D au-dessus du seuil). */
   consultation: boolean
   /** Horodatage ISO de la dernière écriture de l'archive, si connue. */
   archivedAt?: string | null
@@ -85,19 +64,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   back: []
-  apply: []
   'open-settings': []
 }>()
 
 const appStore = useAppStore()
-
-/** Info-bulle du bouton « Appliquer » selon l'état du travail. */
-const applyTitle = computed(() => {
-  if (props.canApply) return 'Appliquer les corrections'
-  // Un audit déverrouillé mais intact n'a rien à réécrire.
-  if (props.pendingCount === 0) return 'Aucune modification à appliquer'
-  return 'Toutes les anomalies doivent être traitées (ou marquées faux positif)'
-})
 
 /** Info-bulle du chip : date d'archivage de l'audit consulté. */
 const consultationTitle = computed(() => {

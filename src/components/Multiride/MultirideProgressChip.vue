@@ -9,17 +9,14 @@
 <script setup lang="ts">
 /**
  * Badge d'avancement des passages multiples : segments examinés sur le total,
- * avec le décompte des faux positifs.
+ * avec le décompte des faux positifs. Rouge tant que rien n'est examiné, vert
+ * quand tout l'est, orange ou ambre en cours.
  *
- * Même rendu et mêmes couleurs qu'`AuditProgressChip` — rouge tant que rien
- * n'est examiné, vert quand tout l'est, orange ou ambre en cours — pour que
- * l'avancement se lise de la même façon dans les deux vues.
- *
- * Les props diffèrent en revanche, et pour une raison de fond : l'audit ne
- * connaît que des anomalies à corriger, quand un segment de passages multiples
- * se contente le plus souvent d'être **approuvé**. `treated` compte donc les
- * segments ayant reçu un geste, quel qu'il soit — approuvé, écarté, fusionné —
- * et `fp` n'en isole que les segments écartés, pour le rappel du suffixe.
+ * Les props sont propres à cette vue : un segment de passages multiples se
+ * contente le plus souvent d'être **approuvé**, là où l'audit ne connaît que
+ * des anomalies à corriger. `treated` compte donc les segments ayant reçu un
+ * geste, quel qu'il soit — approuvé, écarté, fusionné — et `fp` n'en isole que
+ * les segments écartés, pour le rappel du suffixe.
  *
  * Ce compteur reste un repère : la barrière n'exige rien, une détection juste
  * se valide telle quelle.

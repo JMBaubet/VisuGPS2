@@ -65,6 +65,8 @@ const dialogUnlockOpen = ref(false)
 const dialogCompleteOpen = ref(false)
 /** Taux de segments verrouillés dans l'édition 3D de la trace (0..1). */
 const editionRatio = ref(0)
+/** `true` une fois la session chargée : les propositions de sauvegarde armées. */
+const sessionReady = ref(false)
 
 const traceId = computed(() => (route.query.traceId as string | null) ?? null)
 const traceName = computed(
@@ -73,6 +75,16 @@ const traceName = computed(
 
 /** Anomalies traitées (corrigées ou marquées faux positif). */
 const treatedCount = computed(() => auditStore.correctedCount + auditStore.fpCount)
+
+/** Une proposition de sauvegarde peut s'ouvrir sans masquer un autre dialogue. */
+function canProposeSave(): boolean {
+  return (
+    auditStore.canApply &&
+    !dialogApplyOpen.value &&
+    !dialogExitOpen.value &&
+    !dialogUnlockOpen.value
+  )
+}
 
 /**
  * Propose la sauvegarde dès que la dernière anomalie est traitée.
@@ -84,14 +96,23 @@ const treatedCount = computed(() => auditStore.correctedCount + auditStore.fpCou
 watch(
   () => auditStore.pendingCount,
   (count, previous) => {
-    if (previous <= 0 || count !== 0 || !auditStore.canApply) return
-    if (
-      dialogApplyOpen.value ||
-      dialogExitOpen.value ||
-      dialogUnlockOpen.value
-    ) {
-      return
-    }
+    if (!sessionReady.value) return
+    if (previous <= 0 || count !== 0 || !canProposeSave()) return
+    dialogCompleteOpen.value = true
+  },
+)
+
+/**
+ * Propose la sauvegarde quand une modification apparaît alors que tout est
+ * traité : déport ou portion après une application, correction reprise après
+ * le déverrouillage. Une seule fois par cycle — « Plus tard » laisse le travail
+ * archivé, et la sortie propose elle aussi l'application.
+ */
+watch(
+  () => auditStore.dirty,
+  (isDirty, wasDirty) => {
+    if (!sessionReady.value || !isDirty || wasDirty) return
+    if (auditStore.pendingCount > 0 || !canProposeSave()) return
     dialogCompleteOpen.value = true
   },
 )
@@ -149,11 +170,13 @@ onMounted(async () => {
     } else if (!restored) {
       await auditStore.runAudit(traceId.value, buildParams())
     }
-    // Reprise d'une archive `needs_review` déjà entièrement traitée : le GPX
-    // n'a jamais été créé, la sauvegarde est proposée dès l'ouverture.
-    if (restored && !clean && auditStore.canApply) {
+    // Reprise d'une archive portant du travail jamais appliqué (session
+    // `needs_review` entièrement traitée, ou audit déverrouillé modifié) : la
+    // sauvegarde est proposée dès l'ouverture.
+    if (restored && auditStore.canApply) {
       dialogCompleteOpen.value = true
     }
+    sessionReady.value = true
   } catch (error) {
     const msg = typeof error === 'string' ? error : "Erreur d'audit."
     ui.showError(msg)
@@ -250,6 +273,8 @@ function onUnlockConfirmed() {
   ui.showInfo(
     "Audit déverrouillé : les corrections et l'éditeur de trace sont de nouveau disponibles.",
   )
+  // Une archive déverrouillée peut porter des modifications jamais appliquées.
+  if (auditStore.canApply) dialogCompleteOpen.value = true
 }
 
 function onBackClicked() {
@@ -318,14 +343,9 @@ function onCompleteApply() {
     <v-layout>
       <AuditToolbar
         :trace-name="traceName"
-        :pending-count="auditStore.pendingCount"
-        :corrected-count="auditStore.correctedCount"
-        :fp-count="auditStore.fpCount"
-        :can-apply="auditStore.canApply"
         :consultation="auditStore.isConsultation"
         :archived-at="auditStore.archivedAt"
         @back="onBackClicked"
-        @apply="onApplyClicked"
         @open-settings="appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen"
       />
 

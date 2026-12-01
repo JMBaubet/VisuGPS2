@@ -7,17 +7,16 @@
     <v-card>
       <v-card-title class="d-flex align-center ga-2">
         <v-icon icon="mdi-check-circle" color="success" />
-        <span>Audit terminé</span>
+        <span>Sauvegarder l'audit ?</span>
       </v-card-title>
       <v-card-text>
         <p>
-          Les <b>{{ treatedCount }}</b> anomalie(s) détectées ont toutes été
+          Les <b>{{ treatedCount }}</b> anomalie(s) détectées sont toutes
           traitées.
         </p>
         <p class="mt-2">
-          Le fichier GPX corrigé n'a pas encore été créé. Voulez-vous
-          l'appliquer maintenant ? L'original reste conservé en
-          <code>.gpx.orig</code>.
+          Le fichier GPX corrigé n'est pas à jour : voulez-vous l'écrire
+          maintenant ? L'original reste conservé en <code>.gpx.orig</code>.
         </p>
       </v-card-text>
       <v-card-actions>
@@ -35,14 +34,15 @@
 
 <script setup lang="ts">
 /**
- * Proposition de sauvegarde dès que toutes les anomalies sont traitées.
+ * Proposition de sauvegarde quand le GPX n'est pas à jour.
  *
- * Le dialogue est purement présentationnel : la vue décide quand l'ouvrir (fin
- * du traitement, ou reprise d'une archive `needs_review` entièrement traitée).
- * « Appliquer » déclenche la réécriture — le dialogue tient lieu de confirmation,
- * sauf quand une édition 3D existe : la confirmation d'application prend alors
- * le relais pour annoncer sa perte. « Plus tard » laisse le bouton « Appliquer »
- * de la toolbar disponible.
+ * Le dialogue est purement présentationnel : la vue décide quand l'ouvrir —
+ * dernière anomalie traitée, reprise d'une archive `needs_review` entièrement
+ * traitée, ou nouvelle modification après une application (déport, portion,
+ * correction). « Appliquer » déclenche la réécriture — le dialogue tient lieu de
+ * confirmation, sauf quand une édition 3D existe : la confirmation
+ * d'application prend alors le relais pour annoncer sa perte. « Plus tard »
+ * laisse le travail archivé et l'application accessible par la sortie.
  */
 defineProps<{
   modelValue: boolean
