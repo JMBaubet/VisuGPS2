@@ -26,7 +26,7 @@ use crate::import_gpx::{
 use super::file;
 use super::params::read_altimetrie_params;
 use super::pipeline::{self, RawPoint};
-use super::types::{AltimetrieClimbEdit, AltimetrieFile, AltimetrieParams};
+use super::types::{AltimetrieClimbEdit, AltimetrieFile, AltimetrieParams, AltimetrieProfilePoint};
 
 // ─── Résolution de la trace et lecture du GPX ────────────────────────
 
@@ -91,7 +91,20 @@ pub fn read_raw_points(gpx_path: &Path) -> Result<Vec<RawPoint>, String> {
 
 // ─── Validation de l'analyse par l'opérateur ─────────────────────────
 
-/// Pose l'état de validation et le nombre de montées dans le registre.
+/// Gain de dénivelé positif cumulé d'un profil lissé, en mètres.
+///
+/// C'est le « D+ lissé » affiché par la carte du circuit : la somme des écarts
+/// positifs entre échantillons consécutifs du profil, indépendante du seuil de
+/// détection des montées (une route vallonnée sans « montée » détectée a quand
+/// même un D+).
+pub fn positive_gain(profile: &[AltimetrieProfilePoint]) -> f64 {
+    profile
+        .windows(2)
+        .map(|window| (window[1].ele - window[0].ele).max(0.0))
+        .sum()
+}
+
+/// Pose l'état de validation, le nombre de montées et le D+ lissé du registre.
 ///
 /// La mutation passe par `update_registry` : chargement, modification et
 /// écriture forment une section critique, sans quoi une écriture concurrente
@@ -103,6 +116,7 @@ fn set_validation_state(
     trace_id: &str,
     validated: bool,
     climb_count: Option<u32>,
+    dplus_m: Option<f64>,
 ) -> Result<(), String> {
     update_registry(&get_traces_path(mode_dir), |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
@@ -110,18 +124,24 @@ fn set_validation_state(
             if let Some(count) = climb_count {
                 entry.altimetrie_climb_count = Some(count);
             }
+            entry.altimetrie_dplus_m = dplus_m;
         }
         Ok(())
     })
 }
 
-/// Repose la validation et met à jour le nombre de montées après une
-/// régénération, en **best-effort**.
+/// Repose la validation et met à jour le nombre de montées et le D+ lissé après
+/// une régénération, en **best-effort**.
 ///
 /// L'analyse produite n'a pas été relue par l'opérateur. Tolérant à une trace
 /// absente du registre (import en cours) et à un registre absent ; une erreur
 /// d'écriture est loggée sans faire échouer la génération.
-fn clear_validated(mode_dir: &Path, trace_id: &str, climb_count: usize) {
+fn clear_validated(
+    mode_dir: &Path,
+    trace_id: &str,
+    climb_count: usize,
+    dplus_m: f64,
+) {
     let traces_path = get_traces_path(mode_dir);
     if !traces_path.exists() {
         return;
@@ -131,9 +151,34 @@ fn clear_validated(mode_dir: &Path, trace_id: &str, climb_count: usize) {
         trace_id,
         false,
         Some(climb_count as u32),
+        Some(dplus_m),
     ) {
         eprintln!(
             "[altimetrie] invalidation de la validation impossible pour {} : {}",
+            trace_id, error
+        );
+    }
+}
+
+/// Efface du registre toute trace de l'analyse (validation, montées, D+ lissé).
+///
+/// Appelé avant une régénération : si elle échoue, le fichier n'existe plus et
+/// la carte ne doit ni annoncer une analyse validée ni afficher un D+ périmé.
+fn clear_analysis_state(mode_dir: &Path, trace_id: &str) {
+    let traces_path = get_traces_path(mode_dir);
+    if !traces_path.exists() {
+        return;
+    }
+    if let Err(error) = update_registry(&traces_path, |registry| {
+        if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
+            entry.altimetrie_validated = false;
+            entry.altimetrie_climb_count = None;
+            entry.altimetrie_dplus_m = None;
+        }
+        Ok(())
+    }) {
+        eprintln!(
+            "[altimetrie] effacement de l'analyse impossible pour {} : {}",
             trace_id, error
         );
     }
@@ -184,6 +229,55 @@ pub fn backfill_climb_count(mode_dir: &Path) {
     }
 }
 
+/// Rattrapage du « D+ lissé » sur les registres antérieurs au champ.
+///
+/// Appelé par `get_traces` : pour chaque trace dont le registre ignore le D+
+/// alors qu'`altimetrie.json` existe, relit l'analyse et persiste la valeur
+/// (ainsi que le nombre de montées s'il manque). **Idempotent** — une fois le
+/// champ renseigné, plus aucun fichier n'est lu pour cette trace.
+///
+/// Le D+ est disponible dès qu'une analyse existe, validée ou non : la carte du
+/// circuit l'affiche sans en attendre la validation.
+pub fn backfill_dplus(mode_dir: &Path) {
+    let traces_path = get_traces_path(mode_dir);
+    let registry = load_registry(&traces_path);
+    let pending: Vec<(String, f64, u32)> = registry
+        .iter()
+        .filter(|trace| trace.altimetrie_dplus_m.is_none())
+        .filter_map(|trace| {
+            let file = file::load_file(
+                &file::file_path(mode_dir, &trace.id),
+                &trace.id,
+            )?;
+            Some((
+                trace.id.clone(),
+                positive_gain(&file.profile),
+                file.climbs.len() as u32,
+            ))
+        })
+        .collect();
+
+    if pending.is_empty() {
+        return;
+    }
+
+    if let Err(error) = update_registry(&traces_path, |registry| {
+        for (trace_id, dplus, count) in &pending {
+            if let Some(entry) = registry.iter_mut().find(|t| t.id == *trace_id) {
+                if entry.altimetrie_dplus_m.is_none() {
+                    entry.altimetrie_dplus_m = Some(*dplus);
+                }
+                if entry.altimetrie_climb_count.is_none() {
+                    entry.altimetrie_climb_count = Some(*count);
+                }
+            }
+        }
+        Ok(())
+    }) {
+        eprintln!("[altimetrie] rattrapage du D+ lissé impossible : {}", error);
+    }
+}
+
 // ─── Implémentations testables ────────────────────────────────────────
 
 /// Détecte l'altimétrie, écrit le fichier et retourne son contenu.
@@ -202,7 +296,12 @@ pub fn detect_impl(
     let points = read_raw_points(gpx_path)?;
     let file = pipeline::detect(&points, params, trace_id, source, updated_at)?;
     file::save_file(&file::file_path(mode_dir, trace_id), &file)?;
-    clear_validated(mode_dir, trace_id, file.climbs.len());
+    clear_validated(
+        mode_dir,
+        trace_id,
+        file.climbs.len(),
+        positive_gain(&file.profile),
+    );
     Ok(file)
 }
 
@@ -255,6 +354,7 @@ pub fn save_impl(
         trace_id,
         true,
         Some(file.climbs.len() as u32),
+        Some(positive_gain(&file.profile)),
     )?;
     Ok(file)
 }
@@ -274,6 +374,9 @@ pub fn generate_status(
     params: AltimetrieParams,
 ) -> bool {
     file::remove_file(mode_dir, trace_id);
+    // L'ancienne analyse n'existe plus : le registre ne doit ni annoncer une
+    // validation ni afficher un D+ lissé périmé si la régénération échoue.
+    clear_analysis_state(mode_dir, trace_id);
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         detect_impl(mode_dir, trace_id, gpx_path, source, &params, &iso_now())

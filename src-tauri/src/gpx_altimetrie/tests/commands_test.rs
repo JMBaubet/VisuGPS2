@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::gpx_altimetrie::commands::{
-    backfill_climb_count, detect_impl, generate_status, read_raw_points, rebuild_impl,
-    save_impl,
+    backfill_climb_count, backfill_dplus, detect_impl, generate_status, positive_gain,
+    read_raw_points, rebuild_impl, save_impl,
 };
 use crate::gpx_altimetrie::file;
 use crate::gpx_altimetrie::types::{
@@ -93,6 +93,7 @@ fn seed_registry(mode_dir: &Path, trace_id: &str, validated: bool) {
         communes_status: None,
         altimetrie_validated: validated,
         altimetrie_climb_count: None,
+        altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
     };
@@ -105,6 +106,85 @@ fn registry_validated(mode_dir: &Path) -> bool {
 
 fn registry_climb_count(mode_dir: &Path) -> Option<u32> {
     load_registry(&get_traces_path(mode_dir))[0].altimetrie_climb_count
+}
+
+fn registry_dplus(mode_dir: &Path) -> Option<f64> {
+    load_registry(&get_traces_path(mode_dir))[0].altimetrie_dplus_m
+}
+
+#[test]
+fn positive_gain_sums_only_the_ascending_steps() {
+    let profile: Vec<crate::gpx_altimetrie::types::AltimetrieProfilePoint> = [100.0, 110.0, 105.0, 130.0]
+        .into_iter()
+        .enumerate()
+        .map(|(index, ele)| crate::gpx_altimetrie::types::AltimetrieProfilePoint {
+            d: index as f64 * 50.0,
+            ele,
+            lat: 0.0,
+            lon: 0.0,
+        })
+        .collect();
+
+    assert!((positive_gain(&profile) - 35.0).abs() < 1e-9, "+10 puis +25");
+    assert_eq!(positive_gain(&[]), 0.0);
+}
+
+#[test]
+fn detect_persists_the_smoothed_dplus() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-dplus";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+    seed_registry(&mode_dir, trace_id, false);
+
+    let detected = detect_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-12-02T08:00:00Z",
+    )
+    .expect("détection");
+
+    let expected = positive_gain(&detected.profile);
+    assert!(expected > 0.0, "le profil de la fixture porte du dénivelé");
+    let stored = registry_dplus(&mode_dir).expect("D+ persisté");
+    assert!((stored - expected).abs() < 1e-9);
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn backfill_fills_the_dplus_of_an_existing_analysis() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-backfill-dplus";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+    seed_registry(&mode_dir, trace_id, false);
+
+    let detected = detect_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-12-02T08:10:00Z",
+    )
+    .expect("détection");
+
+    // Simule un registre antérieur au champ.
+    let traces_path = get_traces_path(&mode_dir);
+    let mut registry = load_registry(&traces_path);
+    registry[0].altimetrie_dplus_m = None;
+    save_registry(&traces_path, &registry).expect("écriture du registre");
+
+    backfill_dplus(&mode_dir);
+
+    let stored = registry_dplus(&mode_dir).expect("D+ rattrapé");
+    assert!((stored - positive_gain(&detected.profile)).abs() < 1e-9);
+
+    cleanup(&mode_dir);
 }
 
 #[test]

@@ -156,6 +156,12 @@ export interface TraceMetadata {
    */
   altimetrie_climb_count: number | null
   /**
+   * « D+ lissé » de l'analyse altimétrique, en mètres : la carte du circuit
+   * l'affiche tel quel. `null` quand aucune analyse n'existe — la carte
+   * n'affiche alors aucun D+, jamais les stats brutes d'import.
+   */
+  altimetrie_dplus_m: number | null
+  /**
    * Statut de la détection des tunnels (module Tunnels) : `waiting_validate`
    * (fichier avec tunnels, pas encore validé), `success` (validation opérateur
    * ou détection sans tunnel), `outside_coverage` (trace hors du dataset servi,

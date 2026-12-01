@@ -598,6 +598,9 @@ pub fn validate_impl(
         // est une nouvelle analyse, que l'opérateur n'a pas encore validée.
         entry.altimetrie_validated = false;
         entry.altimetrie_climb_count = None;
+        // Le D+ lissé décrit l'ancienne analyse : l'altimétrie régénérée à
+        // l'étape 8quater le reposera.
+        entry.altimetrie_dplus_m = None;
         // La géométrie a changé : la détection des tunnels est à rejouer.
         entry.tunnels_status = None;
         entry.tunnels_count = None;

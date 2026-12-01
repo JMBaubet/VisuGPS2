@@ -106,7 +106,7 @@
     >
       <span>
         Dist. : {{ formattedDistance }}
-        | d+ : {{ formattedElevation }}
+        <template v-if="dplus !== null"> | d+ : {{ formattedElevation }}</template>
       </span>
       <v-spacer></v-spacer>
       <div class="d-flex align-center">
@@ -1193,7 +1193,17 @@ const isDisplayed = computed(() => props.trace.is_displayed)
 // --- Formatted stats ---
 
 const formattedDistance = computed(() => formatDistance(props.trace.stats.distance_m))
-const formattedElevation = computed(() => formatElevation(props.trace.stats.positive_elevation_m))
+/**
+ * « D+ lissé » de l'analyse altimétrique, ou `null` tant qu'elle n'existe pas.
+ *
+ * Les stats brutes d'import ne sont jamais affichées : elles additionnent le
+ * bruit altimétrique du GPX et doublent souvent le chiffre d'un outil de
+ * routage. Sans analyse, la carte n'annonce aucun dénivelé.
+ */
+const dplus = computed(() => props.trace.altimetrie_dplus_m ?? null)
+const formattedElevation = computed(() =>
+  dplus.value === null ? '' : formatElevation(dplus.value),
+)
 
 /** Date d'import formatée en français (JJ/MM/AAAA à HH:MM). */
 const formattedImportDate = computed(() => {

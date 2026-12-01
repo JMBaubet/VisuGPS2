@@ -76,6 +76,7 @@ pub fn trace_metadata_with_hash(trace_id: &str, hash: &str) -> TraceMetadata {
         communes_status: None,
         altimetrie_validated: false,
         altimetrie_climb_count: None,
+        altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
     }

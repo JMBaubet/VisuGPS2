@@ -167,6 +167,19 @@ pub struct TraceMetadata {
     /// régénérée ou sauvegardée le met à jour.
     #[serde(default)]
     pub altimetrie_climb_count: Option<u32>,
+    /// « D+ lissé » de l'analyse altimétrique (`altimetrie.json`), en mètres.
+    ///
+    /// Somme des écarts positifs du profil lissé : c'est le dénivelé positif que
+    /// la carte du circuit affiche, à la place des stats brutes d'import (qui
+    /// additionnent le bruit altimétrique du GPX et doublent souvent le chiffre
+    /// d'un outil de routage). `None` quand aucune analyse n'existe : la carte
+    /// n'affiche alors **aucun** D+.
+    ///
+    /// `None` sur un registre antérieur au champ : `get_traces` le calcule pour
+    /// les traces dont `altimetrie.json` existe (rattrapage), puis le persiste.
+    /// Une analyse régénérée ou sauvegardée le met à jour.
+    #[serde(default)]
+    pub altimetrie_dplus_m: Option<f64>,
     /// Statut de la détection des tunnels (module Tunnels) : `waiting_validate`
     /// (fichier présent, pas encore validé par l'opérateur), `success`
     /// (validation opérateur, ou détection sans tunnel), `error`,
@@ -1168,6 +1181,7 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
         // proposition : la validation appartient à l'opérateur.
         altimetrie_validated: false,
         altimetrie_climb_count: None,
+        altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
     };
@@ -1209,6 +1223,7 @@ pub async fn get_traces(app: tauri::AppHandle) -> Result<Vec<TraceMetadata>, Str
     // pouvoir être blanche sur une analyse validée sans montée, sans relire
     // `altimetrie.json` au montage de chaque carte.
     crate::gpx_altimetrie::commands::backfill_climb_count(&mode_dir);
+    crate::gpx_altimetrie::commands::backfill_dplus(&mode_dir);
     // Et pour l'état des tunnels : une analyse `tunnels.json` antérieure au
     // champ doit apparaître à valider sans relire le fichier sur chaque carte.
     crate::gpx_tunnels::commands::backfill_state(&mode_dir);
@@ -1610,6 +1625,7 @@ mod tests {
             communes_status: None,
             altimetrie_validated: false,
             altimetrie_climb_count: None,
+            altimetrie_dplus_m: None,
             tunnels_status: None,
             tunnels_count: None,
         }
