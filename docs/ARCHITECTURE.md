@@ -363,6 +363,7 @@ src/
 │   ├── mapTheme.ts             # Charte des cartes : palette, sélection, cadrage 80 %, relief 3D
 │   ├── altitudeProfile.ts      # Profils d'altitude bruts/lissés et polylignes des sparklines
 │   ├── auditEdit.ts            # Charges utiles de l'éditeur de trace (déports, portion)
+│   ├── editionProgress.ts      # Taux de segments verrouillés des keyframes (max 16:9 / 4:3)
 │   ├── altimetrieCategories.ts # Catégories et couleurs de pente
 │   ├── altimetrieClimbs.ts     # Contraintes de bornes, segments minimaux, projections
 │   ├── altimetrieDiagnostics.ts # Diagnostic de cohérence des paramètres
@@ -421,7 +422,9 @@ src/
 │   │   ├── auditMapLayers.ts      # Déclaration et style des couches Mapbox
 │   │   └── dialogs/
 │   │       ├── ConfirmExitDialog.vue   # Avertissement avant de quitter avec un travail en cours
-│   │       └── ConfirmApplyDialog.vue  # Confirmation du point de non-retour (« Appliquer »)
+│   │       ├── ConfirmApplyDialog.vue  # Confirmation du point de non-retour (« Appliquer »)
+│   │       ├── UnlockEditionDialog.vue # Déverrouillage d'un audit appliqué (perte de l'édition 3D)
+│   │       └── SaveProposalDialog.vue  # Proposition de sauvegarde à la fin de l'audit
 │   ├── Multiride/    # Composants de la vue des passages multiples
 │   │   ├── MultirideToolbar.vue   # Barre d'outils (état, relance, validation, paramètres)
 │   │   ├── MultirideSegmentsPanel.vue # Panneau latéral — synthèse, ruban, emprunts, ajustements
@@ -1000,15 +1003,40 @@ Trois modes d'entrée en découlent, décidés par le statut de la trace :
 |---|---|---|
 | `needs_review` | absente | **détection** (cas résiduel : trace importée avant ce comportement, ou écriture d'import échouée), puis archivage |
 | `needs_review` | présente | **reprise** — archive créée à l'import, ou session interrompue ; entièrement modifiable |
-| `clean` | présente | **consultation** : audit appliqué restitué, **lecture seule** |
+| `clean` | présente | **consultation** : audit appliqué restitué ; **lecture seule verrouillée** si l'édition 3D dépasse le seuil, sinon modifiable |
 
 > Une trace `needs_review` importée dispose donc de son archive **avant** toute ouverture de
 > la vue : le volet Info de la carte affiche immédiatement les compteurs AR/RP, et `/audit`
 > s'ouvre directement en reprise, sans rejouer la détection.
 
-En consultation, corriger, annuler ou réappliquer est exclu — gardes du store `audit.ts` et
-interface sans action : une correction archivée n'est plus annulable, les enregistrements
-d'annulation n'ayant de sens que dans la session qui les a produits.
+### Verrou d'édition 3D et déverrouillage
+
+Un audit appliqué protège l'édition caméra déjà réalisée : le taux de segments **verrouillés**
+(maximum des deux ratios 16:9 et 4:3, calculé par `src/utils/editionProgress.ts` à partir des
+fichiers keyframes) est comparé à `Audit.Application.seuilVerrouEdition` (20 % par défaut,
+1–100 %). **Au-dessus du seuil**, la consultation est verrouillée : corriger, annuler, éditer ou
+réappliquer est exclu (gardes du store `audit.ts` et interface sans action), et le pied de la liste
+remplace les trois entrées de l'éditeur (déports, portion) par **« Déverrouiller »**. Le dialogue
+rappelle le **x %** réalisé et la perte à venir ; confirmer lève le verrou pour la session
+(`unlockEdition`), sans supprimer les keyframes — la **réécriture du GPX** les supprime (les deux
+ratios), et l'édition est à refaire sur la trace corrigée. **Sous le seuil**, l'audit appliqué
+s'ouvre modifiable, sans avertissement ; le dialogue d'application signale néanmoins la perte
+quand un taux > 0 est connu.
+
+Le déverrouillage ouvre la session complète : les corrections archivées redeviennent annulables —
+leurs instantanés sont dans l'archive et les identifiants stables restent cohérents —, l'éditeur de
+trace et « Appliquer » sont de nouveau disponibles.
+
+Le booléen `dirty` du store suit les modifications en attente : faux à l'ouverture d'un audit
+validé intact, vrai après toute mutation. Il conditionne « Appliquer » (`canApply`) et la
+confirmation de sortie (`hasUnappliedWork`) : un audit déverrouillé mais non modifié sort sans
+message et sans réécriture.
+
+Dès que la dernière anomalie est traitée (transition `pending > 0 → 0`), un dialogue propose la
+sauvegarde (**Plus tard** / **Appliquer**) ; la reprise d'une archive `needs_review` déjà
+entièrement traitée la propose également à l'ouverture. Aucune proposition pour un audit `clean`.
+Quand une édition 3D existe, la confirmation d'application prend le relais pour en annoncer la
+perte.
 
 ### Identifiants stables et index
 
@@ -1075,17 +1103,18 @@ au pixel.
 
 2. **Store Frontend** (`src/stores/audit.ts`) — Pattern Setup Store, état **archivé** au fil des actions :
    - Types miroir des structs Rust (`AuditParams`, `AuditPoint`, `Finding`, `FindingKind`, `FindingStatus`, `AuditState`, `AuditDetectionResult`, `AuditArchive`, `DeletePreview`, `FindingOverlay`).
-   - Actions de détection (`runAudit`), de sélection (`selectFinding`), de correction (`applyDelete`, `applyRoute`, `markFp`, `unmarkFp`, `undoCorrection`), d'aperçu (`previewDelete`, `mapOverlay`) et **`validateAndRewrite`** (bouton « Appliquer » : refuse tant qu'un finding est `pending`, ferme la vue, non annulable — décision 8).
-   - **Persistance** : `persist` (interne) écrit l'archive après la détection et après **chaque** traitement ; un échec d'écriture est signalé par une notification sans interrompre le traitement. `restore(traceId, consultation)` recharge l'état depuis l'archive **et positionne le mode** — même sans archive, une trace `clean` reste en lecture seule. États `isConsultation` et `archivedAt` ; en consultation, `assertEditable()` refuse les cinq actions de traitement et `canApply` est faux.
+   - Actions de détection (`runAudit`), de sélection (`selectFinding`), de correction (`applyDelete`, `applyRoute`, `markFp`, `unmarkFp`, `undoCorrection`), d'aperçu (`previewDelete`, `mapOverlay`) et **`validateAndRewrite`** (bouton « Appliquer » : refuse tant qu'un finding est `pending`, réécrit le GPX sans fermer la vue — les déports et portions restent possibles —, non annulable — décision 8).
+   - **Persistance** : `persist` (interne) écrit l'archive après la détection et après **chaque** traitement ; un échec d'écriture est signalé par une notification sans interrompre le traitement. `restore(traceId, { clean, locked })` recharge l'état depuis l'archive **et positionne le mode** — même sans archive, une trace `clean` au-dessus du seuil d'édition 3D reste verrouillée ; `dirty` reflète les modifications en attente (`!archive.validated`). États `isConsultation`, `dirty` et `archivedAt` ; en consultation, `assertEditable()` refuse les actions et `canApply` est faux — ailleurs, il exige `dirty`, aucune anomalie `pending` et un traitement (ou une édition). `hasUnappliedWork` commande la confirmation de sortie. `unlockEdition()` lève le verrou pour la session. `validateAndRewrite` supprime les keyframes des deux ratios après la réécriture (l'édition 3D est invalidée), puis marque l'archive `validated`.
    - `reset()` : appelé à la sortie de la vue (décision 9) — il vide l'état en mémoire, **pas** l'archive.
 
 3. **Vue** (`src/views/Audit.vue`, route `/audit`, lazy loading) :
    - Plein écran (style Accueil/EditionCamera) : toolbar + carte Mapbox + panneau des anomalies (drawer gauche, 340 px) + panneau d'action + drawer Paramètres. Le **panneau d'action** est ancré en **haut à gauche de la carte** (16 px), au contact de la liste des anomalies qu'il complète : choix d'ergonomie assumé, la spec IHM §6 de l'archive de conception prescrivant l'inverse (haut à droite).
-   - **Mode d'entrée** : la vue charge le registre des traces, lit `audit_status`, appelle `restore` (consultation si `clean`, reprise sinon) et ne lance `runAudit` qu'en l'absence d'archive pour une trace `needs_review` — une trace `clean` sans archive se contente d'un message d'information.
+   - **Mode d'entrée** : la vue charge le registre des traces, lit `audit_status` et, pour une trace `clean`, calcule le taux de segments verrouillés de l'édition caméra (maximum 16:9 / 4:3) avant de le comparer à `Audit.Application.seuilVerrouEdition` : `restore(traceId, { clean, locked })` ouvre alors la consultation verrouillée ou modifiable. Hors `clean`, elle reprend l'archive (ou lance `runAudit` en son absence) — une trace `clean` sans archive se contente d'un message d'information.
    - Garde-fou : sans `traceId` en query, retour à l'accueil avec notification.
-   - `onBeforeRouteLeave` : en consultation, sortie **silencieuse** ; sinon **confirmation** si un travail existe (`pendingCount > 0` ou au moins un traitement), avec deux messages — anomalies encore à traiter, ou fichier GPX corrigé non créé alors que tout est traité. Puis `auditStore.reset()` (décision 9).
+   - `onBeforeRouteLeave` : en consultation verrouillée, sortie **silencieuse** ; sinon **confirmation** si un travail reste à appliquer (`hasUnappliedWork`), avec deux messages — anomalies encore à traiter, ou fichier GPX corrigé non créé alors que tout est traité. Un audit appliqué déverrouillé sans modification, ou rouvert sous le seuil, sort sans message. Puis `auditStore.reset()` (décision 9).
+   - **Après application** : la vue reste ouverte (le store n'est pas réinitialisé) — les déports et portions restent accessibles, « Appliquer » se désactive tant qu'aucune modification n'est en attente, et la sortie devient silencieuse.
 
-4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue` (cartes encadrées par anomalie et par modification, sparkline altimétrique **brute** de la trace de travail avec la plage dans la couleur d'état ; pied avec les boutons de déport et de portion, l'annulation de la dernière modification ; la synthèse a été retirée), `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les poignées de la carte), `AuditEditPanel.vue` (panneau de l'éditeur de trace), `AuditEditSegmentMenu.vue` (Voiture/Vélo/Manuel, validation du tracé manuel), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue`).
+4. **Composants** (`src/components/Audit/`) : `AuditToolbar.vue` (chip **Consultation** — daté — à la place du bouton « Appliquer »), `AuditProgressChip.vue`, `AuditFindingsPanel.vue` (cartes encadrées par anomalie et par modification, sparkline altimétrique **brute** de la trace de travail avec la plage dans la couleur d'état ; pied avec les boutons de déport et de portion, l'annulation de la dernière modification — remplacés par un unique bouton **« Déverrouiller »** en consultation verrouillée ; la synthèse a été retirée), `AuditActionPanel.vue` (prop `readonly` : descriptions conservées, actions masquées ; **sans curseurs** — les bornes se règlent par les poignées de la carte), `AuditEditPanel.vue` (panneau de l'éditeur de trace), `AuditEditSegmentMenu.vue` (Voiture/Vélo/Manuel, validation du tracé manuel), `AuditMap.vue` (3ᵉ instance Mapbox GL, avec `auditMapFeatures.ts` et `auditMapLayers.ts`), et `dialogs/` (`ConfirmExitDialog.vue` — deux messages, `ConfirmApplyDialog.vue` — avertit de la perte de l'édition 3D, `UnlockEditionDialog.vue` — x % réalisé et perte des keyframes, `SaveProposalDialog.vue` — proposition à la fin de l'audit).
 
    **Panneau de routage automatique** : dès qu'une anomalie `pending` est sélectionnée, le panneau s'ouvre sur le **routage** — les ancres verte (début) et rouge (fin) sont posées et la requête ORS part. Elle est relancée à chaque déplacement d'ancre sur un nouveau point (anti-rebond 300 ms) ; `requestRoutes` **remplace** la requête en vol (compteur de génération, annulation silencieuse), et l'aperçu est vidé pendant le calcul. Tracés identiques → un seul tracé **violet** à la largeur de la trace sur liseré blanc et bouton « Appliquer le routage » ; différents → voiture (violet clair, plus large) **sous** le vélo (violet foncé), le profil coché portant le liseré blanc, radios + « Appliquer ». Un séparateur ferme la section avec **Faux positif**, **Suppression de points** et **Fermer**. Les aperçus sont empilés **au-dessus** des traits d'anomalie ; le recadrage sur l'union a lieu une seule fois par anomalie, pas à chaque déplacement d'ancre.
 
@@ -1142,7 +1171,7 @@ Le namespace `Audit.*` de `settings.default.toml` expose 4 catégories dans le d
 | `Audit.Consolidation` | `seuil` (0,5 m) — seuil de fusion des points consécutifs avant analyse. |
 | `Audit.AR` | `toleranceDeg` (20°), `seuilPaireM` (50 m), `maxPaires` (5), `branchesMaxM` (200 m). |
 | `Audit.RP` | `seuilFermetureM` (15 m), `angleMinDeg` (270°). |
-| `Audit.Application` | `nom` — type `string` (type ajouté au système de paramètres pour ce besoin), nom inséré dans le bloc d'audit du GPX exporté. |
+| `Audit.Application` | `nom` — type `string` (type ajouté au système de paramètres pour ce besoin), nom inséré dans le bloc d'audit du GPX exporté ; `seuilVerrouEdition` — type `int` 1–100 %, défaut 20 %, au-delà duquel un audit appliqué s'ouvre verrouillé (taux d'édition 3D = maximum des ratios 16:9 / 4:3 ; comparé strictement, donc 100 % ne verrouille jamais). |
 
 Les paramètres sont assemblés en `AuditParams` par la vue (`buildParams()`) et transmis à
 `audit_run_detection`. Les **clés de licence Mapbox et OpenRouteService** ne sont pas dans ce

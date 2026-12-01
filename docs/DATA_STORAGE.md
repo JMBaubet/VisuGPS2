@@ -195,6 +195,12 @@ Verrous et marques sont réinitialisés à la régénération des keyframes.
 Le backend traite le JSON de manière transparente (`serde_json::Value`), sans validation structurelle côté Rust.
 Écriture atomique (tmp + rename). Le dossier de la trace est créé automatiquement à la première sauvegarde.
 
+> **Invalidation par l'audit** : la réécriture du GPX par « Appliquer » supprime les **deux**
+> fichiers keyframes (16:9 et 4:3) — la géométrie a changé, l'édition caméra repart de zéro. C'est
+> la perte annoncée par le dialogue de déverrouillage d'un audit appliqué (édition 3D au-dessus de
+> `Audit.Application.seuilVerrouEdition`) et par la confirmation d'application quand un taux > 0
+> est connu.
+
 > **Suppression** : quand une trace est supprimée (`delete_trace`), son **dossier entier**
 > `traces/{trace_id}/` est supprimé (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes) —
 > la cascade est implicite.
@@ -219,6 +225,11 @@ L'écriture à l'import est **best-effort** : un échec est loggé et n'empêche
 vue `/audit` relance alors la détection si l'archive manque. Les **aperçus** — réglage des poignées de
 suppression ou de routage — n'écrivent **jamais** : seuls les traitements
 effectifs sont archivés.
+
+Une modification apportée à un audit **déverrouillé** réécrit l'archive avec
+`validated = false` : l'état n'est plus la pièce de consultation mais du travail à réappliquer.
+À la prochaine ouverture, si le taux d'édition 3D verrouille encore, un nouveau déverrouillage
+permet de reprendre puis d'appliquer ; sous le seuil, la session s'ouvre directement modifiable.
 
 **Format** (JSON en camelCase, miroir TS `AuditArchive` dans `src/stores/audit.ts`) :
 
