@@ -93,7 +93,7 @@ const appStore = useAppStore()
 
 /** Info-bulle du bouton « Appliquer » selon l'état du travail. */
 const applyTitle = computed(() => {
-  if (props.canApply) return 'Appliquer les corrections et fermer'
+  if (props.canApply) return 'Appliquer les corrections'
   // Un audit déverrouillé mais intact n'a rien à réécrire.
   if (props.pendingCount === 0) return 'Aucune modification à appliquer'
   return 'Toutes les anomalies doivent être traitées (ou marquées faux positif)'

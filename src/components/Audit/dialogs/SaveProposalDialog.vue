@@ -39,9 +39,10 @@
  *
  * Le dialogue est purement présentationnel : la vue décide quand l'ouvrir (fin
  * du traitement, ou reprise d'une archive `needs_review` entièrement traitée).
- * « Appliquer » déclenche directement la réécriture — le dialogue tient lieu de
- * confirmation ; « Plus tard » laisse le bouton « Appliquer » de la toolbar
- * disponible.
+ * « Appliquer » déclenche la réécriture — le dialogue tient lieu de confirmation,
+ * sauf quand une édition 3D existe : la confirmation d'application prend alors
+ * le relais pour annoncer sa perte. « Plus tard » laisse le bouton « Appliquer »
+ * de la toolbar disponible.
  */
 defineProps<{
   modelValue: boolean

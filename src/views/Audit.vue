@@ -280,10 +280,14 @@ async function onApplyConfirmed() {
   dialogApplyOpen.value = false
   try {
     await auditStore.validateAndRewrite()
-    ui.showSuccess('Audit appliqué. Le GPX a été réécrit.')
-    auditStore.reset()
+    // La vue reste ouverte après l'écriture : l'opérateur peut encore déporter
+    // le départ ou l'arrivée, ou modifier une portion, puis réappliquer.
+    // Les keyframes viennent d'être supprimés par la réécriture.
+    editionRatio.value = 0
+    ui.showSuccess(
+      'Audit appliqué. Le GPX a été réécrit — la trace reste modifiable.',
+    )
     await tracesStore.loadTraces()
-    router.push({ name: 'accueil' })
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Échec de la validation.'
     ui.showError(msg)
@@ -298,6 +302,13 @@ function onCompleteLater() {
 /** « Appliquer » depuis la proposition de fin d'audit. */
 function onCompleteApply() {
   dialogCompleteOpen.value = false
+  // Une édition 3D existe : sa perte à la réécriture doit être confirmée.
+  // Les audits sans keyframes (cas courant d'une première application)
+  // enchaînent directement.
+  if (editionRatio.value > 0) {
+    dialogApplyOpen.value = true
+    return
+  }
   void onApplyConfirmed()
 }
 </script>

@@ -15,7 +15,9 @@
         </p>
         <p class="mt-2">
           Cette action est <b>irréversible</b>. La trace sera ensuite marquée
-          comme auditée et prête pour l'édition caméra.
+          comme auditée et prête pour l'édition caméra. La vue reste ouverte :
+          vous pourrez encore déporter le départ ou l'arrivée, ou modifier une
+          portion.
         </p>
         <p v-if="pct > 0" class="mt-2 text-warning">
           L'édition 3D en cours (<b>{{ pct }} %</b>) sera perdue : le GPX réécrit
@@ -26,7 +28,7 @@
         <v-spacer />
         <v-btn variant="text" @click="emit('cancel')">Annuler</v-btn>
         <v-btn color="success" @click="emit('confirm')">
-          Appliquer et fermer
+          Appliquer
         </v-btn>
       </v-card-actions>
     </v-card>
