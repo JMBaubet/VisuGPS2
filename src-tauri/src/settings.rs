@@ -905,7 +905,7 @@ mod tests {
         //    Les 2 clés OpenRouteService n'en font plus partie : elles vivent
         //    dans le groupe système `Systeme.Key` (licences regroupées).
         let audit_defs: Vec<_> = defs.iter().filter(|d| d.path.starts_with("Audit.")).collect();
-        assert_eq!(audit_defs.len(), 8, "8 paramètres `Audit.*` attendus");
+        assert_eq!(audit_defs.len(), 9, "9 paramètres `Audit.*` attendus");
         for def in &audit_defs {
             let group = def.path.split('.').take(2).collect::<Vec<_>>().join(".");
             assert!(

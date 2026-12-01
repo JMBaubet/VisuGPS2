@@ -859,7 +859,7 @@ step = 5
 unit = "°"
 icon = "mdi-rotate-360"
 
-# --- Application (nom d'export) ---
+# --- Application (nom d'export, verrouillage) ---
 
 [Audit.Application.nom]
 description = "Nom d'application pour l'export GPX"
@@ -875,6 +875,31 @@ Si vide, la valeur par défaut « VérificationGPX » est utilisée.
 type = "string"
 default = "VérificationGPX"
 icon = "mdi-application"
+
+[Audit.Application.seuilVerrouEdition]
+description = "Seuil de verrouillage de l'audit après édition 3D (%)"
+documentation = """
+Au-delà de ce taux de segments verrouillés dans l'édition caméra, un audit
+déjà appliqué s'ouvre verrouillé : les corrections et l'éditeur de trace sont
+remplacés par un bouton « Déverrouiller ». Le déverrouillage avertit de la
+perte de l'édition 3D ; à la réapplication du GPX, les keyframes sont
+supprimées et l'édition est à refaire.
+
+Le taux retenu est le maximum des deux ratios d'écran (16:9 et 4:3). En
+dessous du seuil, un audit appliqué reste modifiable sans avertissement.
+
+Valeur de 1 à 100 %. Le seuil est comparé strictement : à 100 %, aucune
+édition ne le dépasse, le verrou ne se pose donc jamais. Le seuil est lu à
+l'ouverture de la vue Audit ; le modifier ici s'applique à la prochaine
+ouverture, pas à la session en cours.
+"""
+type = "int"
+default = 20
+min = 1
+max = 100
+step = 5
+unit = "%"
+icon = "mdi-lock-outline"
 
 # ---------------------------------------------------------------------------
 # MULTIRIDE — Détection des passages multiples
