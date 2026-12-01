@@ -353,6 +353,17 @@ export interface DeletePreview {
 
 // ─── Store ────────────────────────────────────────────────────────────
 
+/** Mode d'ouverture d'une session d'audit, décidé par la vue. */
+export interface AuditRestoreMode {
+  /** La trace est `clean` : l'audit a déjà été appliqué. */
+  clean: boolean
+  /**
+   * L'audit est verrouillé en consultation : l'édition 3D dépasse le seuil
+   * paramétré. Faux pour un audit appliqué sous le seuil, qui reste modifiable.
+   */
+  locked: boolean
+}
+
 export const useAuditStore = defineStore('audit', () => {
   // ─── State ─────────────────────────────────────────────────────
   const currentTraceId = ref<string | null>(null)
@@ -416,6 +427,15 @@ export const useAuditStore = defineStore('audit', () => {
    * anomalies et leurs traitements sont visibles, mais plus modifiables.
    */
   const isConsultation = ref(false)
+  /**
+   * `true` tant que des modifications ne sont pas réappliquées.
+   *
+   * Faux à l'ouverture d'un audit **validé** restitué tel quel ; vrai après
+   * toute mutation, et vrai d'emblée pour une session `needs_review` (le GPX
+   * n'a jamais été créé). Il conditionne « Appliquer » et la confirmation de
+   * sortie : un audit déverrouillé mais intact n'a rien à réécrire.
+   */
+  const dirty = ref(false)
   /** Horodatage ISO de la dernière écriture de l'archive, ou `null`. */
   const archivedAt = ref<string | null>(null)
 
@@ -438,16 +458,30 @@ export const useAuditStore = defineStore('audit', () => {
   )
   /**
    * `true` quand l'audit courant peut être appliqué (écriture du GPX) : au moins
-   * un traitement effectué, plus aucune anomalie à traiter, et **session
-   * modifiable** — un audit consulté ne se réapplique pas.
+   * un traitement effectué, plus aucune anomalie à traiter, **session
+   * modifiable** et modifications en attente — un audit consulté ne se
+   * réapplique pas, et un audit déverrouillé mais intact n'a rien à écrire.
    */
   const canApply = computed(
     () =>
       !isConsultation.value &&
+      dirty.value &&
       allProcessed.value &&
       // Une édition manuelle est un travail à écrire : elle ouvre « Appliquer »
       // même quand aucune anomalie n'a été traitée.
       (hasWorkInProgress.value || edits.value.length > 0),
+  )
+  /**
+   * `true` quand le travail courant n'a pas encore été écrit dans le GPX :
+   * condition de la confirmation de sortie. Un audit consulté ou déverrouillé
+   * sans modification s'en va sans message.
+   */
+  const hasUnappliedWork = computed(
+    () =>
+      dirty.value &&
+      (pendingCount.value > 0 ||
+        hasWorkInProgress.value ||
+        edits.value.length > 0),
   )
   const totalFindings = computed(() => findings.value.length)
   /** `true` quand au moins une édition manuelle est appliquée. */
@@ -473,7 +507,7 @@ export const useAuditStore = defineStore('audit', () => {
   function assertEditable(): void {
     if (isConsultation.value) {
       throw new Error(
-        "Consultation d'un audit validé : les corrections ne peuvent plus être modifiées.",
+        "Audit verrouillé : utilisez « Déverrouiller » pour le modifier.",
       )
     }
   }
@@ -499,6 +533,7 @@ export const useAuditStore = defineStore('audit', () => {
     totalDistanceM.value = result.totalDistanceM
     selectedFindingId.value = null
     isConsultation.value = false
+    dirty.value = true
     // nextPointId initialisé au max + 1 pour les futures insertions.
     nextPointId.value =
       working.value.length > 0
@@ -532,6 +567,7 @@ export const useAuditStore = defineStore('audit', () => {
     })
     working.value = state.points
     findings.value = state.findings
+    dirty.value = true
     deletePreview.value = null
     pruneEdits()
     syncNextPointId()
@@ -568,6 +604,7 @@ export const useAuditStore = defineStore('audit', () => {
     })
     working.value = state.points
     findings.value = state.findings
+    dirty.value = true
     pruneEdits()
     syncNextPointId()
     await loadMapOverlays()
@@ -581,6 +618,7 @@ export const useAuditStore = defineStore('audit', () => {
       findings: findings.value,
       findingId,
     })
+    dirty.value = true
     await loadMapOverlays()
     await persistOrWarn()
   }
@@ -592,6 +630,7 @@ export const useAuditStore = defineStore('audit', () => {
       findings: findings.value,
       findingId,
     })
+    dirty.value = true
     await loadMapOverlays()
     await persistOrWarn()
   }
@@ -614,6 +653,7 @@ export const useAuditStore = defineStore('audit', () => {
     })
     working.value = state.points
     findings.value = state.findings
+    dirty.value = true
     syncNextPointId()
     await loadMapOverlays()
     await persistOrWarn()
@@ -707,6 +747,7 @@ export const useAuditStore = defineStore('audit', () => {
     working.value = state.points
     findings.value = state.findings
     edits.value = state.edits
+    dirty.value = true
     if (!keepSelection) selectedEditSegment.value = null
     pruneEdits()
     syncNextPointId()
@@ -1152,6 +1193,7 @@ export const useAuditStore = defineStore('audit', () => {
       findings: findings.value,
     })
     await persistOrWarn(true)
+    dirty.value = false
     // Le GPX vient d'être réécrit : sa géométrie a changé, la détection des
     // communes et des tunnels doit être rejouée sur la trace nettoyée. Les
     // traces passent en tête de file — une tâche de fond en cours termine son
@@ -1165,22 +1207,26 @@ export const useAuditStore = defineStore('audit', () => {
    * Charge l'état de travail depuis l'archive de la trace et **positionne le
    * mode** de la session.
    *
-   * Le mode est posé même sans archive : une trace `clean` reste en lecture
-   * seule quel que soit l'état de son archive (une trace validée ne se
-   * réaudite pas).
+   * Le mode est posé même sans archive : une trace `clean` au-dessus du seuil
+   * d'édition 3D reste verrouillée quel que soit l'état de son archive.
    *
-   * @param consultation `true` pour un audit **validé** (trace `clean`) :
-   * l'état est restitué en lecture seule. `false` pour reprendre une session
-   * interrompue (`needs_review`), qui reste entièrement modifiable.
+   * @param mode `clean` pour un audit déjà appliqué, `locked` pour l'afficher
+   * en consultation verrouillée (édition 3D au-dessus du seuil). Une trace
+   * `needs_review` reste entièrement modifiable.
    * @returns `false` si aucune archive exploitable n'existe — l'appelant
    * décide alors de relancer la détection (ou de n'afficher que la trace).
    */
-  async function restore(traceId: string, consultation: boolean): Promise<boolean> {
-    isConsultation.value = consultation
+  async function restore(traceId: string, mode: AuditRestoreMode): Promise<boolean> {
+    isConsultation.value = mode.locked
     const archive = await invoke<AuditArchive | null>('audit_load_archive', {
       traceId,
     })
-    if (!archive) return false
+    if (!archive) {
+      // Sans archive, une trace `clean` est intacte ; une session à reprendre
+      // a du travail non appliqué par définition.
+      dirty.value = !mode.clean
+      return false
+    }
 
     currentTraceId.value = traceId
     working.value = archive.points
@@ -1199,6 +1245,9 @@ export const useAuditStore = defineStore('audit', () => {
     routeRange.value = null
     deleteRange.value = null
     archivedAt.value = archive.updatedAt
+    // Une archive validée a été appliquée : rien à réécrire. Une archive de
+    // reprise (ou déverrouillée puis modifiée) porte du travail en attente.
+    dirty.value = !archive.validated
     syncNextPointId()
     await loadMapOverlays()
     return true
@@ -1261,6 +1310,7 @@ export const useAuditStore = defineStore('audit', () => {
     routeRange.value = null
     deleteRange.value = null
     isConsultation.value = false
+    dirty.value = false
     archivedAt.value = null
   }
 
@@ -1326,6 +1376,7 @@ export const useAuditStore = defineStore('audit', () => {
     routeRange,
     deleteRange,
     isConsultation,
+    dirty,
     archivedAt,
     // Getters
     pendingCount,
@@ -1336,6 +1387,7 @@ export const useAuditStore = defineStore('audit', () => {
     selectedFinding,
     selectedOverlay,
     canApply,
+    hasUnappliedWork,
     totalFindings,
     hasEdits,
     // Actions

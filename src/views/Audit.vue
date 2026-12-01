@@ -45,6 +45,7 @@ import AuditEditSegmentMenu from '../components/Audit/AuditEditSegmentMenu.vue'
 import ConfirmExitDialog from '../components/Audit/dialogs/ConfirmExitDialog.vue'
 import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
+import { loadEditionRatio } from '../utils/editionProgress'
 
 const route = useRoute()
 const router = useRouter()
@@ -96,12 +97,24 @@ onMounted(async () => {
   loading.value = true
   try {
     await settingsStore.loadSettings()
-    // Le statut d'audit décide du mode : `clean` → consultation (audit
-    // appliqué, lecture seule) ; sinon reprise de l'archive, ou détection.
+    // Le statut d'audit décide du mode : `clean` → consultation, verrouillée
+    // seulement si l'édition caméra dépasse le seuil paramétré ; sinon reprise
+    // de l'archive, ou détection.
     await tracesStore.loadTraces()
     const clean =
       tracesStore.traces.find((t) => t.id === traceId.value)?.audit_status === 'clean'
-    const restored = await auditStore.restore(traceId.value, clean)
+    let locked = false
+    if (clean) {
+      // Le maximum des deux ratios protège une édition réalisée en 16:9 comme
+      // en 4:3 : la réécriture du GPX invalide les deux.
+      const editionRatio = await loadEditionRatio(traceId.value)
+      const threshold = settingNumber(
+        'Audit.Application.seuilVerrouEdition',
+        20,
+      )
+      locked = editionRatio * 100 > threshold
+    }
+    const restored = await auditStore.restore(traceId.value, { clean, locked })
     if (!restored && clean) {
       ui.showInfo('Aucune anomalie archivée pour cette trace.')
     } else if (!restored) {
@@ -125,10 +138,9 @@ onBeforeRouteLeave(() => {
   // Décision 9 : avertissement si un travail est en cours, sans boucle infinie
   // (une fois la sortie confirmée, le dialogue est refermé). Le message diffère
   // selon que des anomalies restent à traiter ou que le GPX n'a pas été créé.
-  if (
-    (auditStore.pendingCount > 0 || treatedCount.value > 0) &&
-    !dialogExitOpen.value
-  ) {
+  // Un audit appliqué rouvert sous le seuil d'édition 3D, ou déverrouillé sans
+  // modification, sort sans message (`hasUnappliedWork` reste faux).
+  if (auditStore.hasUnappliedWork && !dialogExitOpen.value) {
     dialogExitOpen.value = true
     return false
   }

@@ -660,9 +660,9 @@ import { useCommunesStore } from '../../stores/communes'
 import { useTunnelsStore } from '../../stores/tunnels'
 import { useEditionStore } from '../../stores/edition'
 import { useSettingsStore } from '../../stores/settings'
-import { useKeyframesStore } from '../../stores/keyframes'
 import { useUiStore } from '../../stores/ui'
 import type { ViewportAspect } from '../../algorithms/keyframeGenerator'
+import { loadEditionRatio } from '../../utils/editionProgress'
 import { useCircuitInfo } from '../../composables/useCircuitInfo'
 import {
   computeCircuitStatusDisplay,
@@ -699,7 +699,6 @@ const communesStore = useCommunesStore()
 const tunnelsStore = useTunnelsStore()
 const editionStore = useEditionStore()
 const settingsStore = useSettingsStore()
-const keyframesStore = useKeyframesStore()
 const ui = useUiStore()
 
 // Synthèse du volet Info, chargée à la première ouverture de la section.
@@ -790,11 +789,7 @@ onMounted(async () => {
   try {
     const raw = await settingsStore.getSettingValue('Edition.Camera.viewportDefaut')
     viewportAspect.value = raw === '4:3' ? '4:3' : '16:9'
-    const kf = await keyframesStore.loadKeyframes(props.trace.id, viewportAspect.value)
-    if (kf && kf.keyframes.length > 1) {
-      const locked = kf.keyframes.filter(k => k.locked).length
-      lockRatio.value = locked / (kf.keyframes.length - 1)
-    }
+    lockRatio.value = await loadEditionRatio(props.trace.id, [viewportAspect.value])
   } catch (e) {
     console.warn(`[Circuit] État d'édition indisponible pour ${props.trace.id} :`, e)
     lockRatio.value = 0
