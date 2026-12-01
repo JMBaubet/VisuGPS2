@@ -631,7 +631,19 @@ de la trace et ne sont plus nécessaires à la détection nominale.
       "lengthM": 670,
       "detectionMethod": "osm",
       "groupId": null,
-      "valide": false
+      "valide": true
+    }
+  ],
+  "elevationBackups": [
+    {
+      "tunnelId": "t-001",
+      "firstIndex": 418,
+      "eles": [312.4, 313.1, 313.9],
+      "pointCount": 1204,
+      "firstLat": 43.5213471,
+      "firstLon": 5.4123382,
+      "lastLat": 43.5251019,
+      "lastLon": 5.4140081
     }
   ]
 }
@@ -659,23 +671,48 @@ de la trace et ne sont plus nécessaires à la détection nominale.
   les tronçons internes et l'écart restant en place.
 - `valide` : **marqueur d'examen** du tunnel (du groupe entier : tous ses
   tronçons le portent), indépendant de `tunnels_status`. Il alimente le compteur
-  d'avancement et **fige les bornes** jusqu'à son retrait. C'est une
-  modification en attente, écrite à la sauvegarde ; une fusion ou une séparation
-  remet les tronçons concernés à `false`. Champ additif et facultatif à la
-  lecture — un fichier antérieur se relit « à examiner ».
+  d'avancement et **fige les bornes** jusqu'à son retrait. Une fusion ou une
+  séparation remet les tronçons concernés à `false`. Champ additif et facultatif
+  à la lecture — un fichier antérieur se relit « à examiner ».
+- `elevationBackups` : **relevé des altitudes d'origine** des points lissés sous
+  les tunnels validés (champ racine, absent quand aucun lissage n'est appliqué).
+  Il vit à la racine et non dans `Tunnel` pour **survivre à la suppression** d'un
+  tunnel validé, dont les altitudes restent à rétablir. Chaque entrée porte
+  l'index du premier point modifié, les altitudes d'origine (`null` = point sans
+  `<ele>`) et une empreinte d'indice (nombre de points, coordonnées des bornes)
+  qui protège d'une réécriture extérieure du GPX. Invalider, supprimer, fusionner
+  ou séparer le groupe restaure les valeurs et retire l'entrée.
+- **Lissage d'altitude** : valider un groupe réécrit les `<ele>` des points de
+  son **enveloppe** (début du premier tronçon → fin du dernier, écart compris)
+  avec une rampe linéaire entre l'altitude du point d'entrée et celle du point
+  de sortie. Les points d'ancrage, hors de l'ouvrage, ne sont pas modifiés. La
+  réécriture est **ciblée** : seuls les `<ele>` visés changent, l'entête,
+  `<metadata>`, le bloc d'audit et les extensions sont copiés octet pour octet —
+  le backup `.gpx.orig` n'est jamais touché. Effets de bord : les `stats`
+  (D+, D−, altitudes min/max) et l'empreinte (`hash`, SHA256 du fichier) sont
+  recalculées et l'analyse altimétrique est **régénérée** (`altimetrie.json`,
+  `altimetrie_validated` reposé à `false`). `trace.geojson` n'est pas modifié
+  (coordonnées inchangées). Les **keyframes** de l'édition caméra sont conservés :
+  la géométrie et les indices ne changent pas, seule l'altitude du traceur y
+  reste celle d'avant correction.
 - Écriture **atomique** (`.tmp` puis `rename`), lecture **tolérante**
   (`tunnels_load`) : absent, illisible, version inconnue ou autre `traceId` →
   `null`.
-- **Validation** : une détection avec tunnels pose `waiting_validate` ; le bouton
-  « Valider » ou « Sauvegarder » de l'onglet Tunnels écrit le fichier et pose
-  `success`. Une détection sans tunnel **dans la couverture** pose directement
-  `success`.
+- **Validation** : une détection avec tunnels pose `waiting_validate` ; la bascule
+  du marqueur d'examen, le bouton « Valider » ou « Sauvegarder » écrivent le
+  fichier et posent `success`. Une détection sans tunnel **dans la couverture**
+  pose directement `success`.
 - **Hors couverture** : un résultat vide hors du dataset servi pose
   `outside_coverage` (fichier vide écrit s'il n'existait pas) ; un fichier
   existant n'est **jamais** écrasé. Ce statut n'est pas repris automatiquement,
   la relance reste manuelle.
 - **Invalidation** : `audit_validate` réécrit le GPX, supprime `tunnels.json` et
   repose les champs du registre ; la file frontend relance la détection hermes.
+  Une relance de la détection (`tunnels_detect_hermes`) commence par **rétablir**
+  le lissage d'altitude : le GPX revient à ses valeurs d'origine, l'analyse
+  altimétrique est régénérée, et les marqueurs d'examen sont retirés avant
+  l'écrasement du fichier. Un `audit_validate` ultérieur re-sérialise le GPX
+  lissé puis supprime `tunnels.json` : la correction devient définitive.
 - **Suppression** : le fichier disparaît avec le dossier de la trace
   (`delete_trace`).
 

@@ -479,7 +479,7 @@ src-tauri/
 │   ├── gpx_multiride/    # Module Multiride (12 fichiers + tests)
 │   ├── gpx_communes/     # Module Communes (8 fichiers + tests)
 │   ├── gpx_altimetrie/   # Module Altimétrie (6 fichiers + tests)
-│   ├── gpx_tunnels/      # Module Tunnels (11 fichiers + tests)
+│   ├── gpx_tunnels/      # Module Tunnels (12 fichiers + tests)
 │   ├── osm/              # Gestion partagée des données OSM (types, params, inventory, commands)
 │   └── main.rs           # Point d'entrée (auto-généré)
 ├── capabilities/
@@ -502,7 +502,7 @@ src-tauri/
 - `gpx_multiride/` : Module Multiride (détection des portions répétées, ajustements, fichier de description) — 12 fichiers : `types.rs`, `projection.rs`, `resample.rs`, `runs.rs`, `direction.rs`, `segments.rs`, `adjustments.rs`, `editing.rs`, `file.rs`, `detection.rs`, `commands.rs`, plus `tests/`. Détails au § « Passage multiples » ci-dessous.
 - `gpx_communes/` : Module Communes (détection par hermes, lissage client, écriture de la description) — 8 fichiers : `types.rs`, `hermes.rs`, `geometry.rs`, `osm.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. `osm`/`pipeline` ne servent plus qu'au moteur Overpass historique, dormant. Détails au § « Détection des communes » ci-dessous.
 - `gpx_altimetrie/` : Module Altimétrie (profil, segments de pente, montées) — 6 fichiers : `types.rs`, `params.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Altimétrie » ci-dessous.
-- `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails) — `types.rs`, `geometry.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
+- `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails, lissage d'altitude) — `types.rs`, `geometry.rs`, `elevation.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `hermes.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
 - `osm/` : Gestion partagée des données OSM — `types.rs`, `params.rs`, `inventory.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au même §.
 - `trace_info.rs` : Agrégation **en lecture seule** (`get_trace_info`) pour le volet Info de la carte — compteurs d'audit (AR, RP et modifications manuelles), segments Multiride, montées Altimétrie avec profil sous-échantillonné, communes distinctes. Aucun fichier n'est écrit ; chaque bloc est `None` si son artefact manque.
 
@@ -1871,18 +1871,48 @@ la trace et `minLengthM` (timeout de 150 s, indépendant de
   à un tunnel isolé) ont été levés.
 - **Validation par élément** : `valide`, porté par tous les tronçons d'un groupe,
   est un marqueur d'examen indépendant de `tunnels_status`. Il alimente le
-  compteur d'avancement et fige les bornes ; il part avec la sauvegarde, et une
-  fusion ou une séparation le remet à `false`.
+  compteur d'avancement et fige les bornes ; une fusion ou une séparation le
+  remet à `false`.
+- **Lissage de l'altitude** (`elevation.rs`) : valider un groupe réécrit les
+  `<ele>` du GPX sous son **enveloppe** par une rampe linéaire entre l'altitude
+  du point d'entrée et celle du point de sortie. Les ancres (dernier point avant
+  l'entrée, premier après la sortie) sont hors de l'ouvrage et restent intactes.
+  Le module suit trois règles :
+  1. **Axe unique** — les bornes kilométriques et les distances cumulées
+     partagent la Haversine 2D de `geometry::cumulative_distances`, calculée sur
+     les mêmes points du GPX (`gpx_audit::pipeline::load_gpx_points`, qui
+     préserve l'ordre et les points sans `<ele>`) ;
+  2. **Réversibilité** — les altitudes d'origine sont relevées à la racine de
+     `tunnels.json` (`elevation_backups`), avec une empreinte d'indice (nombre de
+     points, coordonnées des bornes de plage). Décocher, supprimer, fusionner ou
+     séparer rétablit les valeurs ; une empreinte qui ne correspond plus fait
+     échouer la sauvegarde plutôt que de corrompre une autre trace ;
+  3. **Réécriture ciblée** — seul le contenu des `<ele>` visés change :
+     l'entête, `<metadata>`, le bloc d'audit et les extensions sont copiés octet
+     pour octet (le `.gpx.orig` n'est jamais touché). Écriture atomique `.tmp`
+     puis `rename`.
+  Un commit est idempotent : il rétablit tous les relevés puis re-lisse les
+  groupes validés. Quand le GPX change, `compute_stats` et `compute_file_hash`
+  sont rejoués (D+, D−, min/max et empreinte en dérivent) et
+  `gpx_altimetrie::commands::generate_status` régénère l'analyse altimétrique
+  (`altimetrie_validated` reposé). `trace.geojson` est inchangé (coordonnées
+  identiques) ; les keyframes sont conservés.
+  `tunnels_detect_hermes`, `tunnels_prepare` et `tunnels_detect` commencent par
+  rétablir un lissage appliqué (`discard_elevation_smoothing`) : une nouvelle
+  détection défait la correction, comme les fusions et les tunnels manuels.
 - **Frontend** : `src/stores/tunnels.ts` porte le fichier, l'édition, la file
   d'attente hermes et le contrôle de disponibilité (`ensureReady('tunnels')` :
   artefacts `tunnels-logiques.json` et `mm/` à l'état `ready`). Il expose
-  `validatedGroupCount` et `toggleGroupValidated`. L'onglet Tunnels de
-  `/altimetrie` liste les groupes et alerte sur les erreurs ou les traces hors
-  couverture ; `AltimetrieMap` affiche les portails (cercles blanc/noir, pins
-  vert/rouge pour la sélection) et `AltimetrieProfileWidget` gère la sélection,
-  la création en deux clics, le glissement des bornes — projection du curseur
-  sur la trace — et la fusion/séparation. Le panneau « Données OSM » a été
-  retiré : l'onglet ne dépend plus de la clé USB.
+  `validatedGroupCount`, `toggleGroupValidated` (qui **commite** immédiatement),
+  `commit` et `save`. Quand `elevationBackups` change, le store recharge
+  l'analyse altimétrique (`useAltimetrieStore().reload`) pour que le profil suive
+  la correction. L'onglet Tunnels de `/altimetrie` liste les groupes et alerte
+  sur les erreurs ou les traces hors couverture ; `AltimetrieMap` affiche les
+  portails (cercles blanc/noir, pins vert/rouge pour la sélection) et
+  `AltimetrieProfileWidget` gère la sélection, la création en deux clics, le
+  glissement des bornes — projection du curseur sur la trace — et la
+  fusion/séparation. Le panneau « Données OSM » a été retiré : l'onglet ne dépend
+  plus de la clé USB.
 
 #### Moteur local dormant
 

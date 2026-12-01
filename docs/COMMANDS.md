@@ -586,10 +586,10 @@ appelés par l'IHM. Le seul fichier écrit dans le dossier de la trace est
 |---|---|---|
 | `tunnels_load` | `async (app, trace_id: String) -> Result<Option<TunnelFile>, String>` | Relit `tunnels.json`. `null` si le fichier est absent, illisible, d'une version inconnue ou rattaché à une autre trace. |
 | `tunnels_requirements` | `async (app, trace_id: String) -> Result<TunnelRequirements, String>` | Décrit les ressources OSM nécessaires à la trace : état (`disabled`, `not_configured`, `needs_regions`, `no_region`, `missing_pbf`, `ready`), dossier, régions Geofabrik requises et présence de chaque PBF. Ne télécharge rien. |
-| `tunnels_prepare` | `async (app, trace_id: String, ignore_size_limit: Option<bool>) -> Result<TunnelPrepareResult, String>` | Produit `regions.json` si absent, télécharge silencieusement les PBF manquants requis (progression), lit les PBF en Rust pur, apparie la trace, écrit `tunnels.json` et pose le statut du registre. Une seule préparation à la fois. Garde de hash : si le GPX a changé pendant les téléchargements, rien n'est écrit. |
-| `tunnels_detect` | `async (app, trace_id: String) -> Result<TunnelPrepareResult, String>` | Même détection locale **sans téléchargement** ; refuse si `regions.json` ou un PBF requis manque. Moteur local dormant, plus appelé par l'IHM. |
-| `tunnels_detect_hermes` | `async (app, trace_id: String) -> Result<TunnelDetection, String>` | Détection **via hermes** : relit `trace.geojson`, résout le dataset servi (`GET /serving`), envoie les points à `POST /tunnels/detect` (timeout 150 s), contrôle la couverture si le résultat est vide, écrit `tunnels.json` et pose `waiting_validate`, `success` ou `outside_coverage`. Un résultat vide hors couverture n'écrase jamais un fichier existant. |
-| `tunnels_save` | `async (app, trace_id: String, tunnels: Vec<Tunnel>) -> Result<TunnelFile, String>` | Valide et normalise les tunnels édités (bornes, longueur minimale 10 m, chevauchements, groupes ≥ 2, identifiants uniques), recalcule les longueurs, écrit atomiquement et pose `tunnels_status = "success"` : **la sauvegarde vaut validation opérateur**. |
+| `tunnels_prepare` | `async (app, trace_id: String, ignore_size_limit: Option<bool>) -> Result<TunnelPrepareResult, String>` | Rétablit d'abord un éventuel lissage d'altitude, puis produit `regions.json` si absent, télécharge silencieusement les PBF manquants requis (progression), lit les PBF en Rust pur, apparie la trace, écrit `tunnels.json` et pose le statut du registre. Une seule préparation à la fois. Garde de hash : si le GPX a changé pendant les téléchargements, rien n'est écrit. |
+| `tunnels_detect` | `async (app, trace_id: String) -> Result<TunnelPrepareResult, String>` | Même détection locale **sans téléchargement**, lissage d'altitude préalablement rétabli ; refuse si `regions.json` ou un PBF requis manque. Moteur local dormant, plus appelé par l'IHM. |
+| `tunnels_detect_hermes` | `async (app, trace_id: String) -> Result<TunnelDetection, String>` | Détection **via hermes** : rétablit d'abord un éventuel lissage d'altitude (le GPX revient à ses valeurs d'origine, l'analyse altimétrique est régénérée), relit `trace.geojson`, résout le dataset servi (`GET /serving`), envoie les points à `POST /tunnels/detect` (timeout 150 s), contrôle la couverture si le résultat est vide, écrit `tunnels.json` et pose `waiting_validate`, `success` ou `outside_coverage`. Un résultat vide hors couverture n'écrase jamais un fichier existant. |
+| `tunnels_save` | `async (app, trace_id: String, tunnels: Vec<Tunnel>) -> Result<TunnelFile, String>` | Valide et normalise les tunnels édités (bornes, longueur minimale 10 m, chevauchements, groupes ≥ 2, identifiants uniques), recalcule les longueurs, écrit atomiquement et pose `tunnels_status = "success"` : **la sauvegarde vaut validation opérateur**. Applique aussi le **lissage d'altitude** : rétablit les relevés précédents, puis remplace les `<ele>` des points de l'enveloppe de chaque groupe validé par une rampe entre l'altitude d'entrée et celle de sortie (les points d'ancrage hors tunnel sont intacts). Quand le GPX change, les `stats` (D+, D−, min/max) et l'empreinte du registre sont recalculés et l'analyse altimétrique est régénérée (`altimetrie_validated` reposé). |
 | `tunnels_support_status` | `async (app) -> Result<TunnelSupportStatus, String>` | État global du support OSM : activation, dossier configuré/lisible, présence et version de `regions.json`, nombre de PBF. Lu par la carte du circuit. |
 | `pick_directory` | `async (app) -> Result<Option<String>, String>` | Sélecteur natif de dossier, utilisé par le paramètre `Osm.Fichiers.dossierPbf`. |
 
@@ -603,6 +603,7 @@ pub struct TunnelFile {
     pub pbf_files: Vec<PbfFileRef>,      // { name, modifiedAt? }
     pub params: TunnelParams,            // minLengthM transmis à hermes
     pub tunnels: Vec<Tunnel>,
+    pub elevation_backups: Vec<TunnelElevationBackup>, // lissages d'altitude appliqués
 }
 
 pub struct Tunnel {
@@ -620,6 +621,17 @@ pub struct Tunnel {
     pub max_angle_diff_deg: Option<f64>,
     pub group_id: Option<String>,        // fusion logique manuelle, jamais celle de hermes
     pub valide: bool,                    // marqueur d'examen du groupe (tous ses tronçons)
+}
+
+pub struct TunnelElevationBackup {       // relevé d'un groupe lissé
+    pub tunnel_id: String,               // id du premier tronçon du groupe
+    pub first_index: usize,              // premier point modifié (ordre du GPX)
+    pub eles: Vec<Option<f64>>,          // altitudes d'origine, None = pas de <ele>
+    pub point_count: usize,              // garde d'indice
+    pub first_lat: f64,                  // empreinte d'indice
+    pub first_lon: f64,
+    pub last_lat: f64,
+    pub last_lon: f64,
 }
 
 pub struct TunnelDetection {             // retour de tunnels_detect_hermes
@@ -640,8 +652,20 @@ pub struct TunnelDetection {             // retour de tunnels_detect_hermes
 >
 > **Validation par élément** : `valide` est un marqueur d'examen porté par **tous**
 > les tronçons d'un groupe ; il est indépendant de `tunnels_status` et fige les
-> bornes. La bascule marque l'état modifié et part avec la sauvegarde ; une
-> fusion ou une séparation remet les tronçons concernés à `false`.
+> bornes. La bascule **écrit immédiatement** (`tunnels_save`), car elle change
+> l'altitude : elle applique ou rétablit le lissage du groupe. Une fusion, une
+> séparation ou une suppression écrivent aussi tout de suite, pour ne jamais
+> laisser le GPX lissé alors que le fichier ne décrit plus le même état.
+> Les autres gestes — création, déplacement de borne — restent en attente du
+> bouton « Sauvegarder ».
+>
+> **Lissage d'altitude** : les points de l'**enveloppe** du groupe reçoivent une
+> rampe linéaire entre l'altitude du point d'entrée et celle du point de sortie
+> (les ancres, hors de l'ouvrage, ne sont pas modifiées). Un groupe fusionné est
+> lissé d'un seul tenant, écart compris. Les altitudes d'origine sont relevées
+> dans `elevation_backups` : décocher le groupe, le supprimer, le fusionner ou le
+> séparer les rétablit à l'identique. Le GPX est réécrit **de façon ciblée** —
+> seuls les `<ele>` visés changent, entête et bloc d'audit restent intacts.
 
 **Statuts du registre** (`TraceMetadata`) :
 - `tunnels_status` : `waiting_validate` (fichier avec tunnels, pas encore validé),
