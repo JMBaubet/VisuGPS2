@@ -816,41 +816,54 @@ function onTunnelCreateError(message: string): void {
   ui.showWarning(message)
 }
 
-function onDeleteTunnel(id: string): void {
+async function onDeleteTunnel(id: string): Promise<void> {
   if (creatingTunnel.value) {
     ui.showWarning(
       'Terminez ou annulez la création de tunnel avant de modifier la liste.',
     )
     return
   }
-  tunnelsStore.deleteGroup(id)
+  try {
+    await tunnelsStore.deleteGroup(id)
+  } catch (error) {
+    reportTunnelError(error, 'Suppression du tunnel impossible.')
+  }
 }
 
-function onMergeTunnel(id: string): void {
+async function onMergeTunnel(id: string): Promise<void> {
   if (creatingTunnel.value) {
     ui.showWarning(
       'Terminez ou annulez la création de tunnel avant de modifier la liste.',
     )
     return
   }
-  if (!tunnelsStore.mergeWithPrevious(id, mergeGapM.value)) {
-    ui.showWarning(
-      "Fusion impossible : écart trop grand ou tunnel sans précédent.",
-    )
-    return
+  try {
+    const merged = await tunnelsStore.mergeWithPrevious(id, mergeGapM.value)
+    if (!merged) {
+      ui.showWarning(
+        "Fusion impossible : écart trop grand ou tunnel sans précédent.",
+      )
+      return
+    }
+    ui.showSuccess('Tunnels fusionnés.')
+  } catch (error) {
+    reportTunnelError(error, 'Fusion des tunnels impossible.')
   }
-  ui.showSuccess("Tunnels fusionnés. Sauvegardez pour l'enregistrer.")
 }
 
-function onSplitTunnel(id: string): void {
+async function onSplitTunnel(id: string): Promise<void> {
   if (creatingTunnel.value) {
     ui.showWarning(
       'Terminez ou annulez la création de tunnel avant de modifier la liste.',
     )
     return
   }
-  if (tunnelsStore.splitGroup(id)) {
-    ui.showSuccess("Tunnels séparés. Sauvegardez pour l'enregistrer.")
+  try {
+    const split = await tunnelsStore.splitGroup(id)
+    if (split) ui.showSuccess('Tunnels séparés.')
+    else ui.showWarning('Séparation impossible : le tunnel est déjà isolé.')
+  } catch (error) {
+    reportTunnelError(error, 'Séparation des tunnels impossible.')
   }
 }
 
@@ -921,9 +934,32 @@ function onValidateClimb(id: number): void {
   altimetrieStore.toggleClimbValidated(id)
 }
 
-/** Bascule le marqueur d'examen d'un groupe de tunnels (tous ses tronçons). */
-function onValidateTunnel(id: string): void {
-  tunnelsStore.toggleGroupValidated(id)
+/**
+ * Bascule le marqueur d'examen d'un groupe de tunnels (tous ses tronçons).
+ *
+ * Le geste écrit immédiatement : le backend rétablit ou applique le lissage
+ * d'altitude du groupe dans le GPX, puis régénère l'analyse altimétrique.
+ */
+async function onValidateTunnel(id: string): Promise<void> {
+  try {
+    await tunnelsStore.toggleGroupValidated(id)
+  } catch (error) {
+    reportTunnelError(
+      error,
+      "Enregistrement du marqueur d'examen du tunnel impossible.",
+    )
+  }
+}
+
+/** Message d'erreur d'un geste de tunnel, quelle que soit la forme remontée. */
+function reportTunnelError(error: unknown, fallback: string): void {
+  const message =
+    typeof error === 'string'
+      ? error
+      : error instanceof Error
+        ? error.message
+        : fallback
+  ui.showError(message)
 }
 
 async function onMergeClimb(id: number): Promise<void> {

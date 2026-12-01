@@ -628,6 +628,28 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     dirty.value = true
   }
 
+  /**
+   * Relit l'analyse sur disque, sans détection.
+   *
+   * Appelée quand le GPX a été réécrit (lissage d'altitude des tunnels) ou que
+   * la détection des tunnels a rétabli ses valeurs : le backend a régénéré
+   * `altimetrie.json`, et le profil affiché doit suivre. Les modifications de
+   * montées en cours sont abandonnées — elles ne décrivent plus la trace.
+   *
+   * `validated` vient du registre (`altimetrie_validated`), seul juge de
+   * l'état : une régénération le repose à `false`.
+   */
+  async function reload(traceId: string, persistedValidated = false): Promise<void> {
+    const next = await invoke<AltimetrieFile | null>('altimetrie_load', { traceId })
+    if (!next) return
+
+    file.value = next
+    dirty.value = false
+    selectedClimbId.value = null
+    boundsDraft.value = null
+    validated.value = persistedValidated
+  }
+
   /** Réinitialise l'état à la sortie de la vue. */
   function reset(): void {
     file.value = null
@@ -657,6 +679,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     // Actions
     loadOrDetect,
     detect,
+    reload,
     preview,
     updateClimbBound,
     draftClimbBound,

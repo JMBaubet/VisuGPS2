@@ -32,6 +32,7 @@ import {
   MIN_TUNNEL_LENGTH_KM,
   tunnelRangeOverlaps,
 } from '../utils/altimetrieTunnels'
+import { useAltimetrieStore } from './altimetrie'
 import { useHermesStore } from './hermes'
 import { useTracesStore } from './traces'
 import { useUiStore } from './ui'
@@ -80,6 +81,26 @@ export interface TunnelFile {
   pbfFiles: PbfFileRef[]
   params: TunnelParams
   tunnels: Tunnel[]
+  /** Altitudes d'origine des points lissés sous les tunnels validés. */
+  elevationBackups?: TunnelElevationBackup[]
+}
+
+/**
+ * Relevé des altitudes d'origine d'un groupe lissé.
+ *
+ * Persisté à la racine de `tunnels.json` : il survit à la suppression du tunnel,
+ * dont les altitudes restent à rétablir quand l'opérateur retire son marqueur.
+ */
+export interface TunnelElevationBackup {
+  tunnelId: string
+  firstIndex: number
+  /** Altitudes d'origine ; `null` = point sans `<ele>`. */
+  eles: (number | null)[]
+  pointCount: number
+  firstLat: number
+  firstLon: number
+  lastLat: number
+  lastLon: number
 }
 
 export interface TunnelGroup {
@@ -259,6 +280,8 @@ export const useTunnelsStore = defineStore('tunnels', () => {
   const failed = new Set<string>()
   /** Demandes explicites : elles ne sont pas écartées par l'état du registre. */
   const forced = new Set<string>()
+  /** Chaîne des écritures : un commit part après le précédent. */
+  let commitChain: Promise<unknown> = Promise.resolve()
   let progressBound = false
 
   // ─── Getters ───────────────────────────────────────────────────────
@@ -508,11 +531,12 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     dirty.value = true
   }
 
-  function deleteGroup(groupId: string): void {
+  function deleteGroup(groupId: string): Promise<void> {
     const current = file.value
     const group = groups.value.find(candidate => candidate.id === groupId)
-    if (!current || !group) return
+    if (!current || !group) return Promise.resolve()
     const ids = new Set(group.tunnels.map(tunnel => tunnel.id))
+    const snapshot = current
     file.value = {
       ...current,
       tunnels: current.tunnels.filter(tunnel => !ids.has(tunnel.id)),
@@ -521,9 +545,10 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       selectedTunnelId.value = null
     }
     dirty.value = true
+    return persistOrRevert(snapshot)
   }
 
-  function mergeWithPrevious(groupId: string, maxGapM: number): boolean {
+  async function mergeWithPrevious(groupId: string, maxGapM: number): Promise<boolean> {
     const current = file.value
     if (!current) return false
     const ordered = groups.value
@@ -539,6 +564,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     const ids = new Set(
       [...previous.tunnels, ...target.tunnels].map(tunnel => tunnel.id),
     )
+    const snapshot = current
     file.value = {
       ...current,
       tunnels: current.tunnels.map(tunnel =>
@@ -547,15 +573,17 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     }
     selectedTunnelId.value = previous.tunnels[0].id
     dirty.value = true
+    await persistOrRevert(snapshot)
     return true
   }
 
-  function splitGroup(groupId: string): boolean {
+  async function splitGroup(groupId: string): Promise<boolean> {
     const current = file.value
     const group = groups.value.find(candidate => candidate.id === groupId)
     if (!current || !group || !group.merged) return false
 
     const ids = new Set(group.tunnels.map(tunnel => tunnel.id))
+    const snapshot = current
     file.value = {
       ...current,
       tunnels: current.tunnels.map(tunnel =>
@@ -564,18 +592,18 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     }
     selectedTunnelId.value = group.tunnels[0].id
     dirty.value = true
+    await persistOrRevert(snapshot)
     return true
   }
 
   /**
    * Bascule le marqueur d'examen d'un groupe — ou d'un tunnel isolé.
    *
-   * Le geste porte sur **tous** les tronçons du groupe : la liste ne montre
-   * qu'une entrée, et un groupe est un élément. C'est une modification en
-   * attente, comme un déplacement de borne : elle part avec le fichier au
-   * prochain enregistrement.
+   * Le geste porte sur **tous** les tronçons du groupe. Il écrit immédiatement :
+   * le backend applique ou rétablit le lissage d'altitude du groupe dans le GPX,
+   * puis régénère l'analyse altimétrique.
    */
-  function toggleGroupValidated(tunnelId: string): void {
+  async function toggleGroupValidated(tunnelId: string): Promise<void> {
     const current = file.value
     if (!current) return
     const target = current.tunnels.find(tunnel => tunnel.id === tunnelId)
@@ -589,6 +617,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     const next = !members.every(tunnel => tunnel.valide)
     const ids = new Set(members.map(tunnel => tunnel.id))
 
+    const snapshot = current
     file.value = {
       ...current,
       tunnels: current.tunnels.map(tunnel =>
@@ -596,28 +625,108 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       ),
     }
     dirty.value = true
+    await persistOrRevert(snapshot)
   }
 
-  async function save(traceId: string): Promise<TunnelFile> {
+  /**
+   * Persiste l'état courant et applique le lissage d'altitude.
+   *
+   * Le backend rétablit les relevés précédents, puis lisse les groupes validés
+   * (une rampe sur l'enveloppe du groupe). Quand le GPX change, l'analyse
+   * altimétrique est régénérée : le profil est rechargé pour suivre la
+   * correction. Ne pose pas `validated` — c'est le rôle du bouton de la barre.
+   */
+  async function commit(traceId: string): Promise<TunnelFile> {
     const current = file.value
     if (!current) {
       throw new Error("Aucun fichier de tunnels n'est chargé.")
     }
+    // L'état est figé **à l'appel** : si un autre geste modifie le fichier
+    // pendant l'écriture, son propre commit suivra avec son propre état.
+    const payload = current.tunnels
+
+    // Deux gestes rapprochés ne doivent pas se chevaucher : chaque écriture part
+    // après la précédente, même si la précédente a échoué.
+    const run = commitChain.then(
+      () => commitNow(traceId, payload),
+      () => commitNow(traceId, payload),
+    )
+    commitChain = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    return run
+  }
+
+  async function commitNow(traceId: string, tunnels: Tunnel[]): Promise<TunnelFile> {
+    // État local au moment du départ : s'il a changé depuis, un geste plus
+    // récent a pris la main et son commit écrira le bon état — ne pas l'écraser.
+    const started = file.value
+    const tracesStore = useTracesStore()
+    const previousHash = tracesStore.traces.find(trace => trace.id === traceId)?.hash
     saving.value = true
     try {
       const saved = await invoke<TunnelFile>('tunnels_save', {
         traceId,
-        tunnels: current.tunnels,
+        tunnels,
       })
-      file.value = saved
       fileExists.value = true
-      validated.value = true
-      dirty.value = false
-      boundsDraft.value = null
-      await useTracesStore().loadTraces()
+      if (file.value === started) {
+        file.value = saved
+        dirty.value = false
+        boundsDraft.value = null
+      }
+      await tracesStore.loadTraces()
+
+      // L'empreinte a changé : le backend a réécrit le GPX (lissage appliqué ou
+      // rétabli) et régénéré l'analyse altimétrique. La comparaison d'empreinte
+      // est exacte, là où l'horodatage de `altimetrie.json` est à la seconde.
+      const nextHash = tracesStore.traces.find(trace => trace.id === traceId)?.hash
+      if (previousHash !== nextHash) {
+        const validated =
+          tracesStore.traces.find(trace => trace.id === traceId)
+            ?.altimetrie_validated ?? false
+        try {
+          await useAltimetrieStore().reload(traceId, validated)
+        } catch (error) {
+          console.warn(
+            "[tunnels] Rechargement de l'altimétrie impossible :",
+            error,
+          )
+        }
+      }
       return saved
     } finally {
       saving.value = false
+    }
+  }
+
+  async function save(traceId: string): Promise<TunnelFile> {
+    const saved = await commit(traceId)
+    validated.value = true
+    return saved
+  }
+
+  /**
+   * Persiste un geste immédiat et rétablit l'état précédent s'il échoue.
+   *
+   * Le marqueur d'examen, la suppression, la fusion et la séparation changent
+   * les altitudes : leur effet doit être visible tout de suite, il ne peut pas
+   * attendre le bouton « Sauvegarder ».
+   */
+  async function persistOrRevert(snapshot: TunnelFile): Promise<void> {
+    const traceId = viewTraceId.value
+    if (!traceId) {
+      throw new Error(
+        "Trace de la vue non initialisée : impossible d'enregistrer le tunnel.",
+      )
+    }
+    try {
+      await commit(traceId)
+    } catch (error) {
+      file.value = snapshot
+      dirty.value = true
+      throw error
     }
   }
 
@@ -744,6 +853,9 @@ export const useTunnelsStore = defineStore('tunnels', () => {
           failed.delete(traceId)
           done += 1
           if (result.outsideCoverage) uncovered.push(trace.name)
+          const hadSmoothing =
+            viewTraceId.value === traceId &&
+            (file.value?.elevationBackups?.length ?? 0) > 0
           if (viewTraceId.value === traceId) {
             file.value = result.file
             fileExists.value = true
@@ -753,6 +865,18 @@ export const useTunnelsStore = defineStore('tunnels', () => {
             boundsDraft.value = null
           }
           await tracesStore.loadTraces()
+          if (hadSmoothing) {
+            // La détection a rétabli les altitudes d'origine et régénéré
+            // l'analyse : le profil doit suivre, comme après un commit.
+            try {
+              await useAltimetrieStore().reload(traceId, false)
+            } catch (error) {
+              console.warn(
+                "[tunnels] Rechargement de l'altimétrie impossible :",
+                error,
+              )
+            }
+          }
         } catch (error) {
           // Les commandes hermes préfixent leurs erreurs par un code machine :
           // le message utilisateur est nettoyé, le code reste dans la console.
@@ -913,6 +1037,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     deleteGroup,
     mergeWithPrevious,
     splitGroup,
+    commit,
     save,
     reset,
     // File

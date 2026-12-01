@@ -15,8 +15,9 @@
           La détection écrasera les {{ existingCount }} tunnel{{
             existingCount > 1 ? 's' : ''
           }}
-          actuel{{ existingCount > 1 ? 's' : '' }}, y compris les fusions et
-          les tunnels créés manuellement.
+          actuel{{ existingCount > 1 ? 's' : '' }}, y compris les fusions, les
+          tunnels créés manuellement et le lissage d'altitude des tunnels
+          validés (les altitudes d'origine du GPX sont rétablies).
         </p>
         <p class="mb-0">
           La détection sera rejouée avec les paramètres actuels.
@@ -34,7 +35,8 @@
 <script setup lang="ts">
 /**
  * Confirmation d'une relance explicite de la détection des tunnels : elle
- * écrase le fichier courant, fusions et tunnels manuels compris.
+ * écrase le fichier courant, fusions, tunnels manuels et lissage d'altitude
+ * compris.
  */
 defineProps<{
   modelValue: boolean
