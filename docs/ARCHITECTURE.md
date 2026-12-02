@@ -432,7 +432,7 @@ src/
 │   │   ├── multirideMapLayers.ts  # Contrat de rendu : palette, couches, libellés de sens
 │   │   ├── multirideFormat.ts     # Libellés et types partagés (en-tête de segment, brouillon de bornes)
 │   │   └── dialogs/
-│   │       └── ConfirmExitDialog.vue   # Sortie avec la barrière encore levée
+│   │       └── SaveProposalDialog.vue  # Proposition de validation (fin d'examen ou sortie)
 │   ├── Altimetrie/   # Composants de la vue altimétrie
 │   │   ├── AltimetrieToolbar.vue      # Barre d'outils (statut des paramètres, sauvegarde, recalcul)
 │   │   ├── AltimetrieClimbsPanel.vue  # Panneau latéral — liste des montées (défilement, révélation)
@@ -1309,45 +1309,77 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
      résultat ou qu'une analyse est en cours : le bouton est grisé et le drawer
      se referme, une relance écrasant les gestes et un second enregistrement
      pendant l'analyse restant sans effet.
-   - **Édition des bornes** : depuis la fenêtre d'action, l'utilisateur choisit un
-     **emprunt** du segment et déplace ses deux extrémités, accrochées aux points
-     de la trace, sur la carte. L'état d'édition (`editing`, `boundsDraft`) est
-     **local à la vue** — c'est un mode d'interface, pas une donnée du fichier ;
-     la commande `multiride_set_passage_bounds` recalcule kilomètres et
-     coordonnées depuis le GPX et écrit le fichier à chaque relâchement. Les
-     enregistrements sont sérialisés : deux gestes rapprochés ne peuvent pas
-     croiser leurs écritures. Refusée sur un segment approuvé ou écarté.
-   - **Sortie** : une confirmation est demandée si des passages restent à valider
-     (l'édition caméra restera inaccessible) ; sinon la sortie est silencieuse.
-     Le store est réinitialisé, le fichier survit.
-   - **Validation** : elle lève la barrière et **revient à l'accueil**.
-     L'édition caméra s'ouvre depuis la carte du circuit, plus depuis cette vue,
-     qui n'a donc plus que deux sorties : le retour et la validation.
+   - **Édition des bornes** : à la sélection d'un segment **sans verdict** (ni
+     approuvé, ni écarté), la fenêtre d'action ouvre directement le **sélecteur
+     d'emprunt** sur la **référence** ; un segment approuvé ou écarté garde ses
+     gestes. L'utilisateur choisit un **emprunt** — les lignes sont teintées par
+     sens : référence verdâtre, retour rougeâtre, aller jaunâtre — et déplace ses
+     deux extrémités, accrochées aux points de la trace, sur la carte. L'état
+     d'édition (`editing`, `boundsDraft`) est **local à la vue** — c'est un mode
+     d'interface, pas une donnée du fichier ; la commande
+     `multiride_set_passage_bounds` recalcule kilomètres et coordonnées depuis le
+     GPX et écrit le fichier à chaque relâchement. Les enregistrements sont
+     sérialisés : deux gestes rapprochés ne peuvent pas croiser leurs écritures.
+     Refusée sur un segment approuvé ou écarté. La fenêtre est **unique** : la
+     liste des emprunts et les gestes y cohabitent, et l'emprunt sélectionné
+     prend une teinte plus soutenue de sa couleur de sens avec un liseré de la
+     couleur pure. Le texte des poignées reprend celui de l'audit : « Déplacez
+     les poignées verte (début) et rouge (fin) : l'itinéraire est recalculé
+     automatiquement. » L'en-tête est le résumé du segment, sans titre « Bornes
+     du segment ». Le pied réunit **Valider** — remplacé par **Annuler la
+     validation** quand le segment est approuvé —, **Fusionner** — avec
+     **Annuler la fusion** juste dessous quand la fusion est le prochain geste à
+     défaire —, **Faux positif** — remplacé par **Annuler le faux positif** quand
+     le segment est écarté —, **Annuler l'édition des bornes** quand les bornes
+     sont le prochain geste à défaire, puis **Fermer**. L'ordre d'annulation du
+     store (verdict, bornes, fusion) décide du bouton proposé ; Valider et Faux
+     positif referment l'édition des bornes pour montrer le verdict.
+   - **Sortie** : sans validation, la **proposition de sauvegarde** s'ouvre dans
+     son contexte de sortie — la même modale qu'à la fin de l'examen, avec le
+     nombre de segments encore à examiner. **Rester** referme la proposition et
+     garde la vue ouverte sans rien enregistrer ; **Quitter** sort sans valider
+     (l'archive conserve la détection et ses ajustements) ; **Sauvegarder**
+     valide puis revient à l'accueil. Une détection validée sort silencieusement. Le
+     store est réinitialisé, le fichier survit.
+   - **Proposition de validation** : quand le dernier segment reçoit son verdict
+     (transition `pending > 0 → 0`), un dialogue propose la validation —
+     **Plus tard** / **Sauvegarder** —, avec l'action principale pleine (même
+     `variant` que la confirmation de sortie, couleur de validation). La reprise
+     d'une détection restituée déjà entièrement examinée la propose également à
+     l'ouverture. Aucune proposition pour une détection sans passage ou déjà
+     validée.
+   - **Validation** : elle lève la barrière et **revient à l'accueil** ;
+     l'édition caméra s'ouvre depuis la carte du circuit, plus depuis cette vue.
+     Elle est proposée par la modale de sauvegarde (fin d'examen ou sortie),
+     pas par un bouton de la barre.
 
 4. **Composants** (`src/components/Multiride/`) :
-   - `MultirideToolbar.vue` : compteur d'avancement, chip d'état (« Validé »,
-     daté, ou « Aucun passage multiple » — rien tant que les passages restent à
-     valider, le compteur et le bouton le disant déjà), bouton **Valider** et
-     panneau Paramètres. Ni relance manuelle — elle est automatique —, ni accès
-     à l'édition caméra.
-   - `MultirideProgressChip.vue` : segments **jugés** sur le total, faux positifs
-     rappelés à part. Même rendu que le compteur d'anomalies de l'audit, mais des
-     props différentes : `treated` compte les verdicts quand l'audit compte les
-     corrections, et `fp` n'en isole que les segments écartés. Un segment fusionné
-     n'a rien dit de sa justesse : il reste à examiner jusqu'à son verdict.
+   - `MultirideToolbar.vue` : retour, titre, chip d'état (« Validé », daté, ou
+     « Aucun passage multiple » — rien tant que les passages restent à valider)
+     et panneau Paramètres. Ni compteur d'avancement, ni bouton de validation :
+     la modale de sauvegarde les porte. Ni relance manuelle — elle est
+     automatique —, ni accès à l'édition caméra.
    - `MultirideSegmentsPanel.vue` : un bloc par segment — en-tête (longueur et
-     début de l'emprunt de **référence**), badges d'état alignés à droite,
-     **profil altimétrique lissé** (composant partagé `ProfileSparkline.vue`,
-     alimenté par `altimetrie.json`, replié sur les altitudes brutes à défaut)
-     avec une bande par emprunt dans la couleur de son sens, et emprunts répétés
-     (Aller/Retour, par leur seul début). La ligne ne porte **aucune action** :
-     elles appartiennent à la fenêtre d'action.
+     début de l'emprunt de **référence**), **indicateur vert de verdict** (un
+     segment approuvé ou écarté affiche le même check) et **icône de fusion**
+     alignés à droite, **profil altimétrique lissé** (composant partagé
+     `ProfileSparkline.vue`, alimenté par `altimetrie.json`, replié sur les
+     altitudes brutes à défaut) avec une bande par emprunt dans la couleur de son
+     sens, et emprunts (référence, retours, allers) dont le libellé de sens est
+     en couleur vive et les mesures — début et longueur — en blanc, à la
+     typographie des cartes d'audit (libellé discret, valeur plus grande). La
+     carte ne porte **aucune action** — ni validation, ni poubelle de faux
+     positif : les gestes appartiennent à la fenêtre d'action.
    - `MultirideActionPanel.vue` : la **fenêtre d'action** du segment sélectionné,
-     ouverte par le clic sur la ligne ou sur un emprunt de la carte — les trois
-     gestes du module, l'édition des bornes, l'annulation, et le motif de chaque
-     refus en info-bulle. Elle a **deux vues** : les gestes, et le
-     **sélecteur d'emprunt** de l'édition des bornes (bornes de chaque emprunt,
-     brouillon en direct, « Terminer »), où les gestes sont suspendus.
+     ouverte par le clic sur la ligne ou sur un emprunt de la carte. C'est une
+     **fenêtre unique** : la liste des emprunts teintée par sens — l'emprunt
+     sélectionné prend sa couleur plus soutenue et un liseré pur — et le pied
+     portant **Valider / Annuler la validation**, **Fusionner / Annuler la
+     fusion** (le second sous le premier), **Faux positif / Annuler le faux
+     positif**, **Annuler l'édition des bornes** quand elle est le prochain geste
+     et **Fermer**. L'en-tête est le résumé du segment ; les gestes impossibles
+     sont grisés, leur info-bulle en donne le motif. L'édition des bornes est
+     refusée sur un segment approuvé ou écarté, dont la liste reste consultable.
    - `MultirideSynthesis.vue` : la synthèse, qui ferme le panneau sous la liste
      des segments et reste repliée tant qu'on ne la demande pas. Les paramètres
      actifs s'y lisent un par ligne.
