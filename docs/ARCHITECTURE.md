@@ -904,6 +904,7 @@ L'application permet d'importer des fichiers GPX provenant de plateformes comme 
 3. **Store Frontend** (`src/stores/traces.ts`) :
    - Pattern Setup Store (comme `app.ts` et `settings.ts`).
    - Actions `loadTraces()` et `importerGpx()` passent par des commandes Tauri (le frontend ne connaît pas le mode actif).
+   - **Cohérence du cache de géométrie** : `loadTraces()` compare l'empreinte SHA256 (`hash`) de chaque trace avec celle du chargement précédent et supprime du cache (`geometryCache`) toute trace dont le GPX a été réécrit (audit, lissage d'altitude des tunnels) **avant** de publier la nouvelle liste. La carte relit alors `trace.geojson` au lieu de resservir une LineString périmée ; une bascule favori/affichage ne change pas le `hash` et ne vide donc rien. Sans cette invalidation, la géométrie ne se rafraîchissait qu'en passant par une vue qui appelle `invalidateGeometry` (seule `Altimetrie.vue` le faisait).
    - Types `TraceMetadata`, `TraceStats`, `Point3D`, `TracePoint` en miroir exact des structs Rust.
    - Action `getTracePoints(traceId)` : appelle `get_trace_points` pour récupérer les points enrichis (altitude + distance cumulée 3D). Utilisé par la vue d'édition caméra.
    - Getter `sortedTracesByDistance` : trie les traces par distance Haversine croissante au centre courant de la carte (`mapCenter`).
