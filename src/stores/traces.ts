@@ -239,11 +239,26 @@ export const useTracesStore = defineStore('traces', () => {
   /**
    * Charge la liste des traces depuis le backend.
    * Le backend lit le registre traces.json du mode d'exécution actif.
+   * Invalide au passage le cache de géométrie des traces dont le GPX a été
+   * réécrit (empreinte SHA256 modifiée) — cf. commentaire ci-dessous.
    */
   async function loadTraces() {
     loading.value = true
     try {
-      traces.value = await invoke<TraceMetadata[]>('get_traces')
+      const next = await invoke<TraceMetadata[]>('get_traces')
+      // Le GPX d'une trace peut avoir été réécrit depuis le dernier chargement
+      // (audit, lissage d'altitude des tunnels) : son empreinte SHA256 change et
+      // `trace.geojson` est régénéré, mais le cache mémoire détient encore
+      // l'ancienne LineString. On l'invalide avant de publier la liste, sinon la
+      // carte continuerait d'afficher la trace d'avant la réécriture.
+      const previousHashes = new Map(traces.value.map(t => [t.id, t.hash]))
+      for (const trace of next) {
+        const previous = previousHashes.get(trace.id)
+        if (previous !== undefined && previous !== trace.hash) {
+          geometryCache.delete(trace.id)
+        }
+      }
+      traces.value = next
     } catch (error) {
       console.error('Impossible de charger les traces :', error)
       traces.value = []
@@ -330,7 +345,8 @@ export const useTracesStore = defineStore('traces', () => {
    *
    * Utilise un cache interne (`geometryCache`) pour éviter de relire le backend
    * à chaque bascule d'affichage d'une même trace. Le cache est vidé à la
-   * suppression d'une trace.
+   * suppression d'une trace, et `loadTraces` invalide les entrées dont le GPX a
+   * été réécrit (empreinte modifiée).
    */
   async function getTraceGeometry(traceId: string): Promise<GeoJSON.Feature> {
     const cached = geometryCache.get(traceId)
