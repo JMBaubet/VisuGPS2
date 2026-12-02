@@ -1,7 +1,7 @@
 <template>
   <v-card class="mrl-action-panel" variant="elevated" elevation="8">
     <v-card-title class="d-flex justify-space-between align-center text-body-2">
-      <span>{{ heading }}</span>
+      <span>{{ title }}</span>
       <v-btn
         icon="mdi-close"
         size="small"
@@ -11,77 +11,70 @@
       />
     </v-card-title>
 
-    <!-- Édition des bornes : la fenêtre devient le sélecteur d'emprunt et le
-         tableau de bord du brouillon. Les gestes du segment sont suspendus le
-         temps de l'édition — on ne juge pas un segment qu'on est en train de
-         corriger. -->
-    <template v-if="editingPassage !== null">
-      <v-card-text class="mrl-bounds text-body-2">
-        <p class="text-caption text-medium-emphasis mb-2">
-          Choisissez l'emprunt à ajuster, puis glissez ses deux poignées sur la carte.
-        </p>
+    <!-- Fenêtre unique : la liste des emprunts, support des bornes, puis les
+         gestes du segment. L'emprunt sélectionné est mis en évidence ; les
+         poignées n'apparaissent sur la carte que pour un segment encore
+         modifiable. -->
+    <v-card-text class="mrl-bounds text-body-2">
+      <p v-if="boundsBlocked" class="text-caption text-medium-emphasis mb-2">
+        {{ boundsNote }}
+      </p>
+      <p v-else class="text-caption text-medium-emphasis mb-2">
+        Déplacez les poignées <b class="text-success">verte</b> (début) et
+        <b class="text-error">rouge</b> (fin) : l'itinéraire est recalculé
+        automatiquement.
+      </p>
 
-        <v-list density="compact" nav class="py-0">
-          <v-list-item
-            v-for="passage in passages"
-            :key="passage.passage"
-            :active="passage.passage === editingPassage"
-            @click="emit('edit-select', passage.passage)"
-          >
-            <v-list-item-title class="text-body-2">
-              {{ sensLabel(passage.sens) }} ·
-              {{ formatPointRange(passage.pointEntree, passage.pointSortie) }}
-            </v-list-item-title>
-            <v-list-item-subtitle class="text-caption">
-              {{ formatKm(passage.kmEntree) }} → {{ formatKm(passage.kmSortie) }}
-              <template v-if="passage.bornesAvant"> · bornes modifiées</template>
-            </v-list-item-subtitle>
-          </v-list-item>
-        </v-list>
-
-        <!-- Brouillon : ce que les poignées désignent à l'instant présent. -->
-        <v-alert
-          v-if="draft"
-          class="mt-3 text-caption"
-          density="compact"
-          variant="tonal"
-          color="primary"
+      <v-list density="compact" nav class="py-0">
+        <v-list-item
+          v-for="passage in passages"
+          :key="passage.passage"
+          :disabled="boundsBlocked"
+          :class="[
+            'mb-1',
+            { 'mrl-bounds-item--selected': passage.passage === editingPassage },
+          ]"
+          rounded="lg"
+          :style="passageStyle(passage)"
+          @click="selectPassage(passage.passage)"
         >
-          {{ formatPointRange(draft.startPoint, draft.endPoint) }}
-          <template v-if="draftLengthKm !== null"> · {{ formatKm(draftLengthKm) }}</template>
-        </v-alert>
-        <p v-else class="text-caption text-medium-emphasis mt-3 mb-0">
-          Poignée verte : début ; poignée rouge : fin. Les bornes s'accrochent aux points de la
-          trace.
-        </p>
-      </v-card-text>
+          <v-list-item-title class="text-body-2">
+            {{ sensLabel(passage.sens) }} ·
+            {{ formatPointRange(passage.pointEntree, passage.pointSortie) }}
+          </v-list-item-title>
+          <v-list-item-subtitle class="text-caption">
+            {{ formatKm(passage.kmEntree) }} → {{ formatKm(passage.kmSortie) }}
+            <template v-if="passage.bornesAvant"> · bornes modifiées</template>
+          </v-list-item-subtitle>
+        </v-list-item>
+      </v-list>
 
-      <v-card-actions>
-        <v-btn
-          block
-          color="primary"
-          variant="tonal"
-          prepend-icon="mdi-check"
-          @click="emit('edit-stop')"
-        >
-          Terminer
-        </v-btn>
-      </v-card-actions>
-    </template>
+      <!-- Brouillon : ce que les poignées désignent à l'instant présent. -->
+      <v-alert
+        v-if="draft"
+        class="mt-3 text-caption"
+        density="compact"
+        variant="tonal"
+        color="primary"
+      >
+        {{ formatPointRange(draft.startPoint, draft.endPoint) }}
+        <template v-if="draftLengthKm !== null"> · {{ formatKm(draftLengthKm) }}</template>
+      </v-alert>
+    </v-card-text>
 
-    <v-card-actions v-else class="flex-column align-stretch">
+    <v-card-actions class="flex-column align-stretch">
       <!-- Le titre est porté par l'enveloppe et non par le bouton : un bouton
            désactivé ne reçoit pas le survol, son info-bulle ne s'afficherait
            donc jamais — or c'est elle qui dit pourquoi l'action est refusée. -->
       <div :title="approveNote">
         <v-btn
           block
-          color="success"
-          prepend-icon="mdi-check"
-          :disabled="approveBlocked"
-          @click="approve()"
+          :color="approved ? 'warning' : 'success'"
+          :prepend-icon="approved ? 'mdi-undo' : 'mdi-check'"
+          :disabled="!approved && approveBlocked"
+          @click="approved ? undoAndStop() : approveAndStop()"
         >
-          {{ approved ? 'Segment approuvé' : 'Valider le segment' }}
+          {{ approved ? 'Annuler la validation' : 'Valider' }}
         </v-btn>
       </div>
 
@@ -93,46 +86,50 @@
           :disabled="mergeBlocked"
           @click="merge()"
         >
-          {{ mergeLabel }}
+          Fusionner
         </v-btn>
       </div>
 
-      <div :title="boundsNote">
-        <v-btn
-          block
-          color="primary"
-          variant="tonal"
-          prepend-icon="mdi-vector-point-edit"
-          :disabled="boundsBlocked"
-          @click="startBounds()"
-        >
-          Modifier les bornes
-        </v-btn>
-      </div>
+      <!-- L'annulation de la fusion se lit sous son geste. -->
+      <v-btn
+        v-if="undoKind === 'merge'"
+        block
+        color="warning"
+        prepend-icon="mdi-undo"
+        @click="undoAndStop()"
+      >
+        Annuler la fusion
+      </v-btn>
 
       <div :title="fpNote">
         <v-btn
           block
-          color="info"
-          :prepend-icon="falsePositive ? 'mdi-close-circle-outline' : 'mdi-cancel'"
-          :disabled="fpBlocked"
-          @click="toggleFp()"
+          :color="falsePositive ? 'warning' : 'info'"
+          :prepend-icon="falsePositive ? 'mdi-undo' : 'mdi-cancel'"
+          :disabled="!falsePositive && fpBlocked"
+          @click="toggleFpAndStop()"
         >
-          {{ falsePositive ? 'Retirer le faux positif' : 'Faux positif' }}
+          {{ falsePositive ? 'Annuler le faux positif' : 'Faux positif' }}
         </v-btn>
       </div>
 
-      <!-- L'annulation n'est offerte que si elle est possible : un segment
-           fusionné par une version antérieure n'a pas d'enregistrement, et la
-           commande le refuserait. -->
       <v-btn
-        v-if="undoable"
+        v-if="undoKind === 'bounds'"
         block
         color="warning"
         prepend-icon="mdi-undo"
-        @click="undo()"
+        @click="undoAndStop()"
       >
-        {{ undoLabel }}
+        Annuler l'édition des bornes
+      </v-btn>
+
+      <v-btn
+        block
+        variant="text"
+        prepend-icon="mdi-close"
+        @click="emit('close')"
+      >
+        Fermer
       </v-btn>
     </v-card-actions>
   </v-card>
@@ -140,8 +137,8 @@
 
 <script setup lang="ts">
 /**
- * Fenêtre d'action d'un segment (mêmes vues et mêmes gestes que la vue Audit,
- * où le clic sur une anomalie ouvre `AuditActionPanel`).
+ * Fenêtre d'action d'un segment, sur le modèle de `AuditActionPanel` (le clic
+ * sur une anomalie ouvre la fenêtre d'action de l'audit).
  *
  * Elle porte les gestes du module, dans l'ordre de fréquence : **approuver** le
  * segment dans son état courant, le **fusionner** avec le précédent, ajuster
@@ -157,12 +154,13 @@
  * L'annulation retire d'abord le verdict, puis l'édition des bornes, puis la
  * fusion.
  *
- * La fenêtre a **deux vues**. La principale porte les gestes. « Modifier les
- * bornes » la bascule sur le **sélecteur d'emprunt** : un segment peut être
- * parcouru plusieurs fois, et c'est l'emprunt choisi — la référence par défaut —
- * qui reçoit les deux poignées sur la carte. La vue affiche les bornes de chaque
- * emprunt et, pendant un glissement, le brouillon publié par la carte ; le bouton
- * « Terminer » referme l'édition.
+ * La fenêtre est **unique** : la liste des emprunts, support de l'édition des
+ * bornes, et les gestes du segment y cohabitent. L'emprunt sélectionné — la
+ * référence par défaut — reçoit les deux poignées sur la carte et un fond plus
+ * soutenu, dans sa couleur de sens (référence verte, retour rouge, aller jaune).
+ * Valider et Faux positif referment l'édition des bornes pour montrer le verdict,
+ * et le pied propose **Annuler** tant qu'un geste reste à défaire — y compris la
+ * fusion ; **Fermer** referme la fenêtre, comme la croix de l'en-tête.
  *
  * Comme son homologue de l'audit, la fenêtre est **branchée au store** pour les
  * gestes : elle lit le segment sélectionné et agit elle-même. L'état d'édition,
@@ -170,7 +168,7 @@
  * en props et remonte les intentions.
  */
 import { computed } from 'vue'
-import { useMultirideStore } from '../../stores/multiride'
+import { useMultirideStore, type MultiridePassage } from '../../stores/multiride'
 import { useUiStore } from '../../stores/ui'
 import type { TracePoint } from '../../stores/traces'
 import {
@@ -179,7 +177,7 @@ import {
   formatSegmentTitle,
   type MultirideBoundsDraft,
 } from './multirideFormat'
-import { sensLabel } from './multirideMapLayers'
+import { sensColor, sensLabel, sensTint } from './multirideMapLayers'
 
 const props = defineProps<{
   /** Numéro du segment géré, tel que publié par la liste ou la carte. */
@@ -194,11 +192,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  /** Ouvrir l'édition des bornes sur l'emprunt donné. */
-  'edit-start': [passage: number]
   /** Changer l'emprunt édité. */
   'edit-select': [passage: number]
-  /** Refermer l'édition. */
+  /** Refermer l'édition des bornes (après un verdict). */
   'edit-stop': []
 }>()
 
@@ -218,11 +214,6 @@ const title = computed(() =>
   formatSegmentTitle(props.segment, multirideStore.referenceOf(props.segment)),
 )
 
-/** En-tête de la vue courante. */
-const heading = computed(() =>
-  props.editingPassage !== null ? `Bornes du segment ${props.segment}` : title.value,
-)
-
 /** Le segment est écarté : marqué faux positif par l'utilisateur. */
 const falsePositive = computed(() => passages.value.some((p) => p.fauxPositif))
 
@@ -240,11 +231,6 @@ const previousFalsePositive = computed(() =>
   previousPassages.value.some((p) => p.fauxPositif),
 )
 
-/** Emprunt qui définit le segment : sa référence, sinon le premier. */
-const referencePassage = computed(
-  () => passages.value.find((p) => p.sens === 'reference') ?? passages.value[0] ?? null,
-)
-
 /**
  * Approbation refusée sur un segment écarté — un segment exclu de l'export ne
  * s'approuve pas —, et sans objet sur un segment déjà approuvé.
@@ -258,7 +244,7 @@ const approveBlocked = computed(() => approved.value || falsePositive.value)
 /** Motif du refus — ou ce que le geste affirme, quand il est possible. */
 const approveNote = computed(() => {
   if (approved.value) {
-    return "Ce segment est déjà approuvé — « Annuler l'approbation » revient dessus"
+    return "Ce segment est approuvé — « Annuler la validation » revient dessus"
   }
   if (falsePositive.value) {
     return 'Ce segment est un faux positif : un segment écarté ne peut pas être approuvé'
@@ -288,13 +274,6 @@ const mergeNote = computed(() => {
   return `Réunir le segment ${props.segment} au précédent : les emprunts sont recousus deux à deux quand ils vont dans le même sens et qu'un kilomètre au plus les sépare`
 })
 
-/** Libellé du bouton de fusion, juste même quand il n'y a pas de précédent. */
-const mergeLabel = computed(() =>
-  props.segment > 1
-    ? `Fusionner avec S${props.segment - 1}`
-    : 'Fusionner avec le précédent',
-)
-
 /**
  * Édition refusée sur un segment approuvé ou écarté : un segment validé est figé
  * jusqu'à ce que l'approbation soit annulée, et un segment exclu de l'export n'a
@@ -304,7 +283,7 @@ const boundsBlocked = computed(() => approved.value || falsePositive.value)
 
 const boundsNote = computed(() => {
   if (approved.value) {
-    return "Ce segment est approuvé : « Annuler l'approbation » permet de modifier ses bornes"
+    return "Ce segment est approuvé : « Annuler la validation » permet de modifier ses bornes"
   }
   if (falsePositive.value) {
     return 'Ce segment est un faux positif : ses bornes ne se modifient pas'
@@ -325,44 +304,79 @@ const draftLengthKm = computed(() => {
 /** Marquage refusé sur un segment fusionné : un segment, un ajustement. */
 const fpBlocked = computed(() => merged.value)
 
-const fpNote = computed(() =>
-  merged.value
+const fpNote = computed(() => {
+  if (falsePositive.value) {
+    return 'Rétablir ce segment dans le résultat et les kilomètres répétés'
+  }
+  return merged.value
     ? 'Ce segment a été fusionné : annulez la fusion pour le marquer faux positif.'
-    : 'Détecté à tort : exclure ce segment du résultat et des kilomètres répétés',
-)
-
-/**
- * Un état reste à défaire : une approbation, le marqueur d'un segment écarté,
- * des bornes éditées, ou l'enregistrement des emprunts d'avant une fusion.
- */
-const undoable = computed(
-  () =>
-    approved.value ||
-    falsePositive.value ||
-    boundsEdited.value ||
-    passages.value.some((p) => p.avantFusion != null),
-)
-
-const undoLabel = computed(() => {
-  if (approved.value) return "Annuler l'approbation"
-  if (falsePositive.value) return 'Retirer le faux positif'
-  return boundsEdited.value ? "Annuler l'édition des bornes" : 'Annuler la fusion'
+    : 'Détecté à tort : exclure ce segment du résultat et des kilomètres répétés'
 })
 
-/** Ouvre l'édition des bornes sur la référence du segment. */
-function startBounds(): void {
-  const reference = referencePassage.value
-  if (!reference) return
-  emit('edit-start', reference.passage)
+type UndoKind = 'approval' | 'false-positive' | 'bounds' | 'merge'
+
+/**
+ * Prochain geste que l'annulation déferait, dans l'ordre du store : verdict,
+ * puis bornes, puis fusion. Les verdicts s'annulent depuis leur propre bouton
+ * (Valider ↔ Annuler la validation, Faux positif ↔ Annuler le faux positif) ;
+ * seules les bornes et la fusion gardent un bouton dédié.
+ */
+const undoKind = computed<UndoKind | null>(() => {
+  if (approved.value) return 'approval'
+  if (falsePositive.value) return 'false-positive'
+  if (boundsEdited.value) return 'bounds'
+  if (passages.value.some((p) => p.avantFusion != null)) return 'merge'
+  return null
+})
+
+/**
+ * Sélectionne un emprunt dans la liste : il reçoit les poignées sur la carte.
+ * Sans effet quand le segment est approuvé ou écarté — ses bornes sont figées.
+ */
+function selectPassage(passage: number): void {
+  if (boundsBlocked.value) return
+  emit('edit-select', passage)
+}
+
+/**
+ * Fond d'une ligne d'emprunt : teinte de son sens, renforcée et bordée de la
+ * couleur pure quand l'emprunt est sélectionné.
+ */
+function passageStyle(passage: MultiridePassage): Record<string, string> {
+  const selected = passage.passage === props.editingPassage
+  return {
+    backgroundColor: sensTint(passage.sens, selected),
+    boxShadow: selected
+      ? `inset 3px 0 0 ${sensColor(passage.sens)}`
+      : 'none',
+  }
+}
+
+/**
+ * « Valider » : le segment est approuvé, puis l'édition des bornes se referme —
+ * les poignées disparaissent, le verdict reste visible et annulable.
+ */
+async function approveAndStop(): Promise<void> {
+  if (await approve()) emit('edit-stop')
+}
+
+/**
+ * « Faux positif » : le segment est écarté, puis l'édition des bornes se
+ * referme — les poignées disparaissent, le verdict reste visible et annulable.
+ */
+async function toggleFpAndStop(): Promise<void> {
+  if (await toggleFp()) emit('edit-stop')
 }
 
 /** Approuve le segment — un vrai passage multiple, rien à changer. */
-async function approve(): Promise<void> {
+async function approve(): Promise<boolean> {
   try {
     await multirideStore.validateSegment(props.segment)
+    return true
   } catch (error) {
     const msg = typeof error === 'string' ? error : "Échec de l'approbation."
     ui.showError(msg)
+    return false
   }
 }
 
@@ -377,23 +391,36 @@ async function merge(): Promise<void> {
 }
 
 /** Marque ou démarque le segment en faux positif. */
-async function toggleFp(): Promise<void> {
+async function toggleFp(): Promise<boolean> {
   try {
     await multirideStore.toggleFp(props.segment)
+    return true
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Échec du marquage.'
     ui.showError(msg)
+    return false
   }
 }
 
 /** Défait l'ajustement du segment : verdict, bornes, ou fusion. */
-async function undo(): Promise<void> {
+async function undo(): Promise<boolean> {
   try {
     await multirideStore.undoSegment(props.segment)
+    return true
   } catch (error) {
     const msg = typeof error === 'string' ? error : "Échec de l'annulation."
     ui.showError(msg)
+    return false
   }
+}
+
+/**
+ * « Annuler » : le geste est défait et l'édition des bornes se referme — les
+ * emprunts restaurés par une annulation de fusion ou de bornes ne doivent pas
+ * garder des poignées indexées sur l'état d'avant.
+ */
+async function undoAndStop(): Promise<void> {
+  if (await undo()) emit('edit-stop')
 }
 </script>
 
@@ -410,5 +437,10 @@ async function undo(): Promise<void> {
 .mrl-bounds {
   max-height: 45vh;
   overflow-y: auto;
+}
+
+/* L'emprunt sélectionné se lit sur sa couleur de sens, plus soutenue. */
+.mrl-bounds-item--selected :deep(.v-list-item-title) {
+  font-weight: 600;
 }
 </style>

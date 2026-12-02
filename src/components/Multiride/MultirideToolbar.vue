@@ -13,18 +13,9 @@
     </v-app-bar-title>
 
     <template #append>
-      <!-- Avancement : segments examinés sur le total, comme le compteur
-           d'anomalies de la vue Audit. -->
-      <MultirideProgressChip
-        :pending="pendingCount"
-        :treated="treatedCount"
-        :fp="fpCount"
-        class="mr-3"
-      />
-
       <!-- État de la détection : c'est lui qui décide de l'accès à l'édition
-           caméra. Rien à dire tant que les passages restent à valider — le
-           compteur d'avancement et le bouton de validation le disent déjà. -->
+           caméra. La validation et l'avancement sont proposés par la modale de
+           sauvegarde, pas par la barre. -->
       <v-chip
         v-if="status === 'validated'"
         color="info"
@@ -46,19 +37,6 @@
         Aucun passage multiple
       </v-chip>
 
-      <!-- Sortie : la validation lève la barrière et ramène à l'accueil, où la
-           carte du circuit ouvre l'édition caméra. -->
-      <v-btn
-        v-if="status === 'pending'"
-        color="success"
-        prepend-icon="mdi-check"
-        :disabled="loading"
-        title="Valider les passages multiples et revenir à l'accueil"
-        @click="emit('validate')"
-      >
-        Valider
-      </v-btn>
-
       <!-- Le titre est porté par l'enveloppe : un bouton désactivé ne reçoit
            pas le survol, son info-bulle ne s'afficherait donc jamais — or
            c'est elle qui dit pourquoi le panneau est fermé. -->
@@ -77,14 +55,12 @@
 
 <script setup lang="ts">
 /**
- * Barre supérieure de la vue Passages multiples : retour, titre, avancement,
- * état de la détection, validation et panneau Paramètres (flip-flop).
+ * Barre supérieure de la vue Passages multiples : retour, titre, état de la
+ * détection et panneau Paramètres (flip-flop).
  *
  * L'état affiché est celui du **registre** des traces, restitué par le store :
- * un état « à valider » ferme l'édition caméra, et la validation le lève puis
- * **ramène à l'accueil** ; l'édition caméra s'ouvre depuis la carte du circuit,
- * plus depuis cette vue. Rien n'annonce cet état tant qu'il dure : le compteur
- * d'avancement et le bouton de validation le disent déjà.
+ * un état « à valider » ferme l'édition caméra ; la validation est proposée par
+ * la modale de sauvegarde, et le store ramène ensuite à l'accueil.
  *
  * Il n'y a **pas de relance manuelle** : la détection est rejouée d'elle-même
  * quand un paramètre est enregistré, et le bouton des paramètres est grisé tant
@@ -93,7 +69,6 @@
  */
 import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
-import MultirideProgressChip from './MultirideProgressChip.vue'
 import type { MultirideStatus } from '../../stores/multiride'
 
 const props = defineProps<{
@@ -104,19 +79,12 @@ const props = defineProps<{
   loading: boolean
   /** Horodatage ISO de la validation, si connue. */
   validatedAt?: string | null
-  /** Segments sans geste — à examiner. */
-  pendingCount: number
-  /** Segments examinés : approuvés, écartés ou fusionnés. */
-  treatedCount: number
-  /** Segments écartés (faux positifs). */
-  fpCount: number
   /** Un ajustement est en place : les paramètres ne sont pas modifiables. */
   adjustmentsLocked: boolean
 }>()
 
 const emit = defineEmits<{
   back: []
-  validate: []
   'open-settings': []
 }>()
 

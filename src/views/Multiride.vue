@@ -6,12 +6,8 @@
         :status="multirideStore.status"
         :loading="multirideStore.loading"
         :validated-at="archive?.updatedAt ?? null"
-        :pending-count="multirideStore.pendingSegmentCount"
-        :treated-count="multirideStore.treatedSegmentCount"
-        :fp-count="multirideStore.falsePositiveSegmentCount"
         :adjustments-locked="multirideStore.hasAdjustments"
         @back="onBackClicked"
-        @validate="onValidateClicked"
         @open-settings="appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen"
       />
 
@@ -24,9 +20,7 @@
         :repeated-km="multirideStore.repeatedKm"
         :analysis-duration-ms="multirideStore.analysisDurationMs"
         :params="archive?.params ?? null"
-        @select="multirideStore.selectSegment"
-        @validate="onSegmentValidate"
-        @fp="onSegmentFp"
+        @select="onSelectSegment"
       />
 
       <!-- Zone centrale : la carte de restitution. Elle n'est montée qu'une fois
@@ -39,7 +33,7 @@
             :trace-points="tracePoints"
             :selected-segment="multirideStore.selectedSegment"
             :editing="editing"
-            @select-segment="multirideStore.selectSegment"
+            @select-segment="onSelectSegment"
             @draft-bounds="onBoundsDraft"
             @commit-bounds="commitBounds"
           />
@@ -61,7 +55,6 @@
             :draft="boundsDraft"
             :trace-points="tracePoints"
             @close="closePanel"
-            @edit-start="openBoundsEdit"
             @edit-select="openBoundsEdit"
             @edit-stop="stopBoundsEdit"
           />
@@ -71,11 +64,14 @@
       <!-- Panneau Paramètres (groupes Multiride.* de la vue active) -->
       <SettingsDrawer :show-system="false" />
 
-      <ConfirmExitDialog
-        v-model="dialogExitOpen"
+      <SaveProposalDialog
+        v-model="dialogSaveOpen"
         :segment-count="multirideStore.segmentCount"
-        @confirm="onExitConfirmed"
-        @cancel="dialogExitOpen = false"
+        :pending-count="multirideStore.pendingSegmentCount"
+        :context="savePromptContext"
+        @later="onSaveProposalLater"
+        @stay="onSaveProposalStay"
+        @validate="onSaveProposalValidate"
       />
     </v-layout>
   </v-app>
@@ -128,7 +124,7 @@ import type {
   MultirideBoundsDraft,
   MultirideEditTarget,
 } from '../components/Multiride/multirideFormat'
-import ConfirmExitDialog from '../components/Multiride/dialogs/ConfirmExitDialog.vue'
+import SaveProposalDialog from '../components/Multiride/dialogs/SaveProposalDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import { fromTracePoints, type ProfilePoint } from '../utils/altitudeProfile'
 
@@ -140,8 +136,10 @@ const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
 const ui = useUiStore()
 
-/** Confirmation de sortie lorsque la barrière est encore levée. */
-const dialogExitOpen = ref(false)
+/** Proposition de validation, à la fin de l'examen ou à la sortie de la vue. */
+const dialogSaveOpen = ref(false)
+/** Origine de la proposition : dernier segment examiné, ou sortie de la vue. */
+const savePromptContext = ref<'complete' | 'exit'>('complete')
 /** Emprunt dont les bornes sont en cours d'édition (`null` : aucune édition). */
 const editing = ref<MultirideEditTarget | null>(null)
 /** Brouillon publié par la carte pendant un glissement de poignée. */
@@ -280,31 +278,6 @@ async function onParametersSaved(): Promise<void> {
 }
 
 /**
- * Approuve un segment depuis sa carte (même geste que la fenêtre d'action).
- */
-async function onSegmentValidate(segment: number): Promise<void> {
-  try {
-    await multirideStore.validateSegment(segment)
-    ui.showSuccess(`Segment ${segment} approuvé.`)
-  } catch (error) {
-    const msg = typeof error === 'string' ? error : 'Approbation impossible.'
-    ui.showError(msg)
-  }
-}
-
-/**
- * Écarte (ou rétablit) un segment depuis sa carte — le geste « faux positif ».
- */
-async function onSegmentFp(segment: number): Promise<void> {
-  try {
-    await multirideStore.toggleFp(segment)
-  } catch (error) {
-    const msg = typeof error === 'string' ? error : 'Geste impossible.'
-    ui.showError(msg)
-  }
-}
-
-/**
  * Valide les passages détectés, puis revient à l'accueil : l'édition caméra
  * s'ouvre depuis la carte du circuit, plus depuis cette vue.
  */
@@ -322,18 +295,47 @@ async function onValidateClicked(): Promise<void> {
 }
 
 function onBackClicked() {
-  // Quitter sans valider laisse l'édition caméra inaccessible : on le dit.
-  if (multirideStore.needsValidation) {
-    dialogExitOpen.value = true
-    return
-  }
+  // La sortie est arbitrée par onBeforeRouteLeave : la proposition de
+  // sauvegarde s'ouvre si la détection n'est pas validée.
   router.push({ name: 'accueil' })
 }
 
-function onExitConfirmed() {
-  dialogExitOpen.value = false
+/**
+ * Propose la validation dès que le dernier segment reçoit son verdict.
+ *
+ * Déclenché une seule fois par transition `> 0 → 0` : « Plus tard » ne réarme
+ * rien tant que le compteur n'est pas repassé par un segment à examiner. La
+ * proposition suppose la barrière encore levée — une détection déjà validée
+ * n'a rien à sauvegarder.
+ */
+watch(
+  () => multirideStore.pendingSegmentCount,
+  (count, previous) => {
+    if (previous <= 0 || count !== 0) return
+    if (!multirideStore.needsValidation || multirideStore.loading) return
+    savePromptContext.value = 'complete'
+    dialogSaveOpen.value = true
+  },
+)
+
+/** « Plus tard » (fin d'examen) ou « Quitter » (sortie). */
+function onSaveProposalLater(): void {
+  dialogSaveOpen.value = false
+  if (savePromptContext.value !== 'exit') return
+  // La détection et ses ajustements restent archivés.
   multirideStore.reset()
-  router.push({ name: 'accueil' })
+  void router.push({ name: 'accueil' })
+}
+
+/** « Rester » depuis la sortie : la vue reste ouverte, sans rien enregistrer. */
+function onSaveProposalStay(): void {
+  dialogSaveOpen.value = false
+}
+
+/** « Valider » depuis la proposition : validation globale et retour à l'accueil. */
+function onSaveProposalValidate(): void {
+  dialogSaveOpen.value = false
+  void onValidateClicked()
 }
 
 /**
@@ -353,6 +355,48 @@ function openBoundsEdit(passage: number): void {
 function stopBoundsEdit(): void {
   editing.value = null
   boundsDraft.value = null
+}
+
+/**
+ * `true` si le segment n'a reçu aucun **verdict** : ni approuvé, ni écarté.
+ * C'est la condition de l'ouverture directe des bornes ; l'édition elle-même
+ * reste refusée par la fenêtre sur un segment approuvé ou écarté.
+ */
+function canOpenBounds(segment: number): boolean {
+  const passages = multirideStore.segmentPassages(segment)
+  return (
+    passages.length > 0 &&
+    passages.every((passage) => !passage.valide && !passage.fauxPositif)
+  )
+}
+
+/**
+ * Ouvre l'édition des bornes sur l'emprunt de référence d'un segment sans
+ * verdict. Ne touche pas à une édition déjà ouverte sur le même segment — le
+ * choix manuel d'un autre emprunt est conservé.
+ */
+function openBoundsOnSelect(segment: number): void {
+  if (editing.value?.segment === segment) return
+  editing.value = null
+  boundsDraft.value = null
+  if (!canOpenBounds(segment)) return
+  const passages = multirideStore.segmentPassages(segment)
+  const reference =
+    passages.find((passage) => passage.sens === 'reference') ?? passages[0]
+  if (!reference) return
+  editing.value = { segment, passage: reference.passage }
+}
+
+/**
+ * Sélection depuis la liste ou la carte : publie le segment puis ouvre ses
+ * bornes sur la référence quand il n'a pas encore de verdict. L'appel direct
+ * évite un rendu intermédiaire sur les gestes ; le watcher de sélection reste
+ * nécessaire aux changements internes (fusion) et à la fermeture de l'édition
+ * quand on change de segment.
+ */
+function onSelectSegment(segment: number): void {
+  multirideStore.selectSegment(segment)
+  openBoundsOnSelect(segment)
 }
 
 /** Brouillon de la carte : la fenêtre d'action le restitue en direct. */
@@ -423,6 +467,17 @@ onMounted(async () => {
       appliedParamsKey.value = paramsKeyOf(multirideStore.archive?.params)
       await loadTracePoints()
     }
+    // Détection restituée déjà entièrement examinée : la validation est
+    // proposée dès l'ouverture, comme la sauvegarde d'un audit terminé.
+    if (
+      restored &&
+      multirideStore.segmentCount > 0 &&
+      multirideStore.pendingSegmentCount === 0 &&
+      multirideStore.needsValidation
+    ) {
+      savePromptContext.value = 'complete'
+      dialogSaveOpen.value = true
+    }
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Erreur de détection.'
     ui.showError(msg)
@@ -432,11 +487,12 @@ onMounted(async () => {
 
 onBeforeRouteLeave(() => {
   // Le fichier de description porte l'état : quitter la vue ne perd rien, une
-  // reprise restitue la détection et ses ajustements. Seule une sortie avec la
-  // barrière encore levée demande confirmation — sans boucle infinie, une fois
-  // la sortie confirmée le dialogue est refermé.
-  if (multirideStore.needsValidation && !dialogExitOpen.value) {
-    dialogExitOpen.value = true
+  // reprise restitue la détection et ses ajustements. Sans validation, la
+  // proposition de sauvegarde arbitre la sortie — la même que celle de fin
+  // d'examen ; « Plus tard » quitte sans valider, l'archive conservant tout.
+  if (multirideStore.needsValidation) {
+    savePromptContext.value = 'exit'
+    dialogSaveOpen.value = true
     return false
   }
   multirideStore.reset()
@@ -483,11 +539,16 @@ watch(
 
 /**
  * La sélection d'un autre segment referme l'édition des bornes : les poignées
- * portent sur un emprunt précis, et la fenêtre change de sujet.
+ * portent sur un emprunt précis, et la fenêtre change de sujet. Un segment
+ * sans verdict ouvre directement ses bornes sur la référence ; un segment
+ * approuvé ou écarté garde la fenêtre de gestes et son annulation.
  */
 watch(
   () => multirideStore.selectedSegment,
-  () => stopBoundsEdit(),
+  (segment) => {
+    stopBoundsEdit()
+    if (segment !== null) openBoundsOnSelect(segment)
+  },
 )
 </script>
 

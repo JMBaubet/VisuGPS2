@@ -109,6 +109,26 @@ export function sensLabel(sens: MultirideSens): string {
   return sens === 'aller' ? 'Aller' : 'Retour'
 }
 
+/**
+ * Couleur vive d'un sens, pour les libellés de la liste : la teinte de la
+ * carte est assombrie par le fond, le texte gagne en luminosité — vert menthe,
+ * ambre clair et rouge clair.
+ */
+export function sensLabelColor(sens: MultirideSens): string {
+  if (sens === 'reference') return '#69F0AE'
+  return sens === 'aller' ? '#FFD740' : '#FF5252'
+}
+
+/**
+ * Fond teinté d'un emprunt : sa couleur de sens à faible opacité, pour
+ * distinguer référence (verdâtre), aller (jaunâtre) et retour (rougeâtre) dans
+ * la fenêtre d'action. L'emprunt **sélectionné** reçoit une teinte plus
+ * soutenue, sa couleur pure gagnant en présence.
+ */
+export function sensTint(sens: MultirideSens, selected = false): string {
+  return `${sensColor(sens)}${selected ? '80' : '33'}`
+}
+
 /** Épaisseur de trait d'un emprunt selon son sens. */
 export function sensWidth(sens: MultirideSens): number {
   if (sens === 'reference') return MULTIRIDE_STYLE.referenceWidth
