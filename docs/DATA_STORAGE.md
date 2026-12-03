@@ -596,11 +596,17 @@ restaurable de la vue `/altimetrie`.
   d'une séparation, d'une fusion ou d'une création repart à `false`. Champ
   additif et facultatif à la lecture — un fichier antérieur se relit « à
   examiner ».
-- `params` : les 14 réglages de traitement `Altimetrie.*` ayant produit
-  l'analyse. `preview` et `save` les reprennent ; un changement de réglages
-  exige un recalcul explicite. Les réglages de visualisation
-  (`Altimetrie.Visualisation`) sont des paramètres applicatifs : ils ne sont
-  pas enregistrés dans le fichier.
+- `params` : **instantané** des 14 réglages de traitement `Altimetrie.*` ayant
+  produit l'analyse — ce n'est **pas** un réglage. La génération automatique
+  (import propre, validation d'audit, lissage des tunnels) et la détection
+  explicite lisent les **réglages enregistrés** : surcharges du mode actif,
+  puis `default` du schéma, valeurs recadrées sur `min`/`max`. Un changement de
+  réglages ne réécrit pas rétroactivement les analyses : la vue compare cet
+  instantané aux réglages courants et propose « Recalculer », dont le dialogue
+  énumère les écarts (valeur du fichier → valeur courante) et affiche ensuite
+  le delta de D+. `preview` et `save` reprennent les paramètres du fichier. Les
+  réglages de visualisation (`Altimetrie.Visualisation`) restent applicatifs et
+  ne sont pas enregistrés ici.
 - Nom **uniforme** `altimetrie.json` ; écriture **atomique** (`.tmp` puis
   `rename`). Lecture **tolérante** (`altimetrie_load`) : absent, illisible,
   version inconnue ou autre `traceId` → `null`, et la vue relance la détection.
@@ -612,7 +618,11 @@ restaurable de la vue `/altimetrie`.
   registre (voir `traces.json`) est posé par `altimetrie_save` et reposé à
   `false` par toute régénération (`altimetrie_detect`, `audit_validate`). La
   carte du circuit le lit pour colorer l'icône `mdi-terrain` (jaune à valider,
-  verte validée).
+  verte validée). La validation se fait par le bouton de persistance, par la
+  **proposition** qui s'ouvre quand toutes les montées (ou tous les groupes de
+  tunnels) sont examinés, ou par **« Sauvegarder et quitter »** dans la modale
+  de sortie — qui liste le travail non enregistré ou non validé de chaque
+  onglet.
 - **Suppression** : le fichier disparaît avec le dossier de la trace
   (`delete_trace`), comme les autres artefacts.
 
