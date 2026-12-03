@@ -149,7 +149,7 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
 
 **Statut d'audit** (`audit_status`) : `"clean"` (auditée sans anomalie, ou corrections appliquées) ou `"needs_review"` (anomalies détectées à l'import). Une trace non `"clean"` **n'est pas candidate** à l'édition caméra : elle est redirigée vers la vue `/audit`. Le statut est posé à l'import (détection AR + RP sur les points du GPX) et repasse à `"clean"` par `audit_validate`.
 
-**Archivage de l'audit** (`audit_archived`) : `true` quand un audit **appliqué** a laissé une archive dans le dossier de la trace (`audit.json`). C'est ce drapeau, lu par la carte du circuit, qui **rend** le bouton « Voir les anomalies de la source » (anomalies et traitements consultables) : il est **absent** tant qu'il est faux — il n'existe plus d'état gris informatif. Posé par `audit_validate`, en même temps que `"clean"` ; absent des registres antérieurs → `false` (ces audits n'ont pas laissé d'archive, et les corrections ne sont pas restituables).
+**Archivage de l'audit** (`audit_archived`) : `true` quand un audit **appliqué** a laissé une archive dans le dossier de la trace (`audit.json`). Ce drapeau, lu par la carte du circuit, **colore** l'icône `mdi-map-marker-path` d'accès à la vue `/audit`, présente pour **toute trace propre** : **verte** quand il est vrai (« Voir les anomalies de la source » — anomalies et traitements consultables), **bleue** quand il est faux (« Modifier la source » — la vue charge le GPX, sans anomalie, pour les déports et portions). Posé par `audit_validate`, en même temps que `"clean"` ; absent des registres antérieurs → `false` (ces audits n'ont pas laissé d'archive, et les corrections ne sont pas restituables).
 
 **Statut des passages multiples** (`multiride_status`) : `"none"` (détection jouée, aucune portion répétée), `"pending"` (au moins un passage reste à valider — **l'édition caméra est fermée**) ou `"validated"` (passages validés). Il vaut `null` pour une trace dont la détection n'a pas été jouée : la valeur est **permissive**, la barrière ne s'appliquant qu'aux traces détectées depuis l'introduction du module. Posé par `multiride_detect` (`none`/`pending`) et par `multiride_validate` (`validated`), et **reposé par chacune des commandes de geste** — approbation, fusion, faux positif, annulation, réinitialisation — : un geste invalide la validation de la détection, donc le statut retombe à `pending` (ou `none` si la détection ne trouve plus rien) et la barrière se referme. Comme `audit_archived`, ce champ évite à la carte du circuit de lire un fichier pour connaître l'état de la trace.
 
@@ -213,7 +213,9 @@ Le backend traite le JSON de manière transparente (`serde_json::Value`), sans v
 État complet du travail d'audit, **créé dès l'import d'une trace non propre** puis écrit
 **au fil des actions** (avenant à la décision 6 : les findings ne sont plus volatils). Sans
 cette archive, ni la reprise d'une session interrompue ni la consultation d'un audit appliqué
-ne seraient possibles.
+ne seraient possibles. Une trace **propre sans archive** en crée une au premier geste de
+l'éditeur de source (déport, portion) : les points sont alors lus directement dans le GPX par
+`get_trace_points`, sans détection — les doublons que la détection consolide sont conservés.
 
 **Quand le fichier est écrit** (écriture **atomique** tmp + rename) :
 
@@ -221,6 +223,7 @@ ne seraient possibles.
 |---|---|---|
 | Import d'une trace `needs_review` (résultat de la détection) | `write_import_audit_archive` | `false` |
 | Détection initiale depuis la vue (archive absente) | `audit_save_state` | `false` |
+| Édition de la source d'une trace **propre sans archive** (déport, portion) | `audit_save_state` | `false` |
 | Chaque traitement : suppression, routage, faux positif, retrait du faux positif, annulation ; chaque édition de trace (déport, portion, ré-routage, suppression, annulation) | `audit_save_state` | `false` |
 | Validation (`audit_validate`), après la réécriture du GPX | `audit_save_state` | `true` |
 
