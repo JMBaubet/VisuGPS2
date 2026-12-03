@@ -723,3 +723,84 @@ pub async fn audit_load_archive(
 pub fn load_archive_impl(mode_dir: &Path, trace_id: &str) -> Option<AuditArchive> {
     archive::load_archive(&archive::archive_path(mode_dir, trace_id), trace_id)
 }
+
+// ─── 12. Sortie cohérente de la vue ───────────────────────────────────
+
+/// Supprime l'archive de travail d'une trace **sans audit appliqué**.
+///
+/// Utilisée à la sortie de la vue Audit quand une session propre a été ouverte,
+/// une modification ajoutée puis supprimée : l'archive écrite au fil des gestes
+/// n'a plus rien à restituer. Un audit appliqué (`audit_archived = true`) est
+/// une pièce de consultation : la commande ne la supprime jamais.
+#[tauri::command]
+pub async fn audit_discard(app: tauri::AppHandle, trace_id: String) -> Result<(), String> {
+    let mode_dir = get_mode_dir(&app)?;
+    discard_impl(&mode_dir, &trace_id)
+}
+
+/// Implémentation testable de `audit_discard` (sans `AppHandle`).
+pub fn discard_impl(mode_dir: &Path, trace_id: &str) -> Result<(), String> {
+    let registry = load_registry(&get_traces_path(mode_dir));
+    let trace = registry
+        .iter()
+        .find(|t| t.id == trace_id)
+        .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+    if trace.audit_archived {
+        // L'archive d'un audit appliqué est conservée : elle sert de pièce de
+        // consultation et de base à une session de modification de la source.
+        return Ok(());
+    }
+    archive::remove_archive(mode_dir, trace_id);
+    println!("[audit] archive de travail supprimée trace={}", trace_id);
+    Ok(())
+}
+
+/// Repasse une trace `clean` à `needs_review` et invalide les analyses aval.
+///
+/// Appelée à la sortie de la vue Audit quand une trace déjà validée porte de
+/// nouveau des anomalies non traitées : le GPX appliqué ne décrit plus l'état de
+/// travail. Les analyses calculées sur ce GPX (communes, altimétrie, tunnels)
+/// cessent d'être valables, l'édition caméra se referme (garde d'`audit_status`),
+/// tandis que les keyframes et l'archive sont conservés — la session reste
+/// reprenable et le déport est restituable.
+#[tauri::command]
+pub async fn audit_revert(
+    app: tauri::AppHandle,
+    trace_id: String,
+) -> Result<TraceMetadata, String> {
+    let mode_dir = get_mode_dir(&app)?;
+    revert_impl(&mode_dir, &trace_id)
+}
+
+/// Implémentation testable de `audit_revert` (sans `AppHandle`).
+pub fn revert_impl(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, String> {
+    let traces_path = get_traces_path(mode_dir);
+    let registry = load_registry(&traces_path);
+    if !registry.iter().any(|t| t.id == trace_id) {
+        return Err(format!("Trace introuvable : {}.", trace_id));
+    }
+
+    // Les descriptions aval décrivent le GPX de l'audit appliqué : la trace
+    // repasse à auditer, elles sont supprimées et leurs statuts reposés.
+    crate::gpx_communes::file::remove_file(mode_dir, trace_id);
+    crate::gpx_altimetrie::file::remove_file(mode_dir, trace_id);
+    crate::gpx_tunnels::file::remove_file(mode_dir, trace_id);
+
+    let updated = update_registry(&traces_path, |registry| {
+        let entry = registry
+            .iter_mut()
+            .find(|t| t.id == trace_id)
+            .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+        entry.audit_status = "needs_review".to_string();
+        entry.communes_completed = false;
+        entry.communes_status = Some("none".to_string());
+        entry.altimetrie_validated = false;
+        entry.altimetrie_climb_count = None;
+        entry.altimetrie_dplus_m = None;
+        entry.tunnels_status = None;
+        entry.tunnels_count = None;
+        Ok(entry.clone())
+    })?;
+    println!("[audit] trace repassée à auditer trace={}", trace_id);
+    Ok(updated)
+}

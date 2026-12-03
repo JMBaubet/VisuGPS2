@@ -76,6 +76,8 @@ pub fn run() {
             gpx_audit::commands::audit_validate,
             gpx_audit::commands::audit_save_state,
             gpx_audit::commands::audit_load_archive,
+            gpx_audit::commands::audit_discard,
+            gpx_audit::commands::audit_revert,
             gpx_multiride::commands::multiride_detect,
             gpx_multiride::commands::multiride_load,
             gpx_multiride::commands::multiride_validate,

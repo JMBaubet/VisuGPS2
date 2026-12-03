@@ -8,8 +8,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::gpx_audit::commands::{
-    audit_params_from_settings, default_audit_params, detection_impl, findings_summary,
-    validate_impl,
+    audit_params_from_settings, default_audit_params, detection_impl, discard_impl,
+    findings_summary, revert_impl, validate_impl,
 };
 use crate::gpx_multiride::commands::default_multiride_params;
 use crate::gpx_audit::corrections::{apply_delete, apply_route, mark_fp, undo_correction};
@@ -690,4 +690,148 @@ fn test_write_atomic_replaces_content() {
         .filter(|n| n.ends_with(".tmp"))
         .collect();
     assert!(leftovers.is_empty(), "temporaires résiduels : {leftovers:?}");
+}
+
+// ─── Sortie cohérente : archive de travail et retour à « à auditer » ──
+
+/// Écrit une archive d'audit factice pour une trace de test.
+fn write_test_archive(mode_dir: &std::path::Path, trace_id: &str) {
+    let archive = crate::gpx_audit::archive::build_archive(
+        trace_id,
+        false,
+        default_audit_params(),
+        1000.0,
+        make_trace_points(3),
+        Vec::new(),
+    );
+    crate::gpx_audit::archive::save_archive(
+        &crate::gpx_audit::archive::archive_path(mode_dir, trace_id),
+        &archive,
+    )
+    .expect("écriture de l'archive de test");
+}
+
+#[test]
+fn test_discard_removes_working_archive() {
+    let trace_id = "t-discard";
+    let (mode_dir, _, _) = setup_mode_with_trace("discard_ok", trace_id, "scenario_17_1");
+    write_test_archive(&mode_dir, trace_id);
+    let archive_path = crate::gpx_audit::archive::archive_path(&mode_dir, trace_id);
+    assert!(archive_path.exists(), "archive initiale absente");
+
+    discard_impl(&mode_dir, trace_id).expect("la suppression doit aboutir");
+    assert!(
+        !archive_path.exists(),
+        "l'archive de travail doit être supprimée"
+    );
+
+    // Le registre n'est pas modifié par la suppression.
+    let registry = load_registry(&get_traces_path(&mode_dir));
+    assert_eq!(registry[0].audit_status, "needs_review");
+    assert!(!registry[0].audit_archived);
+}
+
+#[test]
+fn test_discard_keeps_applied_archive() {
+    let trace_id = "t-discard-kept";
+    let (mode_dir, _, _) = setup_mode_with_trace("discard_kept", trace_id, "scenario_17_1");
+    write_test_archive(&mode_dir, trace_id);
+    let mut registry = load_registry(&get_traces_path(&mode_dir));
+    registry[0].audit_status = "clean".to_string();
+    registry[0].audit_archived = true;
+    save_registry(&get_traces_path(&mode_dir), &registry).expect("écriture du registre");
+
+    discard_impl(&mode_dir, trace_id).expect("la commande doit être tolérante");
+    let archive_path = crate::gpx_audit::archive::archive_path(&mode_dir, trace_id);
+    assert!(
+        archive_path.exists(),
+        "l'archive d'un audit appliqué est une pièce de consultation"
+    );
+}
+
+#[test]
+fn test_discard_unknown_trace_fails() {
+    let (mode_dir, _, _) = setup_mode_with_trace("discard_unknown", "t-known", "scenario_17_1");
+    let err = discard_impl(&mode_dir, "t-inconnue").expect_err("trace inconnue refusée");
+    assert!(err.contains("introuvable"), "message inattendu : {err}");
+}
+
+#[test]
+fn test_revert_sets_needs_review_and_invalidates_analyses() {
+    let trace_id = "t-revert";
+    let (mode_dir, _, _) = setup_mode_with_trace("revert_ok", trace_id, "scenario_17_1");
+
+    // Trace appliquée : statut clean, archive conservée, analyses présentes.
+    write_test_archive(&mode_dir, trace_id);
+    let mut registry = load_registry(&get_traces_path(&mode_dir));
+    registry[0].audit_status = "clean".to_string();
+    registry[0].audit_archived = true;
+    registry[0].multiride_status = Some("validated".to_string());
+    registry[0].multiride_complete = Some(true);
+    registry[0].communes_completed = true;
+    registry[0].communes_status = Some("complete".to_string());
+    registry[0].altimetrie_validated = true;
+    registry[0].altimetrie_climb_count = Some(4);
+    registry[0].altimetrie_dplus_m = Some(320.0);
+    registry[0].tunnels_status = Some("success".to_string());
+    registry[0].tunnels_count = Some(2);
+    save_registry(&get_traces_path(&mode_dir), &registry).expect("écriture du registre");
+
+    let communes_path = crate::gpx_communes::file::file_path(&mode_dir, trace_id);
+    let altimetrie_path = crate::gpx_altimetrie::file::file_path(&mode_dir, trace_id);
+    let tunnels_path = crate::gpx_tunnels::file::file_path(&mode_dir, trace_id);
+    fs::write(&communes_path, "[]").expect("communes de test");
+    fs::write(&altimetrie_path, "{}").expect("altimétrie de test");
+    fs::write(&tunnels_path, "{}").expect("tunnels de test");
+
+    // Keyframes d'édition 3D : conservés, l'édition est bloquée par le statut.
+    let keyframes_path = mode_dir
+        .join("keyframes")
+        .join(format!("{trace_id}_169.json"));
+    fs::create_dir_all(keyframes_path.parent().unwrap()).expect("dossier keyframes");
+    fs::write(&keyframes_path, "{}").expect("keyframes de test");
+
+    let updated = revert_impl(&mode_dir, trace_id).expect("le retour à auditer doit aboutir");
+    assert_eq!(updated.audit_status, "needs_review");
+    assert!(
+        updated.audit_archived,
+        "l'archive de l'audit appliqué est conservée"
+    );
+
+    let registry = load_registry(&get_traces_path(&mode_dir));
+    let entry = &registry[0];
+    assert_eq!(entry.audit_status, "needs_review");
+    assert!(entry.audit_archived);
+    assert!(!entry.communes_completed);
+    assert_eq!(entry.communes_status.as_deref(), Some("none"));
+    assert!(!entry.altimetrie_validated);
+    assert_eq!(entry.altimetrie_climb_count, None);
+    assert_eq!(entry.altimetrie_dplus_m, None);
+    assert_eq!(entry.tunnels_status, None);
+    assert_eq!(entry.tunnels_count, None);
+    // Les passages multiples ne sont pas invalidés par le retour à auditer.
+    assert_eq!(entry.multiride_status.as_deref(), Some("validated"));
+    assert_eq!(entry.multiride_complete, Some(true));
+
+    assert!(!communes_path.exists(), "communes.json doit être supprimé");
+    assert!(
+        !altimetrie_path.exists(),
+        "altimetrie.json doit être supprimé"
+    );
+    assert!(!tunnels_path.exists(), "tunnels.json doit être supprimé");
+    assert!(
+        keyframes_path.exists(),
+        "les keyframes sont conservés (édition bloquée par le statut)"
+    );
+    assert!(
+        crate::gpx_audit::archive::archive_path(&mode_dir, trace_id).exists(),
+        "l'archive reste la base de la reprise"
+    );
+}
+
+#[test]
+fn test_revert_unknown_trace_fails() {
+    let (mode_dir, _, _) = setup_mode_with_trace("revert_unknown", "t-known", "scenario_17_1");
+    let err = revert_impl(&mode_dir, "t-inconnue").expect_err("trace inconnue refusée");
+    assert!(err.contains("introuvable"), "message inattendu : {err}");
 }

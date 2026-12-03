@@ -68,6 +68,24 @@ pub fn archive_path(mode_dir: &Path, trace_id: &str) -> PathBuf {
     mode_dir.join("traces").join(trace_id).join(ARCHIVE_FILE_NAME)
 }
 
+/// Supprime l'archive de travail d'une trace (tolérant : absente = succès).
+///
+/// Appelé à la sortie de la vue Audit quand une session n'a laissé aucun
+/// travail : l'archive écrite au fil des gestes n'a plus rien à restituer.
+/// L'appelant garantit qu'elle ne représente pas un audit appliqué.
+pub fn remove_archive(mode_dir: &Path, trace_id: &str) {
+    let path = archive_path(mode_dir, trace_id);
+    if let Err(error) = std::fs::remove_file(&path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "[audit] suppression de l'archive impossible ({}): {}",
+                path.display(),
+                error
+            );
+        }
+    }
+}
+
 /// Construit l'archive d'un état de travail : horodatage et version courants,
 /// le statut de validation étant fourni par l'appelant.
 pub fn build_archive(
