@@ -296,11 +296,19 @@ pub fn detect_impl(
     let points = read_raw_points(gpx_path)?;
     let file = pipeline::detect(&points, params, trace_id, source, updated_at)?;
     file::save_file(&file::file_path(mode_dir, trace_id), &file)?;
-    clear_validated(
-        mode_dir,
+    let dplus = positive_gain(&file.profile);
+    clear_validated(mode_dir, trace_id, file.climbs.len(), dplus);
+    // Trace exploitable : paramètres effectifs et résultat, pour expliquer un
+    // écart constaté entre deux analyses (valeurs hors bornes, surcharges…).
+    println!(
+        "[altimetrie] détection trace={} pas={}m longueurMin={}m fenetreAltitude={}m sigma={}m D+={}m montées={}",
         trace_id,
-        file.climbs.len(),
-        positive_gain(&file.profile),
+        params.pas_echantillonnage,
+        params.longueur_min,
+        params.fenetre_altitude,
+        params.sigma_gaussien,
+        dplus,
+        file.climbs.len()
     );
     Ok(file)
 }

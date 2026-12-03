@@ -36,7 +36,13 @@ pub fn default_altimetrie_params() -> AltimetrieParams {
 }
 
 /// Résout les paramètres depuis les tables TOML : surcharge utilisateur
-/// prioritaire, puis schéma par défaut, puis repli. Pure et testable.
+/// prioritaire, puis `default` du schéma, puis repli compilé.
+///
+/// Le schéma `settings.default.toml` déclare chaque réglage comme une **table**
+/// (`[Altimetrie.Preparation.pasEchantillonnage] default = 50 …`) : la valeur
+/// se lit donc au chemin `…default`, jamais au chemin nu. Les valeurs lues sont
+/// recadrées sur les bornes `min`/`max` du schéma — une config éditée à la main
+/// hors bornes ne peut plus fausser silencieusement l'analyse.
 pub fn altimetrie_params_from_settings(
     default_toml: &toml::Table,
     user_overrides: &toml::Table,
@@ -44,18 +50,12 @@ pub fn altimetrie_params_from_settings(
     let fallback = default_altimetrie_params();
 
     let number = |path: &str, default: f64| -> f64 {
-        let value = get_toml_value_by_path(user_overrides, path)
-            .or_else(|| get_toml_value_by_path(default_toml, path));
-        match value {
-            Some(toml::Value::Float(v)) => *v,
-            Some(toml::Value::Integer(v)) => *v as f64,
-            _ => default,
-        }
+        let value = number_of(schema_scalar(default_toml, user_overrides, path), default);
+        clamp_to_schema(default_toml, path, value)
     };
 
     let boolean = |path: &str, default: bool| -> bool {
-        get_toml_value_by_path(user_overrides, path)
-            .or_else(|| get_toml_value_by_path(default_toml, path))
+        schema_scalar(default_toml, user_overrides, path)
             .and_then(|value| value.as_bool())
             .unwrap_or(default)
     };
@@ -107,4 +107,52 @@ pub fn altimetrie_params_from_settings(
         ),
         longueur_min: number("Altimetrie.Segments.longueurMin", fallback.longueur_min),
     }
+}
+
+/// Valeur d'un réglage : surcharge utilisateur (scalaire), sinon `default` du
+/// schéma.
+fn schema_scalar<'a>(
+    default_toml: &'a toml::Table,
+    user_overrides: &'a toml::Table,
+    path: &str,
+) -> Option<&'a toml::Value> {
+    if let Some(value) = get_toml_value_by_path(user_overrides, path) {
+        return Some(value);
+    }
+    get_toml_value_by_path(default_toml, &format!("{path}.default"))
+}
+
+/// Valeur numérique d'un scalaire TOML, ou repli.
+fn number_of(value: Option<&toml::Value>, fallback: f64) -> f64 {
+    match value {
+        Some(toml::Value::Float(v)) => *v,
+        Some(toml::Value::Integer(v)) => *v as f64,
+        _ => fallback,
+    }
+}
+
+/// Borne `min`/`max` déclarée par le schéma, si présente.
+fn schema_bound(default_toml: &toml::Table, path: &str, bound: &str) -> Option<f64> {
+    let bound_path = format!("{path}.{bound}");
+    match get_toml_value_by_path(default_toml, &bound_path) {
+        Some(toml::Value::Float(v)) => Some(*v),
+        Some(toml::Value::Integer(v)) => Some(*v as f64),
+        _ => None,
+    }
+}
+
+/// Recadre une valeur sur les bornes du schéma.
+fn clamp_to_schema(default_toml: &toml::Table, path: &str, value: f64) -> f64 {
+    let mut result = value;
+    if let Some(min) = schema_bound(default_toml, path, "min") {
+        if result < min {
+            result = min;
+        }
+    }
+    if let Some(max) = schema_bound(default_toml, path, "max") {
+        if result > max {
+            result = max;
+        }
+    }
+    result
 }
