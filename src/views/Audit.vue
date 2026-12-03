@@ -18,10 +18,13 @@
  * archive (avenant à la décision 6 — les findings sont désormais archivés) :
  * - trace `needs_review` sans archive → **détection** (comportement d'origine) ;
  * - trace `needs_review` avec archive → **reprise** de la session interrompue ;
- * - trace `clean` → **consultation** de l'audit appliqué : lecture seule
- *   verrouillée quand l'édition caméra dépasse le seuil paramétré
+ * - trace `clean` avec archive → **consultation** de l'audit appliqué : lecture
+ *   seule verrouillée quand l'édition caméra dépasse le seuil paramétré
  *   (`Audit.Application.seuilVerrouEdition`), déverrouillable pour la session
- *   depuis le pied de la liste ; sous le seuil, l'audit reste modifiable.
+ *   depuis le pied de la liste ; sous le seuil, l'audit reste modifiable ;
+ * - trace `clean` sans archive → **modification de la source** : la trace est
+ *   chargée depuis le GPX, sans anomalie, et l'éditeur de trace (déports,
+ *   portion) est seul disponible. Même verrou que la consultation.
  *
  * Sous-étape 4.1 : squelette (toolbar, liste, dialogues). La carte et le panneau
  * d'action sont intégrés aux sous-étapes 4.2 et 4.3.
@@ -166,7 +169,9 @@ onMounted(async () => {
     }
     const restored = await auditStore.restore(traceId.value, { clean, locked })
     if (!restored && clean) {
-      ui.showInfo('Aucune anomalie archivée pour cette trace.')
+      // Trace propre sans archive : la vue ne restitue aucune anomalie, elle
+      // charge la source pour permettre les déports et portions.
+      await auditStore.loadTrace(traceId.value, buildParams(), locked)
     } else if (!restored) {
       await auditStore.runAudit(traceId.value, buildParams())
     }

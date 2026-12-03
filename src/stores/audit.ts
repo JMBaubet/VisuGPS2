@@ -22,6 +22,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useCommunesStore } from './communes'
 import { useTunnelsStore } from './tunnels'
 import { useKeyframesStore } from './keyframes'
+import { useTracesStore } from './traces'
 import { useUiStore } from './ui'
 import { EDITION_ASPECTS } from '../utils/editionProgress'
 
@@ -1280,6 +1281,47 @@ export const useAuditStore = defineStore('audit', () => {
   }
 
   /**
+   * Charge la **source** d'un circuit propre qui n'a pas d'archive d'audit : la
+   * vue `/audit` sert alors à modifier la trace (déport des extrémités, portion
+   * remplacée), sans anomalie à restituer.
+   *
+   * Les points sont ceux du GPX, tels que la commande `get_trace_points` les
+   * renvoie (la détection, elle, consolide les doublons). Aucune écriture n'est
+   * faite ici : la première édition posera l'archive via le mécanisme habituel.
+   */
+  async function loadTrace(
+    traceId: string,
+    p: AuditParams,
+    locked: boolean,
+  ): Promise<void> {
+    const tracePoints = await useTracesStore().getTracePoints(traceId)
+    const points: AuditPoint[] = tracePoints.map((point, index) => ({
+      id: index,
+      lat: point.lat,
+      lon: point.lon,
+      ele: point.alt ?? null,
+    }))
+    currentTraceId.value = traceId
+    working.value = points
+    findings.value = []
+    edits.value = []
+    selectedEditSegment.value = null
+    resetEditor()
+    params.value = p
+    totalDistanceM.value =
+      tracePoints.length > 0
+        ? tracePoints[tracePoints.length - 1].distance_m
+        : 0
+    analysisDurationMs.value = 0
+    selectedFindingId.value = null
+    isConsultation.value = locked
+    dirty.value = false
+    archivedAt.value = null
+    nextPointId.value = points.length
+    await loadMapOverlays()
+  }
+
+  /**
    * Écrit l'archive de l'état de travail courant (trace, findings, traitements).
    *
    * Sans état courant (aucune trace, aucun paramètre), l'écriture est sans
@@ -1419,6 +1461,7 @@ export const useAuditStore = defineStore('audit', () => {
     // Actions
     runAudit,
     restore,
+    loadTrace,
     applyEdit,
     rerouteSegment,
     removeEdit,
