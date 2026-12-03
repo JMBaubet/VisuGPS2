@@ -17,6 +17,9 @@
         <v-btn icon="mdi-close" variant="text" @click="ui.hideSnackbar()" />
       </template>
     </v-snackbar>
+
+    <!-- Modales du pilotage Tailscale (lancement et sortie). -->
+    <TailscaleDialogs />
   </v-app>
 </template>
 
@@ -28,13 +31,16 @@ import { useAppStore } from './stores/app'
 import { useCommunesStore } from './stores/communes'
 import { useHermesStore } from './stores/hermes'
 import { useSettingsStore } from './stores/settings'
+import { useTailscaleStore } from './stores/tailscale'
 import { useTunnelsStore } from './stores/tunnels'
 import { useUiStore } from './stores/ui'
+import TailscaleDialogs from './components/Tailscale/TailscaleDialogs.vue'
 
 const appStore = useAppStore()
 const communesStore = useCommunesStore()
 const hermesStore = useHermesStore()
 const settingsStore = useSettingsStore()
+const tailscaleStore = useTailscaleStore()
 const tunnelsStore = useTunnelsStore()
 const ui = useUiStore()
 const router = useRouter()
@@ -54,8 +60,11 @@ onMounted(async () => {
 
   // Moniteur de santé global : ping API permanent, ping système en secours.
   // Les popups d'alerte (service ou serveur) sont rendues dans la vue Hermes.
-  void settingsStore.loadSettings()
+  // Les paramètres sont chargés avant la vérification Tailscale, qui lit
+  // `Hermes.Connexion.demarrageAutomatique`.
+  await settingsStore.loadSettings()
   hermesStore.startHealthMonitor()
+  void tailscaleStore.checkAtStartup()
 
   // Fenêtre principale : charger les displays sans ouvrir automatiquement la 2e fenêtre
   await appStore.loadDisplays()
