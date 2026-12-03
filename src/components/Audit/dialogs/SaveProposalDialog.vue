@@ -24,7 +24,7 @@
           Plus tard
         </v-btn>
         <v-spacer />
-        <v-btn color="success" prepend-icon="mdi-lock-check" @click="emit('apply')">
+        <v-btn color="success" variant="flat" prepend-icon="mdi-lock-check" @click="emit('apply')">
           Appliquer
         </v-btn>
       </v-card-actions>

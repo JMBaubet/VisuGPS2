@@ -55,6 +55,7 @@
         <v-btn
           v-if="pendingCount === 0"
           color="success"
+          variant="flat"
           prepend-icon="mdi-lock-check"
           @click="emit('apply')"
         >
