@@ -164,6 +164,8 @@
 
       <ConfirmRecalcDialog
         v-model="dialogRecalcOpen"
+        :diffs="paramDiffs"
+        :loses-edits="altimetrieStore.dirty"
         @confirm="runRecalculation"
         @cancel="dialogRecalcOpen = false"
       />
@@ -221,7 +223,7 @@ import {
   type AltimetrieStatus,
 } from '../utils/altimetrieDiagnostics'
 import type { ClimbHandle } from '../utils/altimetrieClimbs'
-import { formatAltitude, formatDistance } from '../utils/format'
+import { formatAltitude, formatDistance, formatElevation } from '../utils/format'
 import { buildTracePath } from '../components/Altimetrie/altimetrieMapLayers'
 
 /** Valeurs du segment minimal affichées dans le tooltip de la carte. */
@@ -499,6 +501,67 @@ function buildParams(): AltimetrieParams {
   }
 }
 
+/** Correspondance entre les 14 champs du fichier et les réglages du drawer. */
+const PARAM_SETTINGS: { key: keyof AltimetrieParams; path: string }[] = [
+  { key: 'pasEchantillonnage', path: 'Altimetrie.Preparation.pasEchantillonnage' },
+  { key: 'correctionPlateaux', path: 'Altimetrie.Preparation.correctionPlateaux' },
+  { key: 'fenetreAntiPic', path: 'Altimetrie.Preparation.fenetreAntiPic' },
+  { key: 'seuilAntiPic', path: 'Altimetrie.Preparation.seuilAntiPic' },
+  { key: 'fenetreAltitude', path: 'Altimetrie.Lissage.fenetreAltitude' },
+  { key: 'fenetrePente', path: 'Altimetrie.Lissage.fenetrePente' },
+  { key: 'sigmaGaussien', path: 'Altimetrie.Lissage.sigmaGaussien' },
+  { key: 'fenetreMediane', path: 'Altimetrie.Lissage.fenetreMediane' },
+  { key: 'lissageRenforce', path: 'Altimetrie.Lissage.lissageRenforce' },
+  { key: 'seuilMontee', path: 'Altimetrie.Detection.seuilMontee' },
+  { key: 'ecartFusion', path: 'Altimetrie.Detection.ecartFusion' },
+  { key: 'rechercheExtrema', path: 'Altimetrie.Detection.rechercheExtrema' },
+  { key: 'fenetreCalcul', path: 'Altimetrie.Segments.fenetreCalcul' },
+  { key: 'longueurMin', path: 'Altimetrie.Segments.longueurMin' },
+]
+
+/** Ligne de différence affichée par le dialogue de recalcul. */
+interface ParamDiff {
+  label: string
+  before: string
+  after: string
+}
+
+/** Formate une valeur de paramètre pour le dialogue. */
+function formatParamValue(value: number | boolean, unit: string | null): string {
+  if (typeof value === 'boolean') return value ? 'oui' : 'non'
+  const text = value.toLocaleString('fr-FR', { maximumFractionDigits: 2 })
+  return unit ? `${text} ${unit}` : text
+}
+
+/**
+ * Réglages qui diffèrent de ceux qui ont produit le fichier courant.
+ *
+ * C'est l'explication du « Recalculer » : le dialogue énumère ces écarts avant
+ * de rejouer la détection.
+ */
+const paramDiffs = computed<ParamDiff[]>(() => {
+  const file = altimetrieStore.file
+  if (!file) return []
+  const diffs: ParamDiff[] = []
+  for (const { key, path } of PARAM_SETTINGS) {
+    const definition = settingsStore.settings.find(setting => setting.path === path)
+    const after = definition?.value
+    const before = file.params[key]
+    if (typeof after !== 'number' && typeof after !== 'boolean') continue
+    if (typeof before !== typeof after) continue
+    if (before === after) continue
+    diffs.push({
+      label: definition?.description ?? path,
+      before: formatParamValue(
+        before as number | boolean,
+        definition?.unit ?? null,
+      ),
+      after: formatParamValue(after, definition?.unit ?? null),
+    })
+  }
+  return diffs
+})
+
 function toggleSettings(): void {
   appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen
 }
@@ -627,7 +690,13 @@ function paramsKey(params: AltimetrieParams): string {
   ].join('|')
 }
 
-/** Ouvre la confirmation de recalcul si des éditions sont en cours. */
+/**
+ * Ouvre la confirmation de recalcul.
+ *
+ * Le dialogue est désormais systématique : il énumère les réglages qui diffèrent
+ * de ceux du fichier et rappelle que montées, segments, pente max et D+ seront
+ * recalculés — c'est l'explication de l'écart constaté après recalcul.
+ */
 function onRecalculateClicked(): void {
   if (creating.value) {
     ui.showWarning(
@@ -635,20 +704,34 @@ function onRecalculateClicked(): void {
     )
     return
   }
-  if (altimetrieStore.dirty) {
-    dialogRecalcOpen.value = true
-    return
-  }
-  void runRecalculation()
+  dialogRecalcOpen.value = true
 }
 
-/** Rejoue la détection avec les paramètres courants (action explicite). */
+/**
+ * Rejoue la détection avec les paramètres courants (action explicite).
+ *
+ * Le D+ du registre est réécrit par la détection ; le message final compare
+ * l'ancienne et la nouvelle valeur pour rendre le changement explicite.
+ */
 async function runRecalculation(): Promise<void> {
   if (!traceId.value) return
   dialogRecalcOpen.value = false
+  const beforeDplus =
+    tracesStore.traces.find(trace => trace.id === traceId.value)
+      ?.altimetrie_dplus_m ?? null
   try {
     await altimetrieStore.detect(traceId.value, currentParams.value)
-    ui.showSuccess('Détection altimétrique recalculée.')
+    await tracesStore.loadTraces()
+    const afterDplus =
+      tracesStore.traces.find(trace => trace.id === traceId.value)
+        ?.altimetrie_dplus_m ?? null
+    if (beforeDplus !== null && afterDplus !== null) {
+      ui.showInfo(
+        `Détection recalculée — D+ : ${formatElevation(beforeDplus)} → ${formatElevation(afterDplus)}.`,
+      )
+    } else {
+      ui.showSuccess('Détection altimétrique recalculée.')
+    }
   } catch (error) {
     const message =
       typeof error === 'string'
