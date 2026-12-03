@@ -339,6 +339,7 @@ src/
 │   ├── index.ts      # Configuration
 │   ├── app.ts        # Store applicatif (thème, displays, modes d'exécution)
 │   ├── settings.ts   # Store des paramètres de configuration
+│   ├── tailscale.ts  # Store du pilotage Tailscale (statut, démarrage, sortie)
 │   ├── traces.ts     # Store des traces GPX importées
 │   ├── keyframes.ts  # Store de persistance des keyframes (loadKeyframes, saveKeyframes, clearKeyframes)
 │   ├── edition.ts    # Store de la vue d'édition caméra (trace, lecture, keyframes)
@@ -369,7 +370,8 @@ src/
 │   ├── altimetrieDiagnostics.ts # Diagnostic de cohérence des paramètres
 │   ├── altimetrieTunnels.ts    # Contraintes, groupes et libellés des tunnels
 │   ├── altimetrieMapPick.ts    # Sélection d'un passage proche de la carte
-│   └── osmFiles.ts            # États, libellés et infobulle de l'icône OSM
+│   ├── osmFiles.ts            # États, libellés et infobulle de l'icône OSM
+│   └── tailscale.ts           # Décodage des erreurs TAILSCALE_* du pilotage Tailscale
 ├── plugins/          # Plugins Vue (Vuetify, etc.)
 │   └── vuetify.ts
 ├── views/            # Pages complètes (routes)
@@ -504,6 +506,7 @@ src-tauri/
 - `gpx_altimetrie/` : Module Altimétrie (profil, segments de pente, montées) — 6 fichiers : `types.rs`, `params.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Altimétrie » ci-dessous.
 - `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails, lissage d'altitude) — `types.rs`, `geometry.rs`, `elevation.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `hermes.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
 - `osm/` : Gestion partagée des données OSM — `types.rs`, `params.rs`, `inventory.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au même §.
+- `tailscale/` : Pilotage du client Tailscale local (statut, `up`, `down`) — `types.rs`, `cli.rs`, `commands.rs`, `mod.rs`, plus `tests.rs`. Le CLI est découvert aux emplacements d'installation connus (macOS : bundle, Homebrew, `PATH` ; Windows : `Program Files`, `PATH`) et exécuté côté Rust (`tokio::process`), sans plugin `shell` ni permission supplémentaire. La sonde lit `BackendState` dans `status --json`.
 - `trace_info.rs` : Agrégation **en lecture seule** (`get_trace_info`) pour le volet Info de la carte — compteurs d'audit (AR, RP et modifications manuelles), segments Multiride, montées Altimétrie avec profil sous-échantillonné, communes distinctes. Aucun fichier n'est écrit ; chaque bloc est `None` si son artefact manque.
 
 **Capacités Tauri** :
