@@ -25,6 +25,12 @@ import { useKeyframesStore } from './keyframes'
 import { useTracesStore } from './traces'
 import { useUiStore } from './ui'
 import { EDITION_ASPECTS } from '../utils/editionProgress'
+import {
+  auditSignature,
+  planAuditExit,
+  type AuditExitAction,
+} from '../utils/auditExit'
+import type { TraceMetadata } from './traces'
 
 // ─── Types primaires ──────────────────────────────────────────────────
 
@@ -442,6 +448,21 @@ export const useAuditStore = defineStore('audit', () => {
   /** Horodatage ISO de la dernière écriture de l'archive, ou `null`. */
   const archivedAt = ref<string | null>(null)
 
+  // ─── Suivi de session pour la sortie cohérente ─────────────────
+  /** La session a démarré sur une archive existante (reprise ou consultation). */
+  const sessionHadArchive = ref(false)
+  /** L'archive de départ était validée : le GPX reflète son état. */
+  const startedValidated = ref(false)
+  /** L'archive a été écrite au moins une fois dans cette session. */
+  const archivePersisted = ref(false)
+  /** Le GPX a été réécrit au moins une fois dans cette session. */
+  const gpWritten = ref(false)
+  /**
+   * Empreinte de l'état que le GPX sur disque reflète, ou `null` quand il ne
+   * correspond pas à la trace de travail (détection, archive de reprise).
+   */
+  const baselineSignature = ref<string | null>(null)
+
   // ─── Getters ───────────────────────────────────────────────────
   const pendingCount = computed(
     () => findings.value.filter((f) => f.status === 'pending').length,
@@ -537,6 +558,13 @@ export const useAuditStore = defineStore('audit', () => {
     selectedFindingId.value = null
     isConsultation.value = false
     dirty.value = true
+    // Session de détection : le GPX sur disque est encore la trace d'origine,
+    // il ne reflète pas la trace de travail consolidée.
+    sessionHadArchive.value = false
+    startedValidated.value = false
+    archivePersisted.value = false
+    gpWritten.value = false
+    baselineSignature.value = null
     // nextPointId initialisé au max + 1 pour les futures insertions.
     nextPointId.value =
       working.value.length > 0
@@ -1221,6 +1249,10 @@ export const useAuditStore = defineStore('audit', () => {
     }
     await persistOrWarn(true)
     dirty.value = false
+    // Le GPX reflète désormais l'état de travail : l'empreinte de référence est
+    // celle qui vient d'être écrite, quelles que soient les mutations à venir.
+    gpWritten.value = true
+    baselineSignature.value = auditSignature(working.value, findings.value)
     // Le GPX vient d'être réécrit : sa géométrie a changé, la détection des
     // communes et des tunnels doit être rejouée sur la trace nettoyée. Les
     // traces passent en tête de file — une tâche de fond en cours termine son
@@ -1251,6 +1283,11 @@ export const useAuditStore = defineStore('audit', () => {
     if (!archive) {
       // Sans archive, une trace `clean` est intacte ; une session à reprendre
       // a du travail non appliqué par définition.
+      sessionHadArchive.value = false
+      startedValidated.value = false
+      archivePersisted.value = false
+      gpWritten.value = false
+      baselineSignature.value = null
       dirty.value = !mode.clean
       return false
     }
@@ -1272,6 +1309,15 @@ export const useAuditStore = defineStore('audit', () => {
     routeRange.value = null
     deleteRange.value = null
     archivedAt.value = archive.updatedAt
+    // Suivi de session : une archive validée décrit le GPX appliqué, une archive
+    // de reprise ne le décrit pas (le GPX est encore l'original).
+    sessionHadArchive.value = true
+    startedValidated.value = archive.validated
+    archivePersisted.value = false
+    gpWritten.value = false
+    baselineSignature.value = archive.validated
+      ? auditSignature(archive.points, archive.findings)
+      : null
     // Une archive validée a été appliquée : rien à réécrire. Une archive de
     // reprise (ou déverrouillée puis modifiée) porte du travail en attente.
     dirty.value = !archive.validated
@@ -1317,6 +1363,13 @@ export const useAuditStore = defineStore('audit', () => {
     isConsultation.value = locked
     dirty.value = false
     archivedAt.value = null
+    // Les points viennent du GPX : l'état affiché est, par construction, celui
+    // que le fichier contient.
+    sessionHadArchive.value = false
+    startedValidated.value = false
+    archivePersisted.value = false
+    gpWritten.value = false
+    baselineSignature.value = auditSignature(points, [])
     nextPointId.value = points.length
     await loadMapOverlays()
   }
@@ -1338,6 +1391,7 @@ export const useAuditStore = defineStore('audit', () => {
       edits: edits.value,
       validated,
     })
+    archivePersisted.value = true
   }
 
   /**
@@ -1354,6 +1408,74 @@ export const useAuditStore = defineStore('audit', () => {
         `Archive de l'audit non écrite (${msg}) — le travail ne sera pas restituable.`,
       )
     }
+  }
+
+  // ─── Sortie cohérente de la vue ────────────────────────────────
+
+  /**
+   * Choisit l'action à mener à la sortie de la vue.
+   *
+   * L'empreinte courante est calculée une seule fois : elle compare les points
+   * et les findings à l'état que le GPX reflète. Une modification ajoutée puis
+   * supprimée ne déclenche donc pas de réécriture, tandis qu'une modification
+   * appliquée puis retirée diffère de l'état écrit et la déclenche.
+   *
+   * @param traceIsClean statut courant du registre (`clean` = déjà validée)
+   */
+  function exitAction(traceIsClean: boolean): AuditExitAction {
+    const current = auditSignature(working.value, findings.value)
+    const gpNeedsRewrite =
+      dirty.value &&
+      (edits.value.length > 0 ||
+        baselineSignature.value === null ||
+        current !== baselineSignature.value)
+    return planAuditExit({
+      isConsultation: isConsultation.value,
+      pendingCount: pendingCount.value,
+      editsCount: edits.value.length,
+      hasWorkInProgress: hasWorkInProgress.value,
+      traceIsClean,
+      gpNeedsRewrite,
+      gpWritten: gpWritten.value,
+      sessionHadArchive: sessionHadArchive.value,
+      startedValidated: startedValidated.value,
+      archivePersisted: archivePersisted.value,
+    })
+  }
+
+  /**
+   * Supprime l'archive de travail d'une session qui n'a rien laissé (une
+   * modification ajoutée puis supprimée, par exemple). Le backend refuse de
+   * toucher à l'archive d'un audit appliqué.
+   */
+  async function discardSessionArchive(): Promise<void> {
+    if (!currentTraceId.value) return
+    await invoke('audit_discard', { traceId: currentTraceId.value })
+    archivePersisted.value = false
+  }
+
+  /**
+   * Repasse la trace à auditer et invalide les analyses calculées sur le GPX de
+   * l'audit appliqué (communes, altimétrie, tunnels). Les keyframes, l'archive
+   * et les passages multiples sont conservés.
+   */
+  async function revertToReview(): Promise<TraceMetadata> {
+    if (!currentTraceId.value) {
+      throw new Error("Aucune trace en cours d'audit.")
+    }
+    return invoke<TraceMetadata>('audit_revert', {
+      traceId: currentTraceId.value,
+    })
+  }
+
+  /**
+   * Réécrit l'archive comme pièce de consultation.
+   *
+   * Une mutation annulée sur un audit appliqué a reposé `validated = false` ;
+   * l'état étant revenu à celui du départ, le drapeau doit l'être aussi.
+   */
+  async function markArchiveValidated(): Promise<void> {
+    await persist(true)
   }
 
   /**
@@ -1380,6 +1502,11 @@ export const useAuditStore = defineStore('audit', () => {
     isConsultation.value = false
     dirty.value = false
     archivedAt.value = null
+    sessionHadArchive.value = false
+    startedValidated.value = false
+    archivePersisted.value = false
+    gpWritten.value = false
+    baselineSignature.value = null
   }
 
   /** Sélectionne ou désélectionne un finding. */
@@ -1446,6 +1573,11 @@ export const useAuditStore = defineStore('audit', () => {
     isConsultation,
     dirty,
     archivedAt,
+    sessionHadArchive,
+    startedValidated,
+    archivePersisted,
+    gpWritten,
+    baselineSignature,
     // Getters
     pendingCount,
     correctedCount,
@@ -1484,6 +1616,10 @@ export const useAuditStore = defineStore('audit', () => {
     unmarkFp,
     undoCorrection,
     validateAndRewrite,
+    exitAction,
+    discardSessionArchive,
+    revertToReview,
+    markArchiveValidated,
     reset,
     selectFinding,
     overlayOf,
