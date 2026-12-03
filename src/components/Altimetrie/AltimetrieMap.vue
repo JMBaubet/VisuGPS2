@@ -99,6 +99,7 @@ import {
   framePadding,
 } from '../../utils/mapTheme'
 import { DEFAULT_MAP_STYLE_ID, styleUrlFor } from '../../utils/mapStyles'
+import { PIN_COLORS, createPinElement } from '../../utils/mapPins'
 import {
   ALTIMETRIE_LAYER_IDS,
   ALTIMETRIE_SOURCE_IDS,
@@ -1039,6 +1040,50 @@ function prepareLayers(): void {
   updateCursor()
 }
 
+/** Repères DOM des extrémités de la trace (départ / arrivée). */
+let extremityMarkers: mapboxgl.Marker[] = []
+
+/**
+ * Pose les repères « Départ » et « Arrivée » sur les extrémités de la trace.
+ *
+ * Les repères sont des **marqueurs DOM** : ils restent droits et lisibles sur
+ * la carte inclinée du mode 3D, contrairement à une couche symbole drapée sur
+ * le relief. Ils survivent à un changement de style ; seuls la destruction de
+ * la carte et un changement de géométrie les recréent.
+ */
+function renderExtremityPins(): void {
+  const instance = map.value
+  if (!instance) return
+  for (const marker of extremityMarkers) marker.remove()
+  extremityMarkers = []
+
+  const coordinates = tracePath.value?.coordinates
+  let start = coordinates?.[0]
+  let end = coordinates?.[coordinates.length - 1]
+  if (!start || !end) {
+    const first = props.file?.profile[0]
+    const last = props.file?.profile[props.file.profile.length - 1]
+    start = first ? [first.lon, first.lat] : undefined
+    end = last ? [last.lon, last.lat] : undefined
+  }
+  if (!start || !end) return
+
+  const pins = [
+    { color: PIN_COLORS.start, title: 'Départ', position: start },
+    { color: PIN_COLORS.end, title: 'Arrivée', position: end },
+  ]
+  for (const pin of pins) {
+    const element = createPinElement(pin.color, pin.title)
+    if (!element) continue
+    element.style.zIndex = '2400'
+    element.style.cursor = 'default'
+    const marker = new mapboxgl.Marker({ element, anchor: 'bottom' })
+      .setLngLat(pin.position)
+      .addTo(instance)
+    extremityMarkers.push(marker)
+  }
+}
+
 async function initializeMap(token: string): Promise<void> {
   if (!mapContainer.value) return
 
@@ -1097,6 +1142,7 @@ async function initializeMap(token: string): Promise<void> {
       }
     }
     render(true)
+    renderExtremityPins()
   })
 
   // Après un changement de style (le premier `style.load` précède `load`) : les
@@ -1115,6 +1161,8 @@ function destroyMap(): void {
   lastSegmentsSource = null
   lastSegmentsPath = null
   readyQueue.length = 0
+  for (const marker of extremityMarkers) marker.remove()
+  extremityMarkers = []
   creationKm.value = null
   candidates.value = []
   candidatePoint.value = null
@@ -1173,7 +1221,10 @@ watch(
 
 watch(
   () => props.traceGeometry,
-  () => render(!framed),
+  () => {
+    render(!framed)
+    renderExtremityPins()
+  },
 )
 
 watch(
