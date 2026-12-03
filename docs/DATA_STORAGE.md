@@ -237,6 +237,24 @@ Une modification apportée à un audit **déverrouillé** réécrit l'archive av
 À la prochaine ouverture, si le taux d'édition 3D verrouille encore, un nouveau déverrouillage
 permet de reprendre puis d'appliquer ; sous le seuil, la session s'ouvre directement modifiable.
 
+**Sortie de la vue Audit** — la cohérence entre l'archive et le GPX est appliquée
+automatiquement (`exitAction` du store, empreinte `utils/auditExit`) :
+
+- **travail applicable** (modifications, anomalies traitées, ou modification *appliquée puis
+  supprimée*) : le GPX est réécrit (`audit_validate`) et l'archive réécrite en
+  `validated = true`. L'empreinte points + findings évite une réécriture destructrice quand une
+  modification ajoutée puis supprimée ramène l'état de départ ;
+- **session propre sans travail** : l'archive de travail créée au fil des gestes est supprimée
+  (`audit_discard`) — elle n'a rien à restituer et le GPX reste l'original ;
+- **mutation annulée sur un audit appliqué** (état revenu au départ) : l'archive est réécrite en
+  `validated = true`, le drapeau `false` posé par la mutation étant effacé ;
+- **anomalies non traitées sur une trace déjà validée** : `audit_revert` repasse la trace à
+  `needs_review`, supprime `communes.json`, `altimetrie.json` et `tunnels.json` et repose leurs
+  statuts. `audit_archived`, `multiride.json` et les keyframes sont **conservés** — l'édition 3D
+  est bloquée par le statut, et l'archive reste la base de la reprise ;
+- **anomalies non traitées sur une trace non validée** : sortie silencieuse, l'archive de
+  reprise est conservée.
+
 **Format** (JSON en camelCase, miroir TS `AuditArchive` dans `src/stores/audit.ts`) :
 
 ```json
