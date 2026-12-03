@@ -152,8 +152,20 @@
 
       <ConfirmExitDialog
         v-model="dialogExitOpen"
+        :climb-summary="climbExitSummary"
+        :tunnel-summary="tunnelExitSummary"
+        :saving="savingExit"
+        @save="onExitSave"
         @confirm="onExitConfirmed"
         @cancel="dialogExitOpen = false"
+      />
+
+      <AltimetrieSaveProposalDialog
+        v-model="dialogSaveProposalOpen"
+        :mode="saveProposalMode"
+        :count="saveProposalCount"
+        @later="dialogSaveProposalOpen = false"
+        @save="onSaveProposalConfirmed"
       />
 
       <CreateClimbDialog
@@ -213,6 +225,7 @@ import AltimetrieClimbsPanel from '../components/Altimetrie/AltimetrieClimbsPane
 import AltimetrieMap from '../components/Altimetrie/AltimetrieMap.vue'
 import AltimetrieProfileWidget from '../components/Altimetrie/AltimetrieProfileWidget.vue'
 import ConfirmExitDialog from '../components/Altimetrie/dialogs/ConfirmExitDialog.vue'
+import AltimetrieSaveProposalDialog from '../components/Altimetrie/dialogs/AltimetrieSaveProposalDialog.vue'
 import CreateClimbDialog from '../components/Altimetrie/dialogs/CreateClimbDialog.vue'
 import ConfirmRecalcDialog from '../components/Altimetrie/dialogs/ConfirmRecalcDialog.vue'
 import CreateTunnelDialog from '../components/Altimetrie/dialogs/CreateTunnelDialog.vue'
@@ -252,6 +265,14 @@ const activeTab = ref<'climbs' | 'tunnels'>(
 const errorMessage = ref<string | null>(null)
 /** Confirmation de sortie avec des modifications non enregistrées. */
 const dialogExitOpen = ref(false)
+/** Proposition d'enregistrement à l'achèvement de l'examen. */
+const dialogSaveProposalOpen = ref(false)
+/** Session chargée : les propositions d'enregistrement sont armées. */
+const sessionReady = ref(false)
+/** Sortie décidée : le garde de route ne rejoue pas. */
+const leaving = ref(false)
+/** Enregistrement de sortie en cours. */
+const savingExit = ref(false)
 /** Création manuelle de montée en cours (deux clics dans le widget). */
 const creating = ref(false)
 /** Dialogue d'aide de création de montée ouvert. */
@@ -415,6 +436,59 @@ const toolbarTotalCount = computed(() =>
   activeTab.value === 'tunnels'
     ? tunnelCount.value
     : altimetrieStore.climbs.length,
+)
+
+// ─── Travail d'examen et sortie ──────────────────────────────────────
+
+const climbExaminedCount = computed(() => altimetrieStore.validatedClimbCount)
+const climbTotalCount = computed(() => altimetrieStore.climbs.length)
+const tunnelExaminedCount = computed(() => tunnelsStore.validatedGroupCount)
+
+/** Montées à enregistrer ou à valider avant de quitter. */
+const climbExitWork = computed(
+  () =>
+    altimetrieStore.dirty ||
+    (climbExaminedCount.value > 0 && !altimetrieStore.validated),
+)
+
+/** Tunnels à enregistrer ou à valider avant de quitter. */
+const tunnelExitWork = computed(
+  () =>
+    tunnelsStore.dirty ||
+    (tunnelExaminedCount.value > 0 && !tunnelsStore.validated),
+)
+
+/** Travail en attente sur l'onglet Montées, ou `null`. */
+const climbExitSummary = computed(() => {
+  if (creating.value) return 'Montées : création en cours (non enregistrée).'
+  if (!climbExitWork.value) return null
+  if (altimetrieStore.dirty) {
+    return "Montées : des modifications ou des marqueurs d'examen ne sont pas enregistrés."
+  }
+  return `Montées : ${climbExaminedCount.value} examinée(s) sur ${climbTotalCount.value}, analyse non validée.`
+})
+
+/** Travail en attente sur l'onglet Tunnels, ou `null`. */
+const tunnelExitSummary = computed(() => {
+  if (creatingTunnel.value) {
+    return 'Tunnels : création en cours (non enregistrée).'
+  }
+  if (!tunnelExitWork.value) return null
+  if (tunnelsStore.dirty) {
+    return 'Tunnels : des bornes ou des créations ne sont pas enregistrées.'
+  }
+  return `Tunnels : ${tunnelExaminedCount.value} groupe(s) examiné(s) sur ${tunnelCount.value}, validation globale non posée.`
+})
+
+/** Du travail serait perdu en quittant maintenant. */
+const hasExitWork = computed(
+  () => climbExitSummary.value !== null || tunnelExitSummary.value !== null,
+)
+
+/** Cible de la proposition d'enregistrement : l'onglet actif. */
+const saveProposalMode = computed<'climbs' | 'tunnels'>(() => activeTab.value)
+const saveProposalCount = computed(() =>
+  activeTab.value === 'tunnels' ? tunnelCount.value : climbTotalCount.value,
 )
 
 const totalDistanceM = computed(() => {
@@ -643,6 +717,7 @@ async function onSaveClicked(): Promise<void> {
     ui.showSuccess(
       wasValidated ? 'Altimétrie enregistrée.' : 'Altimétrie validée.',
     )
+    await reloadRegistry()
   } catch (error) {
     const message =
       typeof error === 'string'
@@ -661,12 +736,25 @@ async function saveTunnels(): Promise<void> {
     ui.showSuccess(
       wasValidated ? 'Tunnels enregistrés.' : 'Tunnels validés.',
     )
+    await reloadRegistry()
   } catch (error) {
     const message =
       typeof error === 'string'
         ? error
         : "Enregistrement des tunnels impossible."
     ui.showError(message)
+  }
+}
+
+/**
+ * Relit le registre après une sauvegarde : la carte du circuit, le D+ et les
+ * statuts de validation suivent sans attendre un retour à l'accueil.
+ */
+async function reloadRegistry(): Promise<void> {
+  try {
+    await tracesStore.loadTraces()
+  } catch (error) {
+    console.warn('[Altimetrie] registre non rechargé :', error)
   }
 }
 
@@ -1062,8 +1150,58 @@ async function onMergeClimb(id: number): Promise<void> {
   }
 }
 
+/** « Sauvegarder » depuis la proposition de fin d'examen. */
+async function onSaveProposalConfirmed(): Promise<void> {
+  dialogSaveProposalOpen.value = false
+  await onSaveClicked()
+}
+
+/** Quitte sans enregistrer : les créations en cours sont abandonnées. */
 function onExitConfirmed(): void {
+  finishExit()
+}
+
+/**
+ * Enregistre les onglets concernés puis quitte.
+ *
+ * Les montées passent en premier : leurs marqueurs d'examen ne réécrivent pas
+ * le GPX. L'enregistrement des tunnels ne change le GPX que si une création ou
+ * des bornes viennent d'être appliquées ; dans ce cas le backend régénère
+ * l'altimétrie et le travail de montées est de toute façon invalidé par le
+ * lissage.
+ */
+async function onExitSave(): Promise<void> {
+  if (savingExit.value || !traceId.value) return
+  const savesClimbs = climbExitWork.value
+  const savesTunnels = tunnelExitWork.value
+  savingExit.value = true
+  try {
+    if (savesClimbs) {
+      await altimetrieStore.save(traceId.value)
+    }
+    if (savesTunnels) {
+      await tunnelsStore.save(traceId.value)
+    }
+    await reloadRegistry()
+    if (savesClimbs || savesTunnels) {
+      ui.showSuccess('Analyse enregistrée.')
+    }
+    finishExit()
+  } catch (error) {
+    const message =
+      typeof error === 'string'
+        ? error
+        : "Enregistrement de l'analyse impossible."
+    ui.showError(message)
+  } finally {
+    savingExit.value = false
+  }
+}
+
+/** Ferme la vue : les deux stores sont réinitialisés. */
+function finishExit(): void {
   dialogExitOpen.value = false
+  leaving.value = true
   creating.value = false
   creatingTunnel.value = false
   altimetrieStore.reset()
@@ -1124,6 +1262,7 @@ onMounted(async () => {
       trace.tunnels_status === 'success',
       trace.tunnels_status === 'outside_coverage',
     )
+    sessionReady.value = true
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Analyse altimétrique impossible.'
@@ -1140,26 +1279,59 @@ onUnmounted(() => {
   tunnelsStore.reset()
 })
 
+// ─── Proposition d'enregistrement à l'achèvement de l'examen ────────
+
+watch(
+  [
+    () => altimetrieStore.validatedClimbCount,
+    () => altimetrieStore.climbs.length,
+  ],
+  ([examined, total], previous) => {
+    if (!sessionReady.value || activeTab.value !== 'climbs') return
+    if (dialogExitOpen.value || dialogRecalcOpen.value) return
+    const previousExamined = previous?.[0] ?? 0
+    if (
+      total > 0 &&
+      examined === total &&
+      previousExamined !== total &&
+      !altimetrieStore.validated
+    ) {
+      dialogSaveProposalOpen.value = true
+    }
+  },
+)
+
+watch(
+  [
+    () => tunnelsStore.validatedGroupCount,
+    () => tunnelCount.value,
+  ],
+  ([examined, total], previous) => {
+    if (!sessionReady.value || activeTab.value !== 'tunnels') return
+    if (dialogExitOpen.value || dialogRecalcOpen.value) return
+    const previousExamined = previous?.[0] ?? 0
+    if (
+      total > 0 &&
+      examined === total &&
+      previousExamined !== total &&
+      !tunnelsStore.validated
+    ) {
+      dialogSaveProposalOpen.value = true
+    }
+  },
+)
+
 onBeforeRouteLeave(() => {
-  if (
-    !altimetrieStore.dirty &&
-    !tunnelsStore.dirty &&
-    !creating.value &&
-    !creatingTunnel.value
-  ) {
+  if (leaving.value) return true
+  if (!hasExitWork.value) {
     altimetrieStore.reset()
     tunnelsStore.reset()
     return true
   }
-  if (!dialogExitOpen.value) {
-    dialogExitOpen.value = true
-    return false
-  }
-  creating.value = false
-  creatingTunnel.value = false
-  altimetrieStore.reset()
-  tunnelsStore.reset()
-  return true
+  if (dialogExitOpen.value) return false
+  dialogSaveProposalOpen.value = false
+  dialogExitOpen.value = true
+  return false
 })
 
 /**

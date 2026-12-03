@@ -1,22 +1,48 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="480"
+    max-width="560"
     persistent
     @update:model-value="emit('update:modelValue', $event)"
   >
     <v-card>
-      <v-card-title>Modifications non enregistrées</v-card-title>
+      <v-card-title class="d-flex align-center ga-2">
+        <v-icon icon="mdi-alert" color="warning" />
+        <span>Quitter l'altimétrie ?</span>
+      </v-card-title>
+
       <v-card-text>
-        Une modification des montées ou des tunnels est en cours — création,
-        déplacement, séparation, fusion ou suppression — et n'est pas
-        enregistrée. Quitter sans sauvegarder ?
+        <p>Du travail n'a pas été sauvegardé :</p>
+        <ul class="exit-work">
+          <li v-if="climbSummary">{{ climbSummary }}</li>
+          <li v-if="tunnelSummary">{{ tunnelSummary }}</li>
+        </ul>
+        <p class="mt-2">
+          « Sauvegarder et quitter » enregistre et valide les analyses
+          concernées. Une création en cours sera abandonnée.
+        </p>
       </v-card-text>
+
       <v-card-actions>
+        <v-btn variant="text" :disabled="saving" @click="emit('cancel')">
+          Rester
+        </v-btn>
         <v-spacer />
-        <v-btn variant="text" @click="emit('cancel')">Annuler</v-btn>
-        <v-btn color="warning" @click="emit('confirm')">
+        <v-btn
+          variant="text"
+          color="warning"
+          :disabled="saving"
+          @click="emit('confirm')"
+        >
           Quitter sans sauvegarder
+        </v-btn>
+        <v-btn
+          color="success"
+          variant="flat"
+          :loading="saving"
+          @click="emit('save')"
+        >
+          Sauvegarder et quitter
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -25,17 +51,38 @@
 
 <script setup lang="ts">
 /**
- * Confirmation avant de quitter la vue Altimétrie avec des modifications non
- * enregistrées. Composant purement présentationnel : la décision d'ouvrir le
- * dialogue appartient à `Altimetrie.vue` (`onBeforeRouteLeave`).
+ * Confirmation de sortie de la vue Altimétrie.
+ *
+ * La vue résume par onglet le travail à perdre : modifications non enregistrées,
+ * examens non validés (montées) ou validation globale non posée (tunnels), et
+ * création en cours. Trois issues : rester, quitter sans sauvegarder, ou
+ * enregistrer les analyses concernées puis quitter.
  */
 defineProps<{
   modelValue: boolean
+  /** Travail en attente sur l'onglet Montées, ou `null`. */
+  climbSummary: string | null
+  /** Travail en attente sur l'onglet Tunnels, ou `null`. */
+  tunnelSummary: string | null
+  /** Enregistrement de sortie en cours. */
+  saving?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   confirm: []
   cancel: []
+  save: []
 }>()
 </script>
+
+<style scoped>
+.exit-work {
+  margin: 8px 0 0 18px;
+  font-size: 0.85rem;
+}
+
+.exit-work li + li {
+  margin-top: 4px;
+}
+</style>
