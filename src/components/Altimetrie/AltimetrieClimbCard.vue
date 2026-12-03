@@ -153,6 +153,7 @@
         <span class="alt-climb-card__metric-value">
           {{ climb.avgSlopePct.toFixed(1) }} %<span
             class="alt-climb-card__metric-label alt-climb-card__metric-label--literal"
+            title="Pente maximale calculée sur une fenêtre glissante de 50 m"
           >, Max :</span> {{ maxSlopePct.toFixed(1) }} %
         </span>
       </div>

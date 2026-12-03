@@ -256,10 +256,21 @@ export function minimalSegmentAt(
 }
 
 /**
- * Pente maximale d'une montée, calculée sur les segments minimaux du profil.
+ * Fenêtre minimale du calcul de la pente maximale (m).
+ *
+ * Une pente calculée entre deux points consécutifs du profil dépend du pas
+ * d'échantillonnage : à 25 m, un écart d'altitude de 0,1 m (précision du profil)
+ * vaut 0,4 %, contre 0,2 % à 50 m. La fenêtre de 50 m stabilise la valeur quand
+ * le pas change.
+ */
+export const MAX_SLOPE_WINDOW_M = 50
+
+/**
+ * Pente maximale d'une montée, calculée sur des fenêtres d'au moins 50 m.
  *
  * Les bornes de la montée sont interpolées pour inclure les intervalles
- * partiels ; seules les pentes positives sont retenues.
+ * partiels ; seules les pentes positives sont retenues. Une montée plus courte
+ * que 50 m est évaluée sur sa longueur entière.
  */
 export function maxMinimalSlopeForClimb(
   climb: AltimetrieClimb,
@@ -287,15 +298,47 @@ export function maxMinimalSlopeForClimb(
 
   points.push({ d: endM, ele: elevationAt(profile, endM) })
 
+  const span = endM - startM
+  if (span <= 0) return 0
+
+  const slopeBetween = (from: number, to: number): number => {
+    const distance = to - from
+    if (distance <= 0) return 0
+    const slope =
+      ((elevationAt(profile, to) - elevationAt(profile, from)) / distance) * 100
+    return slope
+  }
+
+  // Montée plus courte que la fenêtre : la pente globale est la seule mesure
+  // qui ne soit pas du bruit d'échantillonnage.
+  if (span <= MAX_SLOPE_WINDOW_M) {
+    return Math.max(0, slopeBetween(startM, endM))
+  }
+
   let max = 0
-  for (let index = 1; index < points.length; index++) {
-    const previous = points[index - 1]
-    const next = points[index]
-    if (!previous || !next || next.d <= previous.d) continue
-    const slope = ((next.ele - previous.ele) / (next.d - previous.d)) * 100
+  let cursor = 1
+  for (let start = 0; start < points.length - 1; start++) {
+    const from = points[start]
+    if (!from || from.d + MAX_SLOPE_WINDOW_M > endM) break
+    if (cursor <= start) cursor = start + 1
+    while (
+      cursor < points.length &&
+      (points[cursor]?.d ?? endM) - from.d < MAX_SLOPE_WINDOW_M
+    ) {
+      cursor++
+    }
+    const to = points[Math.min(cursor, points.length - 1)]
+    if (!to || to.d <= from.d) continue
+    const slope = ((to.ele - from.ele) / (to.d - from.d)) * 100
     if (slope > max) max = slope
   }
-  return max
+
+  // Dernière fenêtre calée sur la fin de la montée : la boucle précédente
+  // laisse de côté la queue plus courte que 50 m.
+  const tailSlope = slopeBetween(endM - MAX_SLOPE_WINDOW_M, endM)
+  if (tailSlope > max) max = tailSlope
+
+  return Math.max(0, max)
 }
 
 /** Altitude interpolée du profil à une distance donnée (m). */
