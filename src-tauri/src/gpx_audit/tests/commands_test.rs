@@ -236,10 +236,11 @@ fn test_apply_delete_rejects_nesting() {
         make_finding("ar-2", FindingKind::Ar, 8, 12),
     ];
 
-    // La plage [4..=11] englobe l'emprise du finding ar-2, resté pendant.
+    // La plage [4..=11] englobe l'emprise du finding ar-2, resté pendant. Son
+    // début (point 8 de la fixture) situe le refus au kilomètre.
     let err = apply_delete(points, findings, "ar-1", 4, 11, 100)
         .expect_err("une suppression imbriquée doit être refusée");
-    assert!(err.contains("ar-2"), "message inattendu : {err}");
+    assert!(err.contains("km 0,06"), "message inattendu : {err}");
 }
 
 #[test]

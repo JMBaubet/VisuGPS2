@@ -30,6 +30,7 @@ import {
   planAuditExit,
   type AuditExitAction,
 } from '../utils/auditExit'
+import { cumulativeDistances } from '../utils/altitudeProfile'
 import type { TraceMetadata } from './traces'
 
 // ─── Types primaires ──────────────────────────────────────────────────
@@ -401,6 +402,12 @@ export const useAuditStore = defineStore('audit', () => {
   const editorNextProfile = ref<EditProfile>('car')
   /** Message d'aide ou d'erreur de l'éditeur (affiché dans son panneau). */
   const editorMessage = ref<string | null>(null)
+  /** Fenêtre modale d'alerte de la vue Audit (refus bloquants). */
+  const alertOpen = ref(false)
+  /** Titre de l'alerte — contexte de l'action refusée. */
+  const alertTitle = ref('')
+  /** Message détaillé du refus. */
+  const alertMessage = ref('')
   const params = ref<AuditParams | null>(null)
   const selectedFindingId = ref<string | null>(null)
   const nextPointId = ref<number>(0)
@@ -926,6 +933,20 @@ export const useAuditStore = defineStore('audit', () => {
     editorMessage.value = message
   }
 
+  /** Ouvre la fenêtre modale d'alerte (refus bloquant de la vue Audit). */
+  function showAlert(title: string, message: string): void {
+    alertTitle.value = title
+    alertMessage.value = message
+    alertOpen.value = true
+  }
+
+  /** Titre de l'éditeur, repris en en-tête de ses alertes. */
+  function editorTitle(mode: EditorMode): string {
+    if (mode === 'start') return 'Déporter le Départ'
+    if (mode === 'end') return "Déporter l'Arrivée"
+    return 'Modifier la portion'
+  }
+
   /** Consigne affichée une fois l'ancre posée. */
   function anchorHint(mode: EditorMode): string {
     if (mode === 'start') {
@@ -955,7 +976,20 @@ export const useAuditStore = defineStore('audit', () => {
         return part !== undefined && part.e >= span[0] && part.s <= span[1]
       })
       if (!blocked) return false
-      editorMessage.value = `La portion recouvre « ${blocked.label} », encore à traiter.`
+      // L'identifiant et le libellé du finding ne sont pas parlants : l'alerte
+      // situe l'anomalie par son kilomètre de début, celui des cartes de liste.
+      const part = blocked.parts[0]
+      const meters =
+        part === undefined
+          ? undefined
+          : cumulativeDistances(working.value)[part.s]
+      const message =
+        meters === undefined
+          ? "Traitez d'abord une anomalie encore à traiter."
+          : `Traitez d'abord l'anomalie située au km ${(meters / 1000)
+              .toFixed(2)
+              .replace('.', ',')} (encore à traiter).`
+      showAlert(editorTitle(mode), message)
       return true
     }
 
@@ -984,8 +1018,10 @@ export const useAuditStore = defineStore('audit', () => {
       )
       if (firstIndex < 0) return
       if (index <= firstIndex) {
-        editorMessage.value =
-          'Le point de fin doit suivre le point de début sur la trace.'
+        showAlert(
+          editorTitle(mode),
+          'Le point de fin doit suivre le point de début sur la trace.',
+        )
         return
       }
       if (index - firstIndex > 1) {
@@ -1502,6 +1538,7 @@ export const useAuditStore = defineStore('audit', () => {
     isConsultation.value = false
     dirty.value = false
     archivedAt.value = null
+    alertOpen.value = false
     sessionHadArchive.value = false
     startedValidated.value = false
     archivePersisted.value = false
@@ -1560,6 +1597,9 @@ export const useAuditStore = defineStore('audit', () => {
     editorErrors,
     editorNextProfile,
     editorMessage,
+    alertOpen,
+    alertTitle,
+    alertMessage,
     params,
     selectedFindingId,
     nextPointId,
@@ -1604,6 +1644,7 @@ export const useAuditStore = defineStore('audit', () => {
     cancelEdit,
     setEditorProfile,
     setEditorMessage,
+    showAlert,
     editorAddAnchor,
     editorAddFree,
     editorRemoveLast,

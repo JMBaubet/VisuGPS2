@@ -140,6 +140,46 @@ pub fn nesting_guard(
     None
 }
 
+/// Distance cumulée 2D (Haversine) jusqu'à l'index donné, en kilomètres.
+///
+/// Même rayon et même formule que les profils et les cartes d'anomalie du
+/// front : le kilomètre annoncé dans le refus est celui que lit l'opérateur sur
+/// la carte (« Début : 17,63 km »).
+fn cumulative_km(points: &[AuditPoint], index: usize) -> Option<f64> {
+    if index >= points.len() {
+        return None;
+    }
+    let mut total = 0.0;
+    for pair in points[..=index].windows(2) {
+        total += crate::import_gpx::haversine(pair[0].lat, pair[0].lon, pair[1].lat, pair[1].lon);
+    }
+    Some(total / 1000.0)
+}
+
+/// Message du refus d'imbrication, situé sur la trace.
+///
+/// L'identifiant interne (« ar-1 ») n'est pas parlant pour l'opérateur : le
+/// message désigne l'anomalie bloquante par son kilomètre de début, celui des
+/// cartes de la liste.
+fn nested_refusal_message(
+    findings: &[Finding],
+    blocking_id: &str,
+    points: &[AuditPoint],
+) -> String {
+    let start = findings
+        .iter()
+        .find(|f| f.id == blocking_id)
+        .and_then(|f| f.parts.first())
+        .map(|part| part.s);
+    match start.and_then(|index| cumulative_km(points, index)) {
+        Some(km) => format!(
+            "Traitez d'abord l'anomalie située au km {} (ou marquez-la faux positif).",
+            format!("{:.2}", km).replace('.', ",")
+        ),
+        None => "Traitez d'abord une autre anomalie encore à traiter, imbriquée dans cette zone (ou marquez-la faux positif).".to_string(),
+    }
+}
+
 /// Absorption des faux positifs (CORRECTIONS §9.3).
 ///
 /// Retire de `findings` les findings `fp` (autres que `current_id`) dont
@@ -230,10 +270,7 @@ pub fn apply_delete(
     // Garde 2 — imbrication : aucun point d'une anomalie `pending` tierce n'est
     // détruit (invariant C2).
     if let Some(blocking) = nesting_guard(&findings, finding_id, ds, de) {
-        return Err(format!(
-            "Correction refusée : traitez d'abord « {} », imbriquée dans cette zone (ou marquez-la faux positif).",
-            blocking
-        ));
+        return Err(nested_refusal_message(&findings, &blocking, &points));
     }
 
     // Copies défensives des points supprimés (invariant C7) — `get` fait aussi
@@ -346,10 +383,7 @@ pub fn apply_route(
     // sont conservées, la garde ne porte donc que sur `[start+1..end−1]` (§6.2).
     // Ancres adjacentes (`start+1 > end−1`) : plage vide, la garde laisse passer.
     if let Some(blocking) = nesting_guard(&findings, finding_id, start + 1, end - 1) {
-        return Err(format!(
-            "Correction refusée : traitez d'abord « {} », imbriquée dans cette zone (ou marquez-la faux positif).",
-            blocking
-        ));
+        return Err(nested_refusal_message(&findings, &blocking, &points));
     }
 
     // Ancres exactes (§2.3) : bornes du tracé de rendu et support de la

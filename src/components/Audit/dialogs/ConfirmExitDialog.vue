@@ -22,31 +22,31 @@
 
       <v-card-text>
         <template v-if="isApply">
-          <p class="mb-2">
+          <p>
             Le fichier GPX sera réécrit à la sortie — l'original reste conservé
             en <code>.gpx.orig</code> — et la trace sera marquée auditée.
           </p>
-          <p class="mb-2">
+          <p class="mt-2">
             Les analyses (communes, altimétrie, tunnels, passages multiples)
             seront recalculées sur ce nouveau fichier.
           </p>
-          <p v-if="pct > 0" class="text-warning mb-0">
+          <p v-if="pct > 0" class="mt-2 text-warning">
             L'édition 3D en cours (<b>{{ pct }} %</b>) sera perdue : les
             keyframes des deux ratios seront supprimés.
           </p>
         </template>
 
         <template v-else>
-          <p class="mb-2">
+          <p>
             <b>{{ pendingCount ?? 0 }}</b> anomalie(s) restent à traiter : le
             fichier GPX ne sera pas réécrit.
           </p>
-          <p class="mb-2">
+          <p class="mt-2">
             En quittant, la trace repassera à auditer. L'édition 3D sera
             bloquée et les analyses (communes, altimétrie, tunnels) seront
             invalidées sur le GPX appliqué.
           </p>
-          <p class="mb-0">
+          <p class="mt-2">
             Le travail reste archivé : il sera restitué à la prochaine ouverture
             de la vue.
           </p>
@@ -54,7 +54,7 @@
       </v-card-text>
 
       <v-card-actions>
-        <v-btn variant="text" prepend-icon="mdi-arrow-left" @click="emit('cancel')">
+        <v-btn variant="text" @click="emit('cancel')">
           Rester
         </v-btn>
         <v-spacer />
@@ -62,7 +62,6 @@
           v-if="isApply"
           color="success"
           variant="flat"
-          prepend-icon="mdi-content-save-move"
           @click="emit('confirm')"
         >
           Appliquer et quitter
@@ -71,7 +70,6 @@
           v-else
           color="warning"
           variant="flat"
-          prepend-icon="mdi-logout"
           @click="emit('confirm')"
         >
           Quitter sans appliquer

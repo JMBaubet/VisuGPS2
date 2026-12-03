@@ -1,12 +1,15 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="480"
+    max-width="520"
     persistent
     @update:model-value="emit('update:modelValue', $event)"
   >
     <v-card>
-      <v-card-title>Appliquer les corrections ?</v-card-title>
+      <v-card-title class="d-flex align-center ga-2">
+        <v-icon icon="mdi-content-save-check" color="success" />
+        <span>Appliquer les corrections ?</span>
+      </v-card-title>
       <v-card-text>
         <p>
           Le GPX va être <b>réécrit</b> avec les corrections appliquées.
@@ -25,9 +28,9 @@
         </p>
       </v-card-text>
       <v-card-actions>
-        <v-spacer />
         <v-btn variant="text" @click="emit('cancel')">Annuler</v-btn>
-        <v-btn color="success" @click="emit('confirm')">
+        <v-spacer />
+        <v-btn color="success" variant="flat" @click="emit('confirm')">
           Appliquer
         </v-btn>
       </v-card-actions>

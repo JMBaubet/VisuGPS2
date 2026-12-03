@@ -1,7 +1,7 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="480"
+    max-width="520"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <v-card>
@@ -20,11 +20,11 @@
         </p>
       </v-card-text>
       <v-card-actions>
-        <v-btn variant="text" prepend-icon="mdi-clock-outline" @click="emit('later')">
+        <v-btn variant="text" @click="emit('later')">
           Plus tard
         </v-btn>
         <v-spacer />
-        <v-btn color="success" variant="flat" prepend-icon="mdi-lock-check" @click="emit('apply')">
+        <v-btn color="success" variant="flat" @click="emit('apply')">
           Appliquer
         </v-btn>
       </v-card-actions>

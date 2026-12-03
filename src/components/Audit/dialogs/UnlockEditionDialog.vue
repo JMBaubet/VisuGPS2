@@ -26,15 +26,11 @@
         </p>
       </v-card-text>
       <v-card-actions>
-        <v-btn variant="text" prepend-icon="mdi-close" @click="emit('cancel')">
+        <v-btn variant="text" @click="emit('cancel')">
           Fermer
         </v-btn>
         <v-spacer />
-        <v-btn
-          color="warning"
-          prepend-icon="mdi-lock-open-variant-outline"
-          @click="emit('confirm')"
-        >
+        <v-btn color="warning" variant="flat" @click="emit('confirm')">
           Déverrouiller
         </v-btn>
       </v-card-actions>

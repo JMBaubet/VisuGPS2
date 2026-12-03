@@ -349,7 +349,7 @@ async function deletePortion(): Promise<void> {
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Suppression refusée.'
-    auditStore.setEditorMessage(message)
+    auditStore.showAlert('Suppression refusée', message)
   } finally {
     applying.value = false
   }
@@ -372,7 +372,8 @@ async function finish(): Promise<void> {
     auditStore.working,
   )
   if (!payload) {
-    auditStore.setEditorMessage(
+    auditStore.showAlert(
+      'Modification impossible',
       'Chemin incomplet : posez au moins un point de passage.',
     )
     return
@@ -385,7 +386,7 @@ async function finish(): Promise<void> {
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Modification refusée.'
-    auditStore.setEditorMessage(message)
+    auditStore.showAlert('Modification refusée', message)
   } finally {
     applying.value = false
   }

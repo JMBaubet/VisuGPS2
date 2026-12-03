@@ -955,7 +955,12 @@ function onEditorMapClick(event: mapboxgl.MapMouseEvent): void {
 
 /** Échap annule la création en cours (touche globale à la carte). */
 function onEditorKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && auditStore.editorMode) {
+  // Une alerte ouverte est modale : Échap la ferme, pas l'éditeur.
+  if (
+    event.key === 'Escape' &&
+    auditStore.editorMode &&
+    !auditStore.alertOpen
+  ) {
     auditStore.cancelEdit()
   }
 }

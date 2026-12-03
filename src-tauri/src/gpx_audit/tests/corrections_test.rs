@@ -607,8 +607,10 @@ fn test_apply_delete_nesting_refused() {
         ar_finding("ar-2", &pts, 7, 12, 9, &[]),
     ];
     let err = apply_delete(pts, findings, "ar-1", 5, 7, 100).expect_err("imbrication refusée");
-    assert!(err.contains("ar-2"), "l'anomalie bloquante est nommée : {err}");
-    assert!(err.contains("refusée"), "message de refus attendu : {err}");
+    // L'anomalie bloquante est désignée par son kilomètre de début (ar-2 part
+    // du point 7 de la fixture) — l'identifiant interne n'est plus exposé.
+    assert!(err.contains("km 0,78"), "l'anomalie bloquante est située : {err}");
+    assert!(err.contains("Traitez d'abord"), "message de refus attendu : {err}");
 
     // Priorité des gardes : trace de 4 points où la suppression (0..=3)
     // dégénérerait *et* mord une anomalie pending -> c'est l'imbrication qui
@@ -620,7 +622,7 @@ fn test_apply_delete_nesting_refused() {
     ];
     let err2 = apply_delete(small, findings2, "ar-1", 0, 3, 100)
         .expect_err("imbrication prioritaire sur dégénérescence");
-    assert!(err2.contains("ar-2"), "message d'imbrication attendu : {err2}");
+    assert!(err2.contains("km 0,11"), "message d'imbrication attendu : {err2}");
     assert!(!err2.contains("dégénérée"), "la dégénérescence n'est pas évaluée : {err2}");
 }
 
@@ -851,7 +853,7 @@ fn nested_corrected_state() -> AuditState {
     // Une plage de RP morduant l'AR pending est refusée…
     let err = apply_delete(pts.clone(), findings.clone(), "rp-1", 5, 6, 100)
         .expect_err("plage morduant l'AR pending : refus attendu");
-    assert!(err.contains("ar-1"), "l'anomalie bloquante est l'AR : {err}");
+    assert!(err.contains("km 0,56"), "l'anomalie bloquante est l'AR : {err}");
 
     // …alors que la correction du cœur (hors emprise de l'AR) est acceptée.
     let state = apply_delete(pts, findings, "rp-1", 9, 11, 100).expect("suppression du cœur RP");
@@ -977,7 +979,7 @@ fn test_apply_route_nesting_refused() {
     ];
     let err = apply_route(pts, findings, "ar-1", 6, 8, make_coords(4), "driving-car", 100)
         .expect_err("imbrication refusée");
-    assert!(err.contains("ar-2"), "l'anomalie bloquante est nommée : {err}");
+    assert!(err.contains("km 0,78"), "l'anomalie bloquante est située : {err}");
 }
 
 /// §6.4 / §11 — ancres adjacentes : `inner` vide, les points routés s'insèrent

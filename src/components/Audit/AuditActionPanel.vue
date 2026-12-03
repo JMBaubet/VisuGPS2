@@ -19,7 +19,6 @@
  */
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useAuditStore, type Finding, type LatLon } from '../../stores/audit'
-import { useUiStore } from '../../stores/ui'
 import { useAppStore } from '../../stores/app'
 import { useAuditOrs, type OrsProfile } from '../../composables/useAuditOrs'
 import { AUDIT_COLORS } from './auditMapLayers'
@@ -40,7 +39,6 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const auditStore = useAuditStore()
-const ui = useUiStore()
 const appStore = useAppStore()
 const ors = useAuditOrs()
 
@@ -280,7 +278,10 @@ async function openDeleteSel(): Promise<void> {
   const f = props.finding
   if (f.status !== 'pending') return
   if (zoneEnd.value - zoneStart.value < 2) {
-    ui.showError('Emprise trop courte pour une suppression de points.')
+    auditStore.showAlert(
+      'Suppression impossible',
+      'Emprise trop courte pour une suppression de points.',
+    )
     return
   }
   cancelPending()
@@ -321,7 +322,7 @@ async function refreshPreview(): Promise<void> {
     }
   } catch (error) {
     const msg = typeof error === 'string' ? error : "Aperçu impossible."
-    ui.showError(msg)
+    auditStore.showAlert('Aperçu impossible', msg)
   }
 }
 
@@ -343,7 +344,7 @@ async function doDelete(): Promise<void> {
     emit('close')
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Suppression refusée.'
-    ui.showError(msg)
+    auditStore.showAlert('Suppression refusée', msg)
   }
 }
 
@@ -362,7 +363,7 @@ async function markFp(): Promise<void> {
     await auditStore.markFp(props.finding.id)
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Marquage impossible.'
-    ui.showError(msg)
+    auditStore.showAlert('Faux positif impossible', msg)
   }
 }
 
@@ -372,7 +373,7 @@ async function unmarkFp(): Promise<void> {
     currentView.value = 'route'
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Retrait impossible.'
-    ui.showError(msg)
+    auditStore.showAlert('Retrait impossible', msg)
   }
 }
 
@@ -384,7 +385,7 @@ async function undo(): Promise<void> {
     currentView.value = 'route'
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Annulation impossible.'
-    ui.showError(msg)
+    auditStore.showAlert('Annulation impossible', msg)
   }
 }
 
@@ -450,7 +451,7 @@ async function applyRoute(): Promise<void> {
   const profile: OrsProfile = preview.identical ? 'driving-car' : selectedProfile.value
   const route = routeOf(profile)
   if (!route) {
-    ui.showError('Ce tracé est indisponible.')
+    auditStore.showAlert('Routage indisponible', 'Ce tracé est indisponible.')
     return
   }
 
@@ -468,7 +469,7 @@ async function applyRoute(): Promise<void> {
     emit('close')
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Routage refusé.'
-    ui.showError(msg)
+    auditStore.showAlert('Routage refusé', msg)
   }
 }
 </script>

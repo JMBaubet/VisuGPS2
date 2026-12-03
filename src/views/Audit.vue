@@ -58,6 +58,7 @@ import ConfirmExitDialog from '../components/Audit/dialogs/ConfirmExitDialog.vue
 import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.vue'
 import UnlockEditionDialog from '../components/Audit/dialogs/UnlockEditionDialog.vue'
 import SaveProposalDialog from '../components/Audit/dialogs/SaveProposalDialog.vue'
+import AuditAlertDialog from '../components/Audit/dialogs/AuditAlertDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import { loadEditionRatio } from '../utils/editionProgress'
 
@@ -249,7 +250,7 @@ async function applyAndLeave(navigate: boolean): Promise<boolean> {
     if (navigate) router.push({ name: 'accueil' })
     return true
   } catch (error) {
-    ui.showError(exitErrorMessage(error))
+    auditStore.showAlert('Application impossible', exitErrorMessage(error))
     return false
   } finally {
     loading.value = false
@@ -276,7 +277,7 @@ async function revertAndLeave(): Promise<boolean> {
     router.push({ name: 'accueil' })
     return true
   } catch (error) {
-    ui.showError(exitErrorMessage(error))
+    auditStore.showAlert('Retour à auditer impossible', exitErrorMessage(error))
     return false
   } finally {
     loading.value = false
@@ -372,7 +373,7 @@ async function onRemoveEdit(editId: string) {
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Suppression impossible.'
-    ui.showError(message)
+    auditStore.showAlert('Suppression impossible', message)
   }
 }
 
@@ -384,7 +385,7 @@ async function onUndoEdit() {
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Annulation impossible.'
-    ui.showError(message)
+    auditStore.showAlert('Annulation impossible', message)
   }
 }
 
@@ -445,7 +446,7 @@ async function onApplyConfirmed() {
     await tracesStore.loadTraces()
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Échec de la validation.'
-    ui.showError(msg)
+    auditStore.showAlert('Application impossible', msg)
   }
 }
 
@@ -547,6 +548,12 @@ function onCompleteApply() {
         :treated-count="treatedCount"
         @later="onCompleteLater"
         @apply="onCompleteApply"
+      />
+
+      <AuditAlertDialog
+        v-model="auditStore.alertOpen"
+        :title="auditStore.alertTitle"
+        :message="auditStore.alertMessage"
       />
     </v-layout>
   </v-app>
