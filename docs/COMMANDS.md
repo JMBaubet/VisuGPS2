@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (98 commandes)
+## Catalogue (101 commandes)
 
 ### Application
 
@@ -163,6 +163,28 @@ payload v1.9 et n'est donc plus envoyé. Il reste toléré en lecture dans
 - `HERMES_FORBIDDEN` : action réservée à l'administrateur (401/403).
 - `HERMES_INVALID` : payload invalide (400/405/422) ou validation locale.
 - `HERMES_SERVER` : erreur interne ou réponse illisible (500).
+
+### Tailscale (`tailscale/commands.rs`)
+
+> Pilotage du client Tailscale local, dont dépend la joignabilité du serveur
+> `hermes`. Le frontend ne lance aucun processus : les commandes exécutent le
+> CLI en Rust (`status --json`, `up`, `down`). Chemins candidats macOS
+> (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`, Homebrew,
+> `/usr/local/bin`, puis `PATH`) et Windows
+> (`C:\Program Files\Tailscale\tailscale.exe`, puis `PATH`) ; le binaire du
+> bundle macOS reçoit `TAILSCALE_BE_CLI=1`. Les erreurs des actions sont
+> préfixées `TAILSCALE_NOT_INSTALLED`, `TAILSCALE_LOGIN_REQUIRED`,
+> `TAILSCALE_TIMEOUT` ou `TAILSCALE_FAILED`.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `tailscale_status` | `async () -> Result<TailscaleStatus, String>` | Sonde `tailscale status --json`. Ne rend jamais d'erreur : un CLI introuvable donne `installed = false`. `running` vaut vrai seulement si `BackendState == "Running"`. |
+| `tailscale_start` | `async () -> Result<TailscaleStatus, String>` | Lance `tailscale up` (30 s max) si l'état n'est pas `Running`, puis re-sonde. `TAILSCALE_LOGIN_REQUIRED` quand une authentification est nécessaire (`NeedsLogin`). |
+| `tailscale_stop` | `async () -> Result<TailscaleStatus, String>` | Lance `tailscale down` (15 s max), puis re-sonde. Idempotent si la machine est déjà déconnectée. |
+
+**Type IPC** : `TailscaleStatus` : `installed` (bool), `running` (bool),
+`backendState` (`Running`, `Stopped`, `NeedsLogin`, `NoState`…), `version`
+(chaîne ou `null`).
 
 ### Informations de circuit (`trace_info.rs`)
 

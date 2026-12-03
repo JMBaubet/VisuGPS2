@@ -1858,6 +1858,44 @@ step = 1
 unit = "s"
 icon = "mdi-lan-connect"
 
+[Hermes.Connexion.demarrageAutomatique]
+description = "Démarrage automatique de Tailscale"
+documentation = """
+Au lancement de l'application, VisuGPS2 vérifie que Tailscale est **connecté
+au tailnet** (`BackendState = Running` dans `tailscale status --json`).
+
+- **Activé** : si la connexion manque, Tailscale est démarré silencieusement
+  (`tailscale up`) ; un message rend compte du résultat.
+- **Désactivé** (défaut) : une fenêtre propose de le démarrer
+  (« Démarrer » / « Ignorer »).
+
+Si le CLI est introuvable, seul un avertissement est affiché : aucune
+fenêtre n'est ouverte. Si Tailscale réclame une authentification
+(`NeedsLogin`), l'application invite à ouvrir Tailscale et à se connecter.
+"""
+type = "bool"
+default = false
+icon = "mdi-play-network"
+
+[Hermes.Connexion.arretAutomatique]
+description = "Arrêt automatique de Tailscale"
+documentation = """
+À la sortie de l'application (bouton de fermeture de la barre), VisuGPS2
+vérifie si Tailscale est encore **connecté au tailnet**.
+
+- **Activé** : Tailscale est arrêté silencieusement (`tailscale down`) avant
+  la fermeture ; en cas d'échec, une fenêtre propose de quitter quand même.
+- **Désactivé** (défaut) : une fenêtre propose « Arrêter et quitter » /
+  « Quitter sans arrêter » / « Annuler ».
+
+L'arrêt est proposé même si Tailscale était déjà connecté avant le lancement
+de VisuGPS2. Un CLI introuvable ou un Tailscale déjà déconnecté laisse la
+sortie inchangée.
+"""
+type = "bool"
+default = false
+icon = "mdi-stop-network"
+
 [Hermes.Reveil.adresse]
 description = "Adresse de réveil WoL"
 documentation = """

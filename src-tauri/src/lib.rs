@@ -9,6 +9,7 @@ mod gpx_communes;
 mod gpx_altimetrie;
 mod gpx_tunnels;
 mod hermes;
+mod tailscale;
 mod osm;
 mod trace_info;
 
@@ -127,6 +128,9 @@ pub fn run() {
             hermes::commands::hermes_create_polygon,
             hermes::commands::hermes_update_polygon,
             hermes::commands::hermes_delete_polygon,
+            tailscale::commands::tailscale_status,
+            tailscale::commands::tailscale_start,
+            tailscale::commands::tailscale_stop,
             osm::commands::osm_support_overview,
             osm::commands::osm_region_catalog,
             osm::commands::osm_region_size,

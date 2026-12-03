@@ -1583,15 +1583,15 @@ mod tests {
             assert!(group.icon.is_some(), "groupe `{group_id}` sans icône");
         }
 
-        // 2. Douze paramètres `Hermes.*`, tous visibles.
+        // 2. Quatorze paramètres `Hermes.*`, tous visibles.
         let hermes_defs: Vec<_> = defs
             .iter()
             .filter(|d| d.path.starts_with("Hermes."))
             .collect();
         assert_eq!(
             hermes_defs.len(),
-            12,
-            "12 paramètres `Hermes.*` attendus : {:?}",
+            14,
+            "14 paramètres `Hermes.*` attendus : {:?}",
             hermes_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
 
@@ -1645,6 +1645,24 @@ mod tests {
         assert_eq!(keep_alive.default.as_i64(), Some(30));
         assert_eq!(keep_alive.min, Some(0.0), "0 doit désactiver le keep-alive");
         assert_eq!(keep_alive.max, Some(300.0));
+
+        let demarrage = hermes_defs
+            .iter()
+            .find(|d| d.path == "Hermes.Connexion.demarrageAutomatique")
+            .expect("paramètre `Hermes.Connexion.demarrageAutomatique` déclaré");
+        assert_eq!(demarrage.setting_type, "bool");
+        assert_eq!(demarrage.default.as_bool(), Some(false));
+        assert_eq!(demarrage.min, None);
+        assert_eq!(demarrage.max, None);
+
+        let arret = hermes_defs
+            .iter()
+            .find(|d| d.path == "Hermes.Connexion.arretAutomatique")
+            .expect("paramètre `Hermes.Connexion.arretAutomatique` déclaré");
+        assert_eq!(arret.setting_type, "bool");
+        assert_eq!(arret.default.as_bool(), Some(false));
+        assert_eq!(arret.min, None);
+        assert_eq!(arret.max, None);
 
         let adresse = hermes_defs
             .iter()
