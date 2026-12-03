@@ -111,27 +111,28 @@
       <v-spacer></v-spacer>
       <div class="d-flex align-center">
         <!--
-          Anomalies de la source : icône mdi-map-marker-path affichée sur
-          la seconde rangée.
+          Anomalies / source : icône mdi-map-marker-path affichée sur la
+          seconde rangée, pour **toute trace propre**.
            - **jamais rendue quand `needsAudit` est vrai** : dans ce cas
              l'icône figure déjà sur la première rangée (bouton Éditer en
              mode audit), la redondance est évitée ;
-           - **rendue seulement quand un audit est archivé**
-             (`hasAuditArchive`) : sans archive, la vue `/audit` n'aurait rien
-             à restituer. Principe général : un bouton est affiché et actif,
-             ou absent — plus d'état grisé désactivé ;
-           - visible **au survol uniquement**.
+           - **verte** quand un audit appliqué est archivé
+             (`hasAuditArchive`) : la vue `/audit` restitue les anomalies et
+             leurs corrections ;
+           - **bleue** sans archive : la trace est propre, la vue `/audit`
+             charge sa source pour les déports et les portions ;
+           - visible **au survol uniquement**, quelle que soit la couleur.
         -->
         <v-btn
-          v-if="!needsAudit && hasAuditArchive"
+          v-if="!needsAudit"
           class="action-btn"
           :class="{ 'action-btn--hidden': !isHovering }"
           icon="mdi-map-marker-path"
-          color="green"
+          :color="auditSourceColor"
           variant="text"
           density="comfortable"
           size="small"
-          title="Voir les anomalies de la source"
+          :title="auditSourceTitle"
           @click="voirAnomaliesSource"
         />
         <!--
@@ -606,11 +607,12 @@
  * et actif**, ou **absent** — plus d'état grisé désactivé. Les deux exceptions
  * sont des explications au clic, pas des boutons inertes.
  *
- * L'icône mdi-map-marker-path (seconde rangée) matérialise la consultation
- * des anomalies de la source : elle n'est rendue que lorsque `needsAudit` est
- * faux (sinon l'icône figure déjà sur la première rangée) **et** qu'un audit
- * est archivé (`hasAuditArchive`). Sans archive, la vue `/audit` n'aurait rien
- * à restituer : le bouton est absent. Elle mène à `/audit`.
+ * L'icône mdi-map-marker-path (seconde rangée) matérialise l'entrée dans la vue
+ * `/audit` pour toute trace propre (`needsAudit` faux ; sinon l'icône figure déjà
+ * sur la première rangée, via le bouton Éditer) : **verte** quand un audit est
+ * archivé (`hasAuditArchive`) — consultation des anomalies et de leurs
+ * corrections —, **bleue** sans archive — modification de la source (déports,
+ * portion), sans anomalie à restituer. Visible au survol uniquement.
  *
  * L'icône mdi-repeat (seconde rangée) matérialise la barrière des passages
  * multiples : **blanche** et accompagnée du message bleu « Aucun passage
@@ -855,12 +857,28 @@ const pencilTitle = computed(() => {
 })
 
 /**
- * `true` si un audit archivé est disponible pour cette trace : c'est la
- * condition pour que la consultation des anomalies de la source ait du
- * contenu à restituer. Sinon l'icône `mdi-map-marker-path` de la seconde
- * rangée est absente.
+ * `true` si un audit archivé est disponible pour cette trace : la vue `/audit`
+ * restitue alors les anomalies et les corrections appliquées. Sinon la trace est
+ * propre sans archive, et l'icône de la seconde rangée ouvre la modification de
+ * la source.
  */
 const hasAuditArchive = computed(() => !!props.trace.audit_archived)
+
+/**
+ * Couleur de l'icône `mdi-map-marker-path` de la seconde rangée :
+ * **verte** quand un audit est archivé (consultation), **bleue** quand la trace
+ * est propre sans archive (modification de la source).
+ */
+const auditSourceColor = computed(() =>
+  hasAuditArchive.value ? 'green' : 'blue',
+)
+
+/** Info-bulle de l'icône : consulter les anomalies, ou modifier la source. */
+const auditSourceTitle = computed(() =>
+  hasAuditArchive.value
+    ? 'Voir les anomalies de la source'
+    : 'Modifier la source',
+)
 
 // --- Icône Passages multiples (seconde rangée) ---
 
@@ -1327,11 +1345,12 @@ function editerCircuit() {
 }
 
 /**
- * Ouvre la consultation des anomalies de la source.
+ * Ouvre la vue d'audit de la trace.
  *
- * Cible de l'icône mdi-map-marker-path de la seconde rangée, rendue seulement
- * pour une trace « clean » (une trace à auditer voit l'icône sur la première
- * rangée, via le bouton Éditer).
+ * Cible de l'icône mdi-map-marker-path de la seconde rangée, rendue pour toute
+ * trace « clean » (une trace à auditer voit l'icône sur la première rangée, via
+ * le bouton Éditer) : consultation des anomalies quand un audit est archivé,
+ * modification de la source sinon.
  */
 function voirAnomaliesSource() {
   router.push({ name: 'audit', query: { traceId: props.trace.id } })

@@ -183,7 +183,15 @@ onMounted(async () => {
     }
     sessionReady.value = true
   } catch (error) {
-    const msg = typeof error === 'string' ? error : "Erreur d'audit."
+    // Une erreur Rust arrive en chaîne ; une exception JavaScript (par exemple
+    // un appel indisponible) doit livrer son message plutôt que le générique.
+    const msg =
+      typeof error === 'string'
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Erreur d'audit."
+    console.error("[audit] Ouverture de la vue impossible :", error)
     ui.showError(msg)
     router.replace({ name: 'accueil' })
   } finally {
