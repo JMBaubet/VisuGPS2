@@ -10,8 +10,9 @@
 //! Tauri et reste donc testable directement (Livrable 4 §6).
 
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
+use tokio::sync::RwLock;
 use tauri::Manager;
 
 use crate::import_gpx::{
@@ -38,15 +39,15 @@ use super::types::{
 /// défaut du livrable 6. Ne **panique jamais** (`try_state`) : l'import
 /// s'appuie dessus, une défaillance du système de paramètres ne doit pas
 /// bloquer l'import.
-pub fn read_audit_params(app: &tauri::AppHandle) -> AuditParams {
-    let state = match app.try_state::<Arc<RwLock<SettingsState>>>() {
-        Some(s) => s,
-        None => return default_audit_params(),
+///
+/// Le verrou est celui de l'état géré (`tokio::sync::RwLock`) : un
+/// `std::sync::RwLock` ferait échouer `try_state` et ignorerait les surcharges.
+pub async fn read_audit_params(app: &tauri::AppHandle) -> AuditParams {
+    let Some(state) = app.try_state::<Arc<RwLock<SettingsState>>>() else {
+        return default_audit_params();
     };
-    let guard = match state.read() {
-        Ok(g) => g,
-        Err(_) => return default_audit_params(),
-    };
+    let state = state.inner().clone();
+    let guard = state.read().await;
     audit_params_from_settings(&guard.default_toml, &guard.user_overrides)
 }
 
@@ -103,15 +104,12 @@ pub fn audit_params_from_settings(
 /// Lit `Audit.Application.nom` (nom d'application de l'export GPX). Repli sur
 /// chaîne vide : `export::rewrite_gpx` applique alors son propre défaut
 /// (`VérificationGPX`), y compris si le paramètre n'existe pas encore.
-fn read_app_name(app: &tauri::AppHandle) -> String {
-    let state = match app.try_state::<Arc<RwLock<SettingsState>>>() {
-        Some(s) => s,
-        None => return String::new(),
+async fn read_app_name(app: &tauri::AppHandle) -> String {
+    let Some(state) = app.try_state::<Arc<RwLock<SettingsState>>>() else {
+        return String::new();
     };
-    let guard = match state.read() {
-        Ok(g) => g,
-        Err(_) => return String::new(),
-    };
+    let state = state.inner().clone();
+    let guard = state.read().await;
     let value = get_toml_value_by_path(&guard.user_overrides, "Audit.Application.nom")
         .or_else(|| get_toml_value_by_path(&guard.default_toml, "Audit.Application.nom"));
     match value {
@@ -434,8 +432,9 @@ pub async fn audit_validate(
     findings: Vec<Finding>,
 ) -> Result<serde_json::Value, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let app_name = read_app_name(&app);
-    let multiride_params = crate::gpx_multiride::commands::read_multiride_params(&app);
+    let app_name = read_app_name(&app).await;
+    let multiride_params =
+        crate::gpx_multiride::commands::read_multiride_params(&app).await;
 
     let updated = validate_impl(
         &mode_dir,
@@ -450,12 +449,14 @@ pub async fn audit_validate(
     //          déjà appliqué, une défaillance de l'analyse ne le remet pas en
     //          cause. Le fichier périmé est supprimé par `generate_status`.
     let gpx_path = get_trace_gpx_path(&mode_dir, &trace_id, &updated.filename);
+    let altimetrie_params =
+        crate::gpx_altimetrie::commands::read_params(&app).await;
     crate::gpx_altimetrie::commands::generate_status(
         &mode_dir,
         &trace_id,
         &gpx_path,
         &updated.filename,
-        crate::gpx_altimetrie::commands::read_params(&app),
+        altimetrie_params,
     );
 
     println!(

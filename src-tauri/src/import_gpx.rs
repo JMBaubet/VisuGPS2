@@ -1040,11 +1040,9 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
     //       dans une commande async laisserait l'appelant (le frontend) bloqué
     //       sans réponse — l'import resterait muet après la sélection du
     //       fichier. En cas de défaillance, on replie sur « needs_review »
-    //       (une trace non auditée doit l'être).
-    let audit_params = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::gpx_audit::commands::read_audit_params(&app)
-    }))
-    .unwrap_or_else(|_| crate::gpx_audit::commands::default_audit_params());
+    //       (une trace non auditée doit l'être). La lecture des paramètres est
+    //       asynchrone et sans panic (verrou tokio, repli sur les défauts).
+    let audit_params = crate::gpx_audit::commands::read_audit_params(&app).await;
     // Le résultat complet est conservé : il servira à écrire l'archive
     // `audit.json` d'une trace « à auditer » sans rejouer l'analyse.
     let audit_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1129,12 +1127,14 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
     //       Best-effort : une défaillance laisse le statut vide, donc permissif,
     //       et n'empêche jamais l'import.
     let multiride = if audit_status == "clean" {
+        let multiride_params =
+            crate::gpx_multiride::commands::read_multiride_params(&app).await;
         crate::gpx_multiride::commands::detect_status(
             &mode_dir,
             &id,
             &stored_filename,
             &dest_path,
-            crate::gpx_multiride::commands::read_multiride_params(&app),
+            multiride_params,
         )
     } else {
         None
@@ -1145,12 +1145,14 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
     //          l'import ; la vue relancera la détection à l'ouverture si le
     //          fichier manque.
     if audit_status == "clean" {
+        let altimetrie_params =
+            crate::gpx_altimetrie::commands::read_params(&app).await;
         crate::gpx_altimetrie::commands::generate_status(
             &mode_dir,
             &id,
             &dest_path,
             &stored_filename,
-            crate::gpx_altimetrie::commands::read_params(&app),
+            altimetrie_params,
         );
     }
 

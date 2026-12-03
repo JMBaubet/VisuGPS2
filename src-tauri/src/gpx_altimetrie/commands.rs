@@ -549,6 +549,6 @@ pub async fn altimetrie_save(
 ///
 /// Réexport utilitaire : l'import et la validation d'audit n'ont pas à connaître
 /// le module `params`.
-pub fn read_params(app: &tauri::AppHandle) -> AltimetrieParams {
-    read_altimetrie_params(app)
+pub async fn read_params(app: &tauri::AppHandle) -> AltimetrieParams {
+    read_altimetrie_params(app).await
 }

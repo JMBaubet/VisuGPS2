@@ -11,9 +11,10 @@
 //! `gpx_audit::commands` et `gpx_multiride::commands`.
 
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::RwLock;
 use tauri::Manager;
 
 use crate::hermes::client::{validate_id, HermesClient};
@@ -44,15 +45,15 @@ pub fn default_communes_params() -> CommuneParams {
 /// Lit les paramètres `Communes.Detection.*` (surcharge utilisateur prioritaire,
 /// puis valeur par défaut, puis repli). Ne **panique jamais** (`try_state`) :
 /// une défaillance du système de paramètres ne doit pas empêcher une détection.
-pub fn read_communes_params(app: &tauri::AppHandle) -> CommuneParams {
-    let state = match app.try_state::<Arc<RwLock<SettingsState>>>() {
-        Some(s) => s,
-        None => return default_communes_params(),
+///
+/// Le verrou est celui de l'état géré (`tokio::sync::RwLock`) : un
+/// `std::sync::RwLock` ferait échouer `try_state` et ignorerait les surcharges.
+pub async fn read_communes_params(app: &tauri::AppHandle) -> CommuneParams {
+    let Some(state) = app.try_state::<Arc<RwLock<SettingsState>>>() else {
+        return default_communes_params();
     };
-    let guard = match state.read() {
-        Ok(g) => g,
-        Err(_) => return default_communes_params(),
-    };
+    let state = state.inner().clone();
+    let guard = state.read().await;
     communes_params_from_settings(&guard.default_toml, &guard.user_overrides)
 }
 
@@ -139,7 +140,7 @@ pub async fn communes_detect(
     osm: String,
 ) -> Result<Vec<CommunePassage>, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let params = read_communes_params(&app);
+    let params = read_communes_params(&app).await;
     detect_impl(&mode_dir, &trace_id, &osm, &params)
 }
 
@@ -264,7 +265,7 @@ pub async fn communes_detect_hermes(
     trace_id: String,
 ) -> Result<CommuneDetection, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let params = read_communes_params(&app);
+    let params = read_communes_params(&app).await;
     let points = load_trace_coordinates(&mode_dir, &trace_id)?;
     let trace_km = trace_length_km(&points);
     let reference_hash = trace_hash(&mode_dir, &trace_id);

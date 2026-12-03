@@ -4,8 +4,9 @@
 //! (`read_altimetrie_params`) qui ne panique jamais, et une fonction pure
 //! (`altimetrie_params_from_settings`) directement testable.
 
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
+use tokio::sync::RwLock;
 use tauri::Manager;
 
 use crate::settings::{get_toml_value_by_path, SettingsState};
@@ -14,18 +15,18 @@ use super::types::AltimetrieParams;
 
 /// Lit les paramètres du pipeline (`Altimetrie.*`) avec repli sur les défauts.
 ///
-/// Ne panique jamais (`try_state`) : l'import et la validation d'audit
-/// s'appuient dessus, une défaillance du système de paramètres ne doit pas les
-/// bloquer.
-pub fn read_altimetrie_params(app: &tauri::AppHandle) -> AltimetrieParams {
-    let state = match app.try_state::<Arc<RwLock<SettingsState>>>() {
-        Some(s) => s,
-        None => return default_altimetrie_params(),
+/// Le verrou est celui de l'état géré par l'application (`tokio::sync::RwLock`).
+/// Utiliser `std::sync::RwLock` ferait échouer `try_state` et retomberait
+/// silencieusement sur les défauts, en ignorant toutes les surcharges.
+/// Ne panique jamais : l'import et la validation d'audit s'appuient dessus, une
+/// défaillance du système de paramètres ne doit pas les bloquer.
+pub async fn read_altimetrie_params(app: &tauri::AppHandle) -> AltimetrieParams {
+    let Some(state) = app.try_state::<Arc<RwLock<SettingsState>>>() else {
+        return default_altimetrie_params();
     };
-    let guard = match state.read() {
-        Ok(g) => g,
-        Err(_) => return default_altimetrie_params(),
-    };
+    // Cloner l'Arc évite de garder l'emprunt de `State` pendant l'await.
+    let state = state.inner().clone();
+    let guard = state.read().await;
     altimetrie_params_from_settings(&guard.default_toml, &guard.user_overrides)
 }
 

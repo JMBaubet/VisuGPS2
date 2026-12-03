@@ -27,8 +27,9 @@
 //! ouvre la vue.
 
 use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
+use tokio::sync::RwLock;
 use tauri::Manager;
 
 use crate::gpx_audit::export::iso_now;
@@ -51,16 +52,15 @@ use super::types::{MultirideArchive, MultirideDetectionResult, MultirideParams};
 ///
 /// Ne **panique jamais** (`try_state`) : les chaînes automatiques (import,
 /// validation d'audit) s'appuient dessus, une défaillance du système de
-/// paramètres ne doit pas les bloquer.
-pub fn read_multiride_params(app: &tauri::AppHandle) -> MultirideParams {
-    let state = match app.try_state::<Arc<RwLock<SettingsState>>>() {
-        Some(s) => s,
-        None => return default_multiride_params(),
+/// paramètres ne doit pas les bloquer. Le verrou est celui de l'état géré
+/// (`tokio::sync::RwLock`) : un `std::sync::RwLock` ferait échouer `try_state`
+/// et ignorerait les surcharges.
+pub async fn read_multiride_params(app: &tauri::AppHandle) -> MultirideParams {
+    let Some(state) = app.try_state::<Arc<RwLock<SettingsState>>>() else {
+        return default_multiride_params();
     };
-    let guard = match state.read() {
-        Ok(g) => g,
-        Err(_) => return default_multiride_params(),
-    };
+    let state = state.inner().clone();
+    let guard = state.read().await;
     multiride_params_from_settings(&guard.default_toml, &guard.user_overrides)
 }
 

@@ -89,7 +89,7 @@ fn load_tunnel_file(mode_dir: &Path, trace_id: &str) -> Option<TunnelFile> {
 /// l'état reste cohérent (GPX d'origine, rien de validé).
 ///
 /// Best-effort : un échec est journalisé et ne bloque pas la détection.
-fn discard_elevation_smoothing(
+async fn discard_elevation_smoothing(
     app: &tauri::AppHandle,
     mode_dir: &Path,
     trace_id: &str,
@@ -154,12 +154,14 @@ fn discard_elevation_smoothing(
     }
 
     if changed {
+        let altimetrie_params =
+            crate::gpx_altimetrie::commands::read_params(app).await;
         crate::gpx_altimetrie::commands::generate_status(
             mode_dir,
             trace_id,
             &gpx_path,
             &filename,
-            crate::gpx_altimetrie::commands::read_params(app),
+            altimetrie_params,
         );
         println!(
             "[tunnels] {} : lissage d'altitude rétabli avant la détection.",
@@ -547,7 +549,7 @@ pub async fn tunnels_prepare(
     let mode_dir = get_mode_dir(&app)?;
     // Une détection remplace la description : le lissage d'altitude est défait
     // avant, comme les fusions et les tunnels manuels.
-    discard_elevation_smoothing(&app, &mode_dir, &trace_id);
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id).await;
     let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id)?;
     let (params, support) = read_config(&app).await;
     let Some(folder) = support.pbf_directory.as_deref().map(PathBuf::from) else {
@@ -693,7 +695,7 @@ pub async fn tunnels_detect(
     let mode_dir = get_mode_dir(&app)?;
     // Une détection remplace la description : le lissage d'altitude est défait
     // avant, comme les fusions et les tunnels manuels.
-    discard_elevation_smoothing(&app, &mode_dir, &trace_id);
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id).await;
     let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id)?;
     let (params, support) = read_config(&app).await;
     let Some(folder) = support.pbf_directory.as_deref().map(PathBuf::from) else {
@@ -804,7 +806,7 @@ pub async fn tunnels_detect_hermes(
 
     // Une détection remplace la description : le lissage d'altitude est défait
     // avant, comme les fusions et les tunnels manuels.
-    discard_elevation_smoothing(&app, &mode_dir, &trace_id);
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id).await;
 
     let points = load_trace_coordinates(&mode_dir, &trace_id)?;
     let reference_hash = trace_hash(&mode_dir, &trace_id);
@@ -958,12 +960,14 @@ pub async fn tunnels_save(
     if wrote_gpx {
         // L'analyse altimétrique est recalculée depuis le GPX corrigé : les
         // montées sont une nouvelle proposition, la validation est reposée.
+        let altimetrie_params =
+            crate::gpx_altimetrie::commands::read_params(&app).await;
         crate::gpx_altimetrie::commands::generate_status(
             &mode_dir,
             &trace_id,
             &gpx_path,
             &filename,
-            crate::gpx_altimetrie::commands::read_params(&app),
+            altimetrie_params,
         );
     }
 
