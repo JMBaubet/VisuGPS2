@@ -4,7 +4,7 @@
 //! `hermes`. Ce module permet de vérifier la connexion au lancement, de la
 //! rétablir (`tailscale up`) et de la couper à la sortie (`tailscale down`),
 //! silencieusement ou après confirmation selon les paramètres
-//! `Hermes.Connexion.demarrageAutomatique` / `arretAutomatique`.
+//! `Hermes.Tailscale.demarrageAutomatique` / `arretAutomatique`.
 //!
 //! Découpage :
 //! - `types` — contrat IPC `TailscaleStatus` et codes d'erreur ;

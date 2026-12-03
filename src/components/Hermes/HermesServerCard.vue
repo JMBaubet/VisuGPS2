@@ -28,6 +28,39 @@
     </v-card-title>
 
     <v-card-text class="pt-1 pb-3">
+      <div class="d-flex align-center ga-2 mb-2">
+        <span class="text-caption text-medium-emphasis">Tailscale</span>
+        <v-chip
+          :color="tailscaleStore.stateColor"
+          :prepend-icon="
+            tailscaleStore.running
+              ? 'mdi-server-network'
+              : 'mdi-server-network-off'
+          "
+          variant="tonal"
+          size="small"
+        >
+          {{ tailscaleStore.stateLabel }}
+        </v-chip>
+        <v-spacer />
+        <v-btn
+          v-if="tailscaleStore.installed"
+          size="x-small"
+          variant="tonal"
+          :color="tailscaleStore.running ? 'error' : 'success'"
+          :prepend-icon="
+            tailscaleStore.running
+              ? 'mdi-server-network-off'
+              : 'mdi-server-network'
+          "
+          :loading="tailscaleStore.busy"
+          :disabled="tailscaleStore.busy"
+          @click="toggleTailscale"
+        >
+          {{ tailscaleStore.running ? 'Arrêter' : 'Démarrer' }}
+        </v-btn>
+      </div>
+
       <template v-if="hermesStore.activeDataset">
         <v-list density="compact" nav class="hermes-served">
           <HermesDatasetRow
@@ -147,9 +180,14 @@
  * La sélection se fait depuis la liste ; « Arrêter le service » et « Démarrer
  * le service » agissent sur l'instance sans perdre la sélection
  * (`POST /instances/{id}/stop|start`).
+ *
+ * La ligne **Tailscale** (au-dessus du jeu de données) rend l'état du réseau
+ * privé et permet de le démarrer ou de l'arrêter manuellement, quel que soit
+ * le réglage des paramètres automatiques.
  */
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useHermesStore, type HermesDataset } from '../../stores/hermes'
+import { useTailscaleStore } from '../../stores/tailscale'
 import { useUiStore } from '../../stores/ui'
 import { datasetDisplayName, parseHermesError } from '../../utils/hermes'
 import HermesDatasetRow from './HermesDatasetRow.vue'
@@ -159,6 +197,7 @@ const emit = defineEmits<{
 }>()
 
 const hermesStore = useHermesStore()
+const tailscaleStore = useTailscaleStore()
 const ui = useUiStore()
 
 const serving = computed(() => hermesStore.serving)
@@ -302,6 +341,19 @@ async function wake(): Promise<void> {
     ui.showWarning("Le serveur hermes n'a pas répondu dans le délai imparti.")
   }
 }
+
+async function toggleTailscale(): Promise<void> {
+  if (tailscaleStore.running) {
+    await tailscaleStore.stop()
+  } else {
+    await tailscaleStore.start()
+  }
+}
+
+onMounted(() => {
+  // L'état a pu changer hors de l'application : la carte le relit à l'ouverture.
+  void tailscaleStore.refresh()
+})
 </script>
 
 <style scoped>

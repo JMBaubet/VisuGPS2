@@ -1563,13 +1563,18 @@ mod tests {
         flatten_settings(&table, "", &mut defs);
         let meta = extract_meta(&table);
 
-        // 1. La vue `/hermes` est déclarée, avec ses trois groupes et leurs
+        // 1. La vue `/hermes` est déclarée, avec ses quatre groupes et leurs
         //    métadonnées d'affichage.
         let hermes = meta.views.get("hermes").expect("vue `hermes` déclarée");
         assert_eq!(hermes.label, "Hermes");
         assert_eq!(hermes.icon, "mdi-server-network");
-        assert_eq!(hermes.groups.len(), 3);
-        for group_id in ["Hermes.Connexion", "Hermes.Reveil", "Hermes.Limites"] {
+        assert_eq!(hermes.groups.len(), 4);
+        for group_id in [
+            "Hermes.Connexion",
+            "Hermes.Tailscale",
+            "Hermes.Reveil",
+            "Hermes.Limites",
+        ] {
             assert!(
                 hermes.groups.contains(&group_id.to_string()),
                 "groupe `{group_id}` absent de la vue hermes : {:?}",
@@ -1648,8 +1653,8 @@ mod tests {
 
         let demarrage = hermes_defs
             .iter()
-            .find(|d| d.path == "Hermes.Connexion.demarrageAutomatique")
-            .expect("paramètre `Hermes.Connexion.demarrageAutomatique` déclaré");
+            .find(|d| d.path == "Hermes.Tailscale.demarrageAutomatique")
+            .expect("paramètre `Hermes.Tailscale.demarrageAutomatique` déclaré");
         assert_eq!(demarrage.setting_type, "bool");
         assert_eq!(demarrage.default.as_bool(), Some(false));
         assert_eq!(demarrage.min, None);
@@ -1657,8 +1662,8 @@ mod tests {
 
         let arret = hermes_defs
             .iter()
-            .find(|d| d.path == "Hermes.Connexion.arretAutomatique")
-            .expect("paramètre `Hermes.Connexion.arretAutomatique` déclaré");
+            .find(|d| d.path == "Hermes.Tailscale.arretAutomatique")
+            .expect("paramètre `Hermes.Tailscale.arretAutomatique` déclaré");
         assert_eq!(arret.setting_type, "bool");
         assert_eq!(arret.default.as_bool(), Some(false));
         assert_eq!(arret.min, None);

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
 import { ref } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useAppStore } from '../../stores/app'
+import { useTailscaleStore } from '../../stores/tailscale'
 import ModeExecutionBtnToggle from '../ModeExecutionBtnToggle.vue'
 import HermesStatusChip from './HermesStatusChip.vue'
 import OsmStatusButton from './OsmStatusButton.vue'
 
 const appStore = useAppStore()
+const tailscaleStore = useTailscaleStore()
 
 const props = defineProps<{
   theme: string
@@ -25,13 +26,20 @@ function changeMode() {
   emit('update:theme', props.theme === 'light' ? 'dark' : 'light')
 }
 
-function askQuit() {
-  showQuitDialog.value = true
+/**
+ * Prépare la sortie : si Tailscale doit être arrêté, la modale d'arrêt
+ * s'ouvre à la place de la confirmation générique de quitter.
+ */
+async function askQuit() {
+  const needsConfirmation = await tailscaleStore.guardExit()
+  if (needsConfirmation) {
+    showQuitDialog.value = true
+  }
 }
 
 async function confirmQuit() {
   showQuitDialog.value = false
-  await invoke('exit_app')
+  await tailscaleStore.finishExit()
 }
 
 // Écouter l'événement de fermeture de screenBis (mode multi-fenêtres)

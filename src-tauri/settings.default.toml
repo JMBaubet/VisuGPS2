@@ -88,6 +88,7 @@ label = "Hermes"
 icon = "mdi-server-network"
 groups = [
   "Hermes.Connexion",
+  "Hermes.Tailscale",
   "Hermes.Reveil",
   "Hermes.Limites",
 ]
@@ -120,6 +121,10 @@ icon = "mdi-calendar-clock"
 
 [_meta.groups."Hermes.Connexion"]
 label = "Hermes — Connexion"
+icon = "mdi-server-network"
+
+[_meta.groups."Hermes.Tailscale"]
+label = "Hermes — Tailscale"
 icon = "mdi-server-network"
 
 [_meta.groups."Hermes.Reveil"]
@@ -1858,7 +1863,7 @@ step = 1
 unit = "s"
 icon = "mdi-lan-connect"
 
-[Hermes.Connexion.demarrageAutomatique]
+[Hermes.Tailscale.demarrageAutomatique]
 description = "Démarrage automatique de Tailscale"
 documentation = """
 Au lancement de l'application, VisuGPS2 vérifie que Tailscale est **connecté
@@ -1875,9 +1880,9 @@ fenêtre n'est ouverte. Si Tailscale réclame une authentification
 """
 type = "bool"
 default = false
-icon = "mdi-play-network"
+icon = "mdi-server-network"
 
-[Hermes.Connexion.arretAutomatique]
+[Hermes.Tailscale.arretAutomatique]
 description = "Arrêt automatique de Tailscale"
 documentation = """
 À la sortie de l'application (bouton de fermeture de la barre), VisuGPS2
@@ -1894,7 +1899,7 @@ sortie inchangée.
 """
 type = "bool"
 default = false
-icon = "mdi-stop-network"
+icon = "mdi-server-network-off"
 
 [Hermes.Reveil.adresse]
 description = "Adresse de réveil WoL"

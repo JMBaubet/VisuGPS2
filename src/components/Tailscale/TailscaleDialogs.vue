@@ -2,7 +2,7 @@
   <v-dialog v-model="store.startPromptOpen" max-width="480" persistent>
     <v-card>
       <v-card-title class="d-flex align-center text-h6">
-        <v-icon icon="mdi-lan-disconnect" color="orange" class="mr-2" />
+        <v-icon icon="mdi-server-network-off" color="orange" class="mr-2" />
         Tailscale n'est pas connecté
       </v-card-title>
       <v-card-text>
@@ -26,22 +26,23 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="store.stopPromptOpen" max-width="520" persistent>
+  <v-dialog v-model="store.stopPromptOpen" max-width="640" persistent>
     <v-card>
       <v-card-title class="d-flex align-center text-h6">
-        <v-icon icon="mdi-lan-connect" color="green" class="mr-2" />
+        <v-icon icon="mdi-server-network" color="green" class="mr-2" />
         Quitter VisuGPS2
       </v-card-title>
       <v-card-text>
         Tailscale est connecté. Voulez-vous l'arrêter avant de quitter
         l'application ?
       </v-card-text>
-      <v-card-actions>
+      <v-card-actions class="flex-wrap">
         <v-spacer />
         <v-btn variant="text" :disabled="store.busy" @click="store.cancelExit()">
           Annuler
         </v-btn>
         <v-btn
+          color="warning"
           variant="text"
           :disabled="store.busy"
           @click="store.exitWithoutStopping()"
@@ -49,7 +50,7 @@
           Quitter sans arrêter
         </v-btn>
         <v-btn
-          color="primary"
+          color="error"
           variant="flat"
           :loading="store.busy"
           @click="store.confirmStopAndExit()"
@@ -63,7 +64,7 @@
   <v-dialog v-model="store.exitErrorOpen" max-width="520" persistent>
     <v-card>
       <v-card-title class="d-flex align-center text-h6">
-        <v-icon icon="mdi-alert-circle-outline" color="red" class="mr-2" />
+        <v-icon icon="mdi-server-network-off" color="red" class="mr-2" />
         Arrêt de Tailscale impossible
       </v-card-title>
       <v-card-text>

@@ -61,7 +61,7 @@ onMounted(async () => {
   // Moniteur de santé global : ping API permanent, ping système en secours.
   // Les popups d'alerte (service ou serveur) sont rendues dans la vue Hermes.
   // Les paramètres sont chargés avant la vérification Tailscale, qui lit
-  // `Hermes.Connexion.demarrageAutomatique`.
+  // `Hermes.Tailscale.demarrageAutomatique`.
   await settingsStore.loadSettings()
   hermesStore.startHealthMonitor()
   void tailscaleStore.checkAtStartup()

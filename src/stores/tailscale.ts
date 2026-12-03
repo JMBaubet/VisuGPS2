@@ -5,10 +5,10 @@
  * `hermes`. Ce store concentre l'orchestration réactive :
  *
  * - vérification de la connexion au lancement (`checkAtStartup`) et proposition
- *   ou démarrage silencieux selon `Hermes.Connexion.demarrageAutomatique` ;
+ *   ou démarrage silencieux selon `Hermes.Tailscale.demarrageAutomatique` ;
  * - contrôle manuel (`start` / `stop`) depuis la carte « Serveur hermes » ;
  * - sortie de l'application (`guardExit` puis `finishExit`) avec arrêt
- *   silencieux ou proposé selon `Hermes.Connexion.arretAutomatique`.
+ *   silencieux ou proposé selon `Hermes.Tailscale.arretAutomatique`.
  *
  * Aucun processus n'est lancé ici : les commandes Rust `tailscale_*` exécutent
  * le CLI. « Connecté » signifie `BackendState = Running` (connecté au tailnet).
@@ -29,8 +29,8 @@ export interface TailscaleStatus {
   version: string | null
 }
 
-const STARTUP_PARAM = 'Hermes.Connexion.demarrageAutomatique'
-const EXIT_PARAM = 'Hermes.Connexion.arretAutomatique'
+const STARTUP_PARAM = 'Hermes.Tailscale.demarrageAutomatique'
+const EXIT_PARAM = 'Hermes.Tailscale.arretAutomatique'
 
 export const useTailscaleStore = defineStore('tailscale', () => {
   const settingsStore = useSettingsStore()
