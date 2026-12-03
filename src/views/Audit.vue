@@ -26,6 +26,14 @@
  *   chargée depuis le GPX, sans anomalie, et l'éditeur de trace (déports,
  *   portion) est seul disponible. Même verrou que la consultation.
  *
+ * **Sortie cohérente** : le garde de route applique la décision du store
+ * (`exitAction`). Le GPX est réécrit automatiquement dès qu'un travail est
+ * applicable (cas 2 et 4) ; un dialogue n'avertit que si des keyframes
+ * d'édition 3D seraient perdus. Des anomalies non traitées sur une trace déjà
+ * validée ouvrent une confirmation de **retour à auditer** (communes,
+ * altimétrie et tunnels invalidés, keyframes conservés). Une session propre sans
+ * travail laisse la trace d'origine et supprime son archive de travail.
+ *
  * Sous-étape 4.1 : squelette (toolbar, liste, dialogues). La carte et le panneau
  * d'action sont intégrés aux sous-étapes 4.2 et 4.3.
  */
@@ -66,6 +74,10 @@ const dialogExitOpen = ref(false)
 const dialogApplyOpen = ref(false)
 const dialogUnlockOpen = ref(false)
 const dialogCompleteOpen = ref(false)
+/** Nature de la sortie confirmée par le dialogue (`apply` ou `revert`). */
+const exitMode = ref<'apply' | 'revert'>('apply')
+/** `true` une fois la sortie décidée : le garde de route ne rejoue pas. */
+const leaving = ref(false)
 /** Taux de segments verrouillés dans l'édition 3D de la trace (0..1). */
 const editionRatio = ref(0)
 /** `true` une fois la session chargée : les propositions de sauvegarde armées. */
@@ -199,23 +211,132 @@ onMounted(async () => {
   }
 })
 
-onBeforeRouteLeave(() => {
-  // Consultation : rien à perdre ni à créer, on sort sans message.
-  if (auditStore.isConsultation) {
+/** Statut courant du registre : `clean` (déjà validée) ou non. */
+function traceIsClean(): boolean {
+  return (
+    tracesStore.traces.find((t) => t.id === traceId.value)?.audit_status ===
+    'clean'
+  )
+}
+
+/** Message d'une erreur de sortie (une erreur Rust arrive en chaîne). */
+function exitErrorMessage(error: unknown): string {
+  if (typeof error === 'string') return error
+  if (error instanceof Error) return error.message
+  return "Sortie de l'audit impossible."
+}
+
+/**
+ * Écrit le GPX puis quitte la vue.
+ *
+ * Appelée automatiquement par le garde de route (cas 2 et 4 : rien ne doit
+ * rester en arrière), ou depuis le dialogue quand une édition 3D serait perdue.
+ * L'échec laisse la vue ouverte : un GPX non écrit ne peut pas être quitté en
+ * silence.
+ *
+ * @param navigate `true` pour pousser la navigation après succès (dialogue)
+ */
+async function applyAndLeave(navigate: boolean): Promise<boolean> {
+  if (loading.value) return false
+  try {
+    loading.value = true
+    await auditStore.validateAndRewrite()
+    editionRatio.value = 0
+    await tracesStore.loadTraces()
+    ui.showSuccess('GPX écrit — la trace est auditée.')
+    leaving.value = true
     auditStore.reset()
+    if (navigate) router.push({ name: 'accueil' })
     return true
-  }
-  // Décision 9 : avertissement si un travail est en cours, sans boucle infinie
-  // (une fois la sortie confirmée, le dialogue est refermé). Le message diffère
-  // selon que des anomalies restent à traiter ou que le GPX n'a pas été créé.
-  // Un audit appliqué rouvert sous le seuil d'édition 3D, ou déverrouillé sans
-  // modification, sort sans message (`hasUnappliedWork` reste faux).
-  if (auditStore.hasUnappliedWork && !dialogExitOpen.value) {
-    dialogExitOpen.value = true
+  } catch (error) {
+    ui.showError(exitErrorMessage(error))
     return false
+  } finally {
+    loading.value = false
   }
-  auditStore.reset()
-  return true
+}
+
+/**
+ * Repasse la trace à auditer, invalide les analyses aval puis quitte.
+ *
+ * Réservée au cas 3 : des anomalies restent à traiter sur une trace déjà
+ * validée. L'archive, les keyframes et les passages multiples sont conservés.
+ */
+async function revertAndLeave(): Promise<boolean> {
+  if (loading.value) return false
+  try {
+    loading.value = true
+    await auditStore.revertToReview()
+    await tracesStore.loadTraces()
+    ui.showInfo(
+      'Trace repassée à auditer — communes, altimétrie et tunnels invalidés.',
+    )
+    leaving.value = true
+    auditStore.reset()
+    router.push({ name: 'accueil' })
+    return true
+  } catch (error) {
+    ui.showError(exitErrorMessage(error))
+    return false
+  } finally {
+    loading.value = false
+  }
+}
+
+/**
+ * Sortie cohérente de la vue.
+ *
+ * Décision déléguée au store (`exitAction`) : consultation, anomalies non
+ * traitées, GPX à réécrire, archive fantôme, ou rien. L'écriture du GPX et les
+ * réconciliations d'archive sont **automatiques** ; le dialogue n'apparaît que
+ * pour annoncer la perte des keyframes (cas 2/4) ou confirmer l'invalidation
+ * des analyses (cas 3).
+ */
+onBeforeRouteLeave(async () => {
+  if (leaving.value) return true
+
+  const action = auditStore.exitAction(traceIsClean())
+
+  switch (action) {
+    case 'discard':
+      try {
+        await auditStore.discardSessionArchive()
+      } catch (error) {
+        console.warn('[audit] archive de travail non supprimée :', error)
+        ui.showWarning(
+          "L'archive de travail n'a pas pu être supprimée ; elle sera restituée à la réouverture.",
+        )
+      }
+      auditStore.reset()
+      return true
+
+    case 'restore-validated':
+      try {
+        await auditStore.markArchiveValidated()
+      } catch (error) {
+        console.warn('[audit] archive non restaurée comme validée :', error)
+      }
+      auditStore.reset()
+      return true
+
+    case 'apply':
+      // Une édition 3D serait perdue : l'avertissement précède l'écriture.
+      if (editionRatio.value > 0) {
+        exitMode.value = 'apply'
+        dialogExitOpen.value = true
+        return false
+      }
+      return await applyAndLeave(false)
+
+    case 'revert':
+      exitMode.value = 'revert'
+      dialogExitOpen.value = true
+      return false
+
+    default:
+      auditStore.reset()
+      return true
+  }
 })
 
 function onFindingSelected(findingId: string) {
@@ -294,24 +415,20 @@ function onBackClicked() {
   router.push({ name: 'accueil' })
 }
 
-function onExitConfirmed() {
-  dialogExitOpen.value = false
-  auditStore.reset()
-  router.push({ name: 'accueil' })
-}
-
-function onApplyClicked() {
-  if (!auditStore.canApply) return
-  dialogApplyOpen.value = true
-}
-
 /**
- * Depuis le dialogue de sortie : créer le GPX au lieu de quitter sans lui.
- * Le dialogue se referme et la confirmation d'application prend le relais.
+ * Confirmation du dialogue de sortie.
+ *
+ * `revert` (cas 3) : la trace repasse à auditer et les analyses aval sont
+ * invalidées. `apply` : le GPX est réécrit — le dialogue n'a été ouvert que
+ * parce que des keyframes seront perdus.
  */
-function onExitApply() {
+async function onExitConfirmed() {
   dialogExitOpen.value = false
-  onApplyClicked()
+  if (exitMode.value === 'revert') {
+    await revertAndLeave()
+    return
+  }
+  await applyAndLeave(true)
 }
 
 async function onApplyConfirmed() {
@@ -404,11 +521,11 @@ function onCompleteApply() {
 
       <ConfirmExitDialog
         v-model="dialogExitOpen"
+        :mode="exitMode"
         :pending-count="auditStore.pendingCount"
-        :treated-count="treatedCount"
+        :edition-ratio="editionRatio"
         @confirm="onExitConfirmed"
         @cancel="dialogExitOpen = false"
-        @apply="onExitApply"
       />
 
       <ConfirmApplyDialog

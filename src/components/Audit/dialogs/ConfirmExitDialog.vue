@@ -1,65 +1,80 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="480"
+    max-width="520"
     persistent
     @update:model-value="emit('update:modelValue', $event)"
   >
     <v-card>
       <v-card-title class="d-flex align-center ga-2">
-        <v-icon icon="mdi-alert" color="warning" />
+        <v-icon
+          :icon="isApply ? 'mdi-content-save-check' : 'mdi-alert'"
+          :color="isApply ? 'success' : 'warning'"
+        />
         <span>
           {{
-            pendingCount > 0
-              ? 'Anomalies en cours de traitement'
-              : 'Fichier GPX corrigé non créé'
+            isApply
+              ? 'Écrire le GPX avant de quitter ?'
+              : 'Anomalies non traitées'
           }}
         </span>
       </v-card-title>
+
       <v-card-text>
-        <p class="mb-2">
-          Vos modifications sont archivées.</p>
-          <p><i>Elles seront restituées à la
-          prochaine ouverture de la vue.
-        </i></p>
-        <p v-if="pendingCount > 0">
-          <b>{{ pendingCount }}</b> anomalie(s) restent à traiter : le fichier
-          GPX ne pourra pas être créé tant qu'elles n'auront pas toutes été
-          corrigées ou marquées faux positif.
-        </p>
-        
+        <template v-if="isApply">
+          <p class="mb-2">
+            Le fichier GPX sera réécrit à la sortie — l'original reste conservé
+            en <code>.gpx.orig</code> — et la trace sera marquée auditée.
+          </p>
+          <p class="mb-2">
+            Les analyses (communes, altimétrie, tunnels, passages multiples)
+            seront recalculées sur ce nouveau fichier.
+          </p>
+          <p v-if="pct > 0" class="text-warning mb-0">
+            L'édition 3D en cours (<b>{{ pct }} %</b>) sera perdue : les
+            keyframes des deux ratios seront supprimés.
+          </p>
+        </template>
+
         <template v-else>
-          <p class="mb-1">
-            Les <b>{{ treatedCount }}</b> anomalie(s) détectées ont toutes été
-            traitées.
+          <p class="mb-2">
+            <b>{{ pendingCount ?? 0 }}</b> anomalie(s) restent à traiter : le
+            fichier GPX ne sera pas réécrit.
           </p>
-          <p class="text-warning mb-1">
-            Cependant, le fichier GPX corrigé n'a pas été créé :
+          <p class="mb-2">
+            En quittant, la trace repassera à auditer. L'édition 3D sera
+            bloquée et les analyses (communes, altimétrie, tunnels) seront
+            invalidées sur le GPX appliqué.
           </p>
-          <p class="ml-4 mb-1">- Cliquez sur « Sauvegarder » pour le créer</p>
+          <p class="mb-0">
+            Le travail reste archivé : il sera restitué à la prochaine ouverture
+            de la vue.
+          </p>
         </template>
       </v-card-text>
+
       <v-card-actions>
-        <v-btn variant="text" prepend-icon="mdi-close" @click="emit('cancel')">
-          Fermer
+        <v-btn variant="text" prepend-icon="mdi-arrow-left" @click="emit('cancel')">
+          Rester
         </v-btn>
         <v-spacer />
         <v-btn
-          variant="text"
-          color="info"
-          prepend-icon="mdi-check-circle"
-          @click="emit('confirm')"
-        >
-          Quitter
-        </v-btn>
-        <v-btn
-          v-if="pendingCount === 0"
+          v-if="isApply"
           color="success"
           variant="flat"
-          prepend-icon="mdi-lock-check"
-          @click="emit('apply')"
+          prepend-icon="mdi-content-save-move"
+          @click="emit('confirm')"
         >
-          Sauvegarder
+          Appliquer et quitter
+        </v-btn>
+        <v-btn
+          v-else
+          color="warning"
+          variant="flat"
+          prepend-icon="mdi-logout"
+          @click="emit('confirm')"
+        >
+          Quitter sans appliquer
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -68,31 +83,41 @@
 
 <script setup lang="ts">
 /**
- * Confirmation avant de quitter la vue Audit avec un travail en cours.
+ * Confirmation de sortie de la vue Audit.
  *
- * Le composant est purement présentationnel : la décision de l'ouvrir
- * appartient à `Audit.vue` (`onBeforeRouteLeave`), qui ne l'ouvre jamais en
- * consultation. Deux messages selon l'état du travail :
- * - des anomalies restent à traiter → le fichier GPX ne peut pas être créé ;
- * - toutes sont traitées mais le GPX n'a pas été créé (bouton « Appliquer »
- *   oublié).
+ * Deux modes, décidés par `Audit.vue` :
+ * - `apply` : du travail est applicable. L'écriture du GPX est **automatique**
+ *   à la sortie ; le dialogue n'apparaît que pour annoncer la perte des
+ *   keyframes d'édition 3D (il n'est donc jamais ouvert sans édition en cours) ;
+ * - `revert` : des anomalies restent à traiter sur une trace déjà validée. La
+ *   sortie repasse la trace à auditer et invalide les analyses calculées sur le
+ *   GPX appliqué — action destructive, d'où la confirmation.
  *
- * Dans les deux cas le travail est **archivé** au fil des traitements : quitter
- * ne perd rien.
+ * Le travail est archivé au fil des gestes : quitter ne perd rien.
  */
-defineProps<{
+import { computed } from 'vue'
+
+const props = defineProps<{
   modelValue: boolean
-  /** Anomalies restant à traiter. */
-  pendingCount: number
-  /** Anomalies traitées (corrigées ou marquées faux positif). */
-  treatedCount: number
+  /** Nature de la sortie confirmée. */
+  mode: 'apply' | 'revert'
+  /** Anomalies restant à traiter (mode `revert`). */
+  pendingCount?: number
+  /** Taux de segments verrouillés (0..1), pour l'avertissement 3D. */
+  editionRatio?: number
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   confirm: []
   cancel: []
-  /** Créer le GPX (toutes les anomalies étant traitées). */
-  apply: []
 }>()
+
+const isApply = computed(() => props.mode === 'apply')
+
+/** Pourcentage d'édition 3D réalisé, arrondi et borné. */
+const pct = computed(() => {
+  const ratio = props.editionRatio ?? 0
+  return Math.round(Math.min(1, Math.max(0, ratio)) * 100)
+})
 </script>
