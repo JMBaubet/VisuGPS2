@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::gpx_communes::commands::{
-    build_detection_request, commit_detection, commit_hermes_detection, default_communes_params,
-    detect_impl, reset_impl,
+    build_detection_request, commit_detection, commit_hermes_detection,
+    commit_hermes_detection_variant, default_communes_params, detect_impl, reset_impl,
+    reset_impl_variant,
 };
-use crate::gpx_communes::file::{file_path, load_file};
+use crate::gpx_communes::file::{file_path, file_path_variant, load_file};
 use crate::hermes::types::HermesCommunesDetectResponse;
 use crate::import_gpx::{
-    get_traces_path, load_registry, save_registry, Point3D, TraceMetadata, TraceStats,
+    get_traces_path, load_registry, save_registry, update_registry, AlternativeMeta, Point3D,
+    TraceMetadata, TraceStats,
 };
 
 // ─── Aides de test ────────────────────────────────────────────────────
@@ -486,4 +488,83 @@ fn detection_request_transmits_the_local_settings() {
     assert_eq!(out["params"]["adminLevel"], "6");
     assert_eq!(out["params"]["minSegmentKm"], 0.02);
     assert!(out["params"].get("gapMaxM").is_none());
+}
+
+#[test]
+fn hermes_detection_variant_writes_the_alternative_file_and_meta() {
+    let trace_id = "t-hermes-alt";
+    let mode = setup("hermes_alt", trace_id);
+    update_registry(&get_traces_path(&mode), |registry| {
+        registry[0].alternative = Some(AlternativeMeta {
+            gpx_hash: Some("sha256:alt".to_string()),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .expect("méta alternative");
+
+    let response = hermes_response(trace_id, "ds-alt");
+    let detection = commit_hermes_detection_variant(
+        &mode,
+        trace_id,
+        &response,
+        false,
+        Some("sha256:alt"),
+        0.0,
+        5.4,
+        Some("alternative"),
+    )
+    .expect("commit alternatif");
+
+    assert_eq!(detection.status, "complete");
+    assert!(file_path_variant(&mode, trace_id, Some("alternative")).exists());
+    assert!(
+        !file_path(&mode, trace_id).exists(),
+        "aucun fichier principal ne doit être créé"
+    );
+    assert_eq!(
+        crate::gpx_communes::file::load_file_variant(&mode, trace_id, Some("alternative")),
+        Some(detection.passages.clone())
+    );
+
+    let entry = load_registry(&get_traces_path(&mode))[0].clone();
+    assert!(!entry.communes_completed, "drapeau principal intact");
+    assert_eq!(
+        entry.communes_status.as_deref(),
+        Some("none"),
+        "statut principal intact"
+    );
+    let meta = entry.alternative.as_ref().expect("méta alternative");
+    assert_eq!(meta.communes_status.as_deref(), Some("complete"));
+
+    let _ = fs::remove_dir_all(&mode);
+}
+
+#[test]
+fn reset_variant_removes_only_the_alternative_description() {
+    let trace_id = "t-reset-alt";
+    let mode = setup("reset_alt", trace_id);
+    update_registry(&get_traces_path(&mode), |registry| {
+        registry[0].alternative = Some(AlternativeMeta::default());
+        Ok(())
+    })
+    .expect("méta alternative");
+    crate::gpx_communes::file::save_file_variant(&mode, trace_id, &[], Some("alternative"))
+        .expect("fichier alternatif");
+    crate::gpx_communes::file::save_file(&mode, trace_id, &[]).expect("fichier principal");
+
+    reset_impl_variant(&mode, trace_id, Some("alternative")).expect("réinitialisation alt");
+
+    assert!(!file_path_variant(&mode, trace_id, Some("alternative")).exists());
+    assert!(
+        file_path(&mode, trace_id).exists(),
+        "la description principale est conservée"
+    );
+    let entry = load_registry(&get_traces_path(&mode))[0].clone();
+    assert!(!entry.communes_completed);
+    assert_eq!(entry.communes_status.as_deref(), Some("none"));
+    let meta = entry.alternative.as_ref().expect("méta alternative");
+    assert_eq!(meta.communes_status.as_deref(), Some("none"));
+
+    let _ = fs::remove_dir_all(&mode);
 }

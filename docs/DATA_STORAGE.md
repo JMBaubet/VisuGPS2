@@ -283,6 +283,12 @@ de la méta, puis régénère l'altimétrie alternative. Les keyframes alternati
 sont **conservés** (les coordonnées ne changent pas), comme pour une validation
 de tunnels sur la principale.
 
+`alternative/communes.json` est produit par `communes_detect_hermes` en
+variante : le serveur reçoit les points du **GeoJSON alternatif**, le lissage
+client (`Communes.Detection.minKeepKm`) et la couverture partielle s'appliquent
+à la longueur de la trace alternative, et le statut est écrit dans
+`communesStatus` de la méta — jamais dans les champs de la principale.
+
 
 
 ### `traces/{trace_id}/audit.json` — Archive d'audit

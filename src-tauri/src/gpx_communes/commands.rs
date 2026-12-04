@@ -23,7 +23,8 @@ use crate::hermes::types::{
     HermesDataset, HermesPolygon, HermesRegion, HermesServingStatus,
 };
 use crate::import_gpx::{
-    get_mode_dir, get_traces_path, load_trace_coordinates, trace_hash, update_registry,
+    get_mode_dir, get_traces_path, load_trace_coordinates, load_trace_coordinates_variant,
+    trace_hash, update_registry, validate_variant, variant_gpx_hash,
 };
 use crate::settings::{get_toml_value_by_path, SettingsState};
 
@@ -228,19 +229,64 @@ pub(crate) fn commit_detection(
     reference_hash: Option<&str>,
     partial: bool,
 ) -> Result<bool, String> {
+    commit_detection_variant(
+        mode_dir,
+        trace_id,
+        passages,
+        reference_hash,
+        partial,
+        None,
+    )
+}
+
+/// Variante du commit : la principale met à jour `communesStatus`/
+/// `communesCompleted`, l'alternative sa méta `AlternativeMeta`.
+pub(crate) fn commit_detection_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    passages: &[CommunePassage],
+    reference_hash: Option<&str>,
+    partial: bool,
+    variant: Option<&str>,
+) -> Result<bool, String> {
+    validate_variant(variant)?;
     update_registry(&get_traces_path(mode_dir), |registry| {
         let entry = registry
             .iter_mut()
             .find(|t| t.id == trace_id)
             .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
 
-        if reference_hash != Some(entry.hash.as_str()) {
+        let hash_matches = {
+            match variant {
+                None => reference_hash == Some(entry.hash.as_str()),
+                Some(_) => match entry
+                    .alternative
+                    .as_ref()
+                    .and_then(|meta| meta.gpx_hash.as_deref())
+                {
+                    Some(current) => reference_hash == Some(current),
+                    None => true,
+                },
+            }
+        };
+        if !hash_matches {
             return Ok(true);
         }
 
-        file::save_file(mode_dir, trace_id, passages)?;
-        entry.communes_completed = !partial;
-        entry.communes_status = Some(if partial { "partial" } else { "complete" }.to_string());
+        file::save_file_variant(mode_dir, trace_id, passages, variant)?;
+        let status = if partial { "partial" } else { "complete" };
+        match variant {
+            None => {
+                entry.communes_completed = !partial;
+                entry.communes_status = Some(status.to_string());
+            }
+            Some(_) => {
+                let meta = entry
+                    .alternative
+                    .get_or_insert_with(Default::default);
+                meta.communes_status = Some(status.to_string());
+            }
+        }
         Ok(false)
     })
 }
@@ -263,12 +309,15 @@ pub(crate) fn commit_detection(
 pub async fn communes_detect_hermes(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<CommuneDetection, String> {
     let mode_dir = get_mode_dir(&app)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
     let params = read_communes_params(&app).await;
-    let points = load_trace_coordinates(&mode_dir, &trace_id)?;
+    let points = load_trace_coordinates_variant(&mode_dir, &trace_id, variant)?;
     let trace_km = trace_length_km(&points);
-    let reference_hash = trace_hash(&mode_dir, &trace_id);
+    let reference_hash = Some(variant_gpx_hash(&mode_dir, &trace_id, variant)?);
 
     let config = crate::hermes::config::read_config(&app).await;
     let client = HermesClient::new(&config)?;
@@ -309,15 +358,27 @@ pub async fn communes_detect_hermes(
         );
     }
 
-    let detection = commit_hermes_detection(
-        &mode_dir,
-        &trace_id,
-        &response,
-        outside,
-        reference_hash.as_deref(),
-        params.min_keep_km,
-        trace_km,
-    )?;
+    let detection = match variant {
+        None => commit_hermes_detection(
+            &mode_dir,
+            &trace_id,
+            &response,
+            outside,
+            reference_hash.as_deref(),
+            params.min_keep_km,
+            trace_km,
+        )?,
+        Some(_) => commit_hermes_detection_variant(
+            &mode_dir,
+            &trace_id,
+            &response,
+            outside,
+            reference_hash.as_deref(),
+            params.min_keep_km,
+            trace_km,
+            variant,
+        )?,
+    };
 
     println!(
         "[communes] {} : {} passage(s) via hermes (dataset {}).",
@@ -343,6 +404,30 @@ pub fn commit_hermes_detection(
     min_keep_km: f64,
     trace_length_km: f64,
 ) -> Result<CommuneDetection, String> {
+    commit_hermes_detection_variant(
+        mode_dir,
+        trace_id,
+        response,
+        outside_coverage,
+        reference_hash,
+        min_keep_km,
+        trace_length_km,
+        None,
+    )
+}
+
+/// Variante du commit hermes pour la source demandée.
+pub fn commit_hermes_detection_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    response: &HermesCommunesDetectResponse,
+    outside_coverage: bool,
+    reference_hash: Option<&str>,
+    min_keep_km: f64,
+    trace_length_km: f64,
+    variant: Option<&str>,
+) -> Result<CommuneDetection, String> {
+    validate_variant(variant)?;
     let converted = passages_from_hermes(&response.passages);
     // Le serveur rend la segmentation brute : les oscillations de la trace sur
     // une frontière y figurent telles quelles. On leur applique la règle
@@ -374,7 +459,7 @@ pub fn commit_hermes_detection(
     // détection, elle, enregistre le vide : il n'y a rien à protéger.
     if outside_coverage
         && passages.is_empty()
-        && file::file_path(mode_dir, trace_id).exists()
+        && file::file_path_variant(mode_dir, trace_id, variant).exists()
     {
         return Err(format!(
             "Trace hors de la couverture du dataset « {} » : la description existante est conservée. Sélectionnez un dataset qui couvre la trace, puis relancez le recalcul.",
@@ -382,7 +467,14 @@ pub fn commit_hermes_detection(
         ));
     }
 
-    if commit_detection(mode_dir, trace_id, &passages, reference_hash, partial)? {
+    if commit_detection_variant(
+        mode_dir,
+        trace_id,
+        &passages,
+        reference_hash,
+        partial,
+        variant,
+    )? {
         return Err(ABANDONED.to_string());
     }
     Ok(CommuneDetection {
@@ -500,9 +592,12 @@ pub(crate) async fn outside_coverage(
 pub async fn communes_load(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<Option<Vec<CommunePassage>>, String> {
     let mode_dir = get_mode_dir(&app)?;
-    Ok(file::load_file(&mode_dir, &trace_id))
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    Ok(file::load_file_variant(&mode_dir, &trace_id, variant))
 }
 
 /// Supprime la description des communes d'une trace et repose son drapeau à
@@ -512,27 +607,56 @@ pub async fn communes_load(
 /// debug : la trace redevient « à détecter », elle sera reprise au prochain
 /// lancement ou au clic sur la carte du circuit.
 #[tauri::command]
-pub async fn communes_reset(app: tauri::AppHandle, trace_id: String) -> Result<(), String> {
+pub async fn communes_reset(
+    app: tauri::AppHandle,
+    trace_id: String,
+    variant: Option<String>,
+) -> Result<(), String> {
     let mode_dir = get_mode_dir(&app)?;
-    reset_impl(&mode_dir, &trace_id)
+    let variant = variant.as_deref();
+    match variant {
+        None => reset_impl(&mode_dir, &trace_id),
+        Some(_) => reset_impl_variant(&mode_dir, &trace_id, variant),
+    }
 }
 
-/// Implémentation testable de `communes_reset`.
+/// Implémentation testable de `communes_reset` pour la trace principale.
 ///
 /// Tout se joue sous le verrou du registre : une trace inconnue ne change rien
 /// (rien n'est supprimé), sinon la description est supprimée et le drapeau
 /// reposé dans la même section critique — l'ordre inverse laisserait une trace
 /// « détectée » sans description.
 pub fn reset_impl(mode_dir: &Path, trace_id: &str) -> Result<(), String> {
+    reset_impl_variant(mode_dir, trace_id, None)
+}
+
+/// Variante de `reset_impl` : la principale repose `communesStatus`/
+/// `communesCompleted`, l'alternative sa méta.
+pub fn reset_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<(), String> {
+    validate_variant(variant)?;
     update_registry(&get_traces_path(mode_dir), |registry| {
         let entry = registry
             .iter_mut()
             .find(|t| t.id == trace_id)
             .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
 
-        file::remove_file(mode_dir, trace_id);
-        entry.communes_completed = false;
-        entry.communes_status = Some("none".to_string());
+        file::remove_file_variant(mode_dir, trace_id, variant);
+        match variant {
+            None => {
+                entry.communes_completed = false;
+                entry.communes_status = Some("none".to_string());
+            }
+            Some(_) => {
+                let meta = entry
+                    .alternative
+                    .get_or_insert_with(Default::default);
+                meta.communes_status = Some("none".to_string());
+            }
+        }
         Ok(())
     })?;
 
