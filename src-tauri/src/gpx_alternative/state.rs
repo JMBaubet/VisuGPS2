@@ -45,9 +45,16 @@ pub(crate) fn alt_gpx_path(mode_dir: &Path, trace_id: &str) -> PathBuf {
 /// principale.
 pub(crate) fn load_state(mode_dir: &Path, trace_id: &str) -> Option<AlternativeState> {
     let content = std::fs::read_to_string(state_path(mode_dir, trace_id)).ok()?;
-    let state: AlternativeState = serde_json::from_str(&content).ok()?;
+    let mut state: AlternativeState = serde_json::from_str(&content).ok()?;
     if state.version != STATE_VERSION || state.trace_id != trace_id {
         return None;
+    }
+    // Un état qui se déclare publié sans GPX n'a plus de trace alternative
+    // publiable : les champs de publication sont ignorés jusqu'à la prochaine
+    // publication (l'état éditable, lui, est conservé).
+    if state.published_at.is_some() && !alt_gpx_path(mode_dir, trace_id).exists() {
+        state.published_at = None;
+        state.published_state_hash = None;
     }
     Some(state)
 }
@@ -147,7 +154,7 @@ fn view_of(state: AlternativeState) -> Result<AlternativeStateView, String> {
 ///
 /// Créer ou modifier une alternative exige une trace principale auditée : une
 /// alternative dérivée d'une trace à auditer n'aurait pas de base stable.
-fn clean_trace(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, String> {
+pub(crate) fn clean_trace(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, String> {
     let registry = load_registry(&get_traces_path(mode_dir));
     let trace = registry
         .into_iter()
@@ -277,6 +284,24 @@ pub(crate) fn save(
     view_of(state)
 }
 
+/// Marque l'état comme publié : date et empreinte du GPX publié.
+///
+/// Appelé par la publication après l'écriture réussie du GPX et du GeoJSON :
+/// `needs_publish` retombe alors à `false` tant que l'état n'est pas modifié.
+pub(crate) fn mark_published(
+    mode_dir: &Path,
+    trace_id: &str,
+    published_at: &str,
+    published_state_hash: &str,
+) -> Result<AlternativeState, String> {
+    let mut state = load_state(mode_dir, trace_id)
+        .ok_or_else(|| "Aucun état alternatif à publier.".to_string())?;
+    state.published_at = Some(published_at.to_string());
+    state.published_state_hash = Some(published_state_hash.to_string());
+    save_state_file(&state_path(mode_dir, trace_id), &state)?;
+    Ok(state)
+}
+
 /// Retire la méta alternative du registre (sans toucher au dossier).
 fn clear_meta(mode_dir: &Path, trace_id: &str) -> Result<(), String> {
     let traces_path = get_traces_path(mode_dir);
@@ -317,9 +342,14 @@ pub(crate) fn reconcile(mode_dir: &Path) {
     let registry = load_registry(&traces_path);
     let mut needs_write = false;
     for trace in &registry {
-        let has_content =
-            state_path(mode_dir, &trace.id).exists() || alt_gpx_path(mode_dir, &trace.id).exists();
-        if has_content != trace.alternative.is_some() {
+        let has_gpx = alt_gpx_path(mode_dir, &trace.id).exists();
+        let has_content = state_path(mode_dir, &trace.id).exists() || has_gpx;
+        let inconsistent = match (&trace.alternative, has_content) {
+            (None, true) | (Some(_), false) => true,
+            (Some(meta), true) => meta.published_at.is_some() != has_gpx,
+            _ => false,
+        };
+        if inconsistent {
             needs_write = true;
             break;
         }
@@ -361,6 +391,26 @@ pub(crate) fn reconcile(mode_dir: &Path) {
                         updated_at,
                         ..Default::default()
                     });
+                }
+                (Some(_), true) => {
+                    if let Some(meta) = trace.alternative.as_mut() {
+                        if gpx_exists {
+                            if meta.published_at.is_none() {
+                                meta.published_at = state
+                                    .as_ref()
+                                    .and_then(|state| state.published_at.clone())
+                                    .or_else(|| Some(iso_now()));
+                            }
+                            if meta.distance_m <= 0.0 {
+                                if let Some(state) = &state {
+                                    let (distance_m, _) = measure(&state.points);
+                                    meta.distance_m = distance_m;
+                                }
+                            }
+                        } else if meta.published_at.is_some() {
+                            meta.published_at = None;
+                        }
+                    }
                 }
                 _ => {}
             }

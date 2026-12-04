@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (104 commandes)
+## Catalogue (105 commandes)
 
 ### Application
 
@@ -104,11 +104,16 @@ pub struct ModeInfo {
 |---|---|---|
 | `alternative_open` | `async (app, trace_id: String) -> Result<AlternativeStateView, String>` | Relit l'état alternatif, ou construit la base depuis le GPX principal sur disque (aucune écriture). Refuse une trace principale non `clean`. |
 | `alternative_save_state` | `async (app, trace_id: String, points: Vec<AuditPoint>, edits: Vec<TraceEdit>) -> Result<AlternativeStateView, String>` | Écrit `traces/{trace_id}/alternative/alternative.json` (écriture atomique) et crée/met à jour la méta `alternative` du registre. Refuse d'effacer la dernière modification d'une alternative publiée. |
+| `alternative_write_gpx` | `async (app, trace_id: String) -> Result<AlternativeWriteResult, String>` | Publie `traces/{trace_id}/alternative/alternative.gpx` depuis l'état persisté (entête du GPX principal, marqueur `<alternative>`, sans `.orig`), régénère `trace.geojson`, supprime analyses et keyframes alternatifs et pose `publishedAt`/`publishedStateHash` ainsi que la méta. Refuse une alternative sans modification. |
 | `alternative_delete` | `async (app, trace_id: String) -> Result<(), String>` | Supprime le dossier `alternative/` (état, GPX, analyses, keyframes) et la méta du registre. Tolérant si absent. |
 
 **Type `AlternativeStateView`** : `traceId`, `points`, `edits`, `distanceM`,
 `dplusM` (D+ brut estimé), `publishedAt` (`null` tant que le GPX n'est pas
 publié) et `needsPublish` (l'état diffère du GPX publié).
+
+**Type `AlternativeWriteResult`** : `publishedAt`, `distanceM` (stats du GPX
+publié), `dplusM` (`null` tant que l'altimétrie alternative n'est pas générée)
+et `needsPublish` (`false` après une publication réussie).
 
 ### Client hermes (`hermes/commands.rs`)
 

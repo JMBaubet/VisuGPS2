@@ -252,6 +252,15 @@ traces/{trace_id}/alternative/
   modification supprimée efface l'état (et la méta), sauf si un GPX est publié,
   auquel cas sa suppression est demandée à l'opérateur.
 
+**Publication** (`alternative_write_gpx`) : le GPX est écrit depuis l'état avec
+l'entête du GPX principal (attributs `<gpx>`, `<metadata>`, `<trk><name>`
+suffixé « (alternative) ») ; le bloc d'audit de la principale n'est pas repris,
+un marqueur `<extensions><alternative>` mentionne la dérivation. `trace.geojson`
+est régénéré, les **analyses et keyframes alternatifs sont supprimés** (la
+géométrie a changé) et la méta est mise à jour : `distanceM` (stats du GPX),
+`publishedAt`, `dplusM` remis à `null`, statuts d'analyses remis à zéro. Aucun
+backup `.orig` n'est posé : l'alternative est un artefact dérivé.
+
 **Méta du registre** (`TraceMetadata.alternative`, absente tant que
 l'alternative n'existe pas) : `distanceM`, `dplusM`, `publishedAt`,
 `updatedAt`, `altimetrieValidated`, `altimetrieClimbCount`, `tunnelsStatus`,

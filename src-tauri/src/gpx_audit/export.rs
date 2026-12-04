@@ -235,7 +235,7 @@ fn build_audit_xml(tool: &str, summary: FindingsSummary) -> String {
 
 /// Échappement XML minimal (`&`, `<`, `>`, `"`) — l'ordre du JS est conservé
 /// (`&` d'abord, sans quoi les entités seraient doublement échappées).
-fn xml_escape(s: &str) -> String {
+pub(crate) fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

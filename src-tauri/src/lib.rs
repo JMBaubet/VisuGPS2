@@ -65,6 +65,7 @@ pub fn run() {
             gpx_alternative::commands::alternative_open,
             gpx_alternative::commands::alternative_save_state,
             gpx_alternative::commands::alternative_delete,
+            gpx_alternative::commands::alternative_write_gpx,
             gpx_audit::commands::audit_run_detection,
             gpx_audit::commands::audit_map_overlay,
             gpx_audit::commands::audit_delete_preview,

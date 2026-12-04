@@ -5,8 +5,9 @@
 
 use crate::gpx_audit::types::{AuditPoint, TraceEdit};
 
+use super::export;
 use super::state;
-use super::types::AlternativeStateView;
+use super::types::{AlternativeStateView, AlternativeWriteResult};
 
 /// Ouvre le mode alternative d'une trace : relit l'état, ou construit la base
 /// depuis le GPX principal. Aucune écriture.
@@ -39,4 +40,15 @@ pub async fn alternative_delete(
 ) -> Result<(), String> {
     let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
     state::remove_all(&mode_dir, &trace_id)
+}
+
+/// Publie le GPX alternatif depuis l'état persisté et invalide les analyses et
+/// keyframes alternatifs.
+#[tauri::command]
+pub async fn alternative_write_gpx(
+    app: tauri::AppHandle,
+    trace_id: String,
+) -> Result<AlternativeWriteResult, String> {
+    let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
+    export::publish(&mode_dir, &trace_id)
 }

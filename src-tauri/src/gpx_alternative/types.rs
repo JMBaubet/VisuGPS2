@@ -62,3 +62,18 @@ pub struct AlternativeStateView {
     /// doit être proposé.
     pub needs_publish: bool,
 }
+
+/// Résultat de la publication du GPX alternatif.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlternativeWriteResult {
+    /// Date de la publication.
+    pub published_at: String,
+    /// Distance 3D du GPX publié (m).
+    pub distance_m: f64,
+    /// D+ lissé de l'altimétrie alternative, `None` tant qu'elle n'est pas
+    /// générée.
+    pub dplus_m: Option<f64>,
+    /// Toujours `false` après une publication réussie.
+    pub needs_publish: bool,
+}

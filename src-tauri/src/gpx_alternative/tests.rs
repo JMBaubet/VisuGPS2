@@ -1,6 +1,8 @@
 //! Tests du socle de la trace alternative : chemins, état, mesures,
 //! publication de l'état dans le registre, suppression et réconciliation.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use crate::gpx_audit::export::iso_now;
@@ -10,6 +12,7 @@ use crate::import_gpx::{
     TraceStats,
 };
 
+use super::export;
 use super::state;
 use super::types::{AlternativeState, STATE_VERSION};
 
@@ -96,6 +99,24 @@ fn sample_edit() -> TraceEdit {
             absorbed_fp: Vec::new(),
         },
     }
+}
+
+fn sample_points() -> Vec<AuditPoint> {
+    vec![
+        AuditPoint { id: 0, lat: 43.0, lon: 7.0, ele: Some(10.0) },
+        AuditPoint { id: 1, lat: 43.001, lon: 7.001, ele: Some(20.0) },
+        AuditPoint { id: 2, lat: 43.002, lon: 7.002, ele: Some(15.0) },
+    ]
+}
+
+/// Ouvre la base principale, décale le dernier point et persiste une édition.
+fn save_modified(mode: &Path) -> Vec<AuditPoint> {
+    let base = state::open(mode, "id-1").expect("ouverture");
+    let mut points = base.points;
+    points[2].lat += 0.0005;
+    points[2].lon += 0.0005;
+    state::save(mode, "id-1", points.clone(), vec![sample_edit()]).expect("sauvegarde");
+    points
 }
 
 #[test]
@@ -198,6 +219,9 @@ fn removing_the_last_edit_of_a_published_alternative_is_refused() {
     let path = state::state_path(&mode, "id-1");
     std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
     std::fs::write(&path, serde_json::to_string(&state).expect("JSON")).expect("état");
+    // Un état publié suppose un GPX publié : sans lui, les champs de
+    // publication seraient ignorés.
+    std::fs::write(state::alt_gpx_path(&mode, "id-1"), GPX).expect("GPX alternatif");
 
     let error = state::save(&mode, "id-1", base.points, Vec::new()).expect_err("refus attendu");
     assert!(error.contains("GPX alternatif"), "message obtenu : {error}");
@@ -270,4 +294,208 @@ fn reconcile_removes_an_orphan_meta() {
     assert!(load_registry(&get_traces_path(&mode))[0]
         .alternative
         .is_none());
+}
+
+#[test]
+fn publish_writes_the_gpx_geojson_and_meta() {
+    let mode = test_mode_dir("publish");
+    seed(&mode, "clean");
+    let points = save_modified(&mode);
+
+    let result = export::publish(&mode, "id-1").expect("publication");
+    assert!(result.distance_m > 0.0);
+    assert!(!result.published_at.is_empty());
+    assert!(!result.needs_publish);
+    assert_eq!(result.dplus_m, None);
+
+    let gpx_path = state::alt_gpx_path(&mode, "id-1");
+    assert!(gpx_path.exists());
+    assert!(!gpx_path.with_extension("gpx.orig").exists());
+    assert!(!gpx_path.with_extension("gpx.tmp").exists());
+
+    let xml = std::fs::read_to_string(&gpx_path).expect("GPX");
+    assert!(xml.contains("Trace alternative de test (alternative)"));
+    assert!(xml.contains("Trace alternative dérivée de « Test trace »"));
+    assert!(xml.contains("<alternative"));
+    assert!(xml.contains("creator=\"test\""));
+    assert!(!xml.contains("<audit"));
+    assert!(!xml.contains("VérificationGPX"));
+    assert!(xml.contains("lat=\"43.0025000\" lon=\"7.0025000\""));
+
+    let gpx = gpx::read(BufReader::new(File::open(&gpx_path).expect("GPX"))).expect("GPX lisible");
+    let count = gpx
+        .tracks
+        .iter()
+        .flat_map(|track| track.segments.iter())
+        .flat_map(|segment| segment.points.iter())
+        .count();
+    assert_eq!(count, points.len());
+
+    let geojson_path = crate::import_gpx::alternative_dir(&mode, "id-1").join("trace.geojson");
+    let geojson = std::fs::read_to_string(&geojson_path).expect("GeoJSON");
+    assert!(geojson.contains("LineString"));
+
+    let registry = load_registry(&get_traces_path(&mode));
+    let meta = registry[0].alternative.as_ref().expect("méta");
+    assert!(meta.published_at.is_some());
+    assert!(meta.distance_m > 0.0);
+    assert_eq!(meta.dplus_m, None);
+    assert!(!meta.altimetrie_validated);
+    assert_eq!(meta.altimetrie_climb_count, None);
+    assert_eq!(meta.tunnels_status, None);
+    assert_eq!(meta.communes_status, None);
+    assert_eq!(meta.multiride_status, None);
+
+    let reopened = state::open(&mode, "id-1").expect("réouverture");
+    assert!(reopened.published_at.is_some());
+    assert!(!reopened.needs_publish);
+}
+
+#[test]
+fn publish_removes_stale_analyses_and_keyframes() {
+    let mode = test_mode_dir("publish_stale");
+    seed(&mode, "clean");
+    save_modified(&mode);
+
+    let alt_dir = crate::import_gpx::alternative_dir(&mode, "id-1");
+    let stale = [
+        "altimetrie.json",
+        "tunnels.json",
+        "communes.json",
+        "multiride.json",
+        "keyframes_169.json",
+        "keyframes_43.json",
+    ];
+    for name in stale {
+        std::fs::write(alt_dir.join(name), "{}").expect("fichier factice");
+    }
+
+    export::publish(&mode, "id-1").expect("publication");
+
+    for name in stale {
+        assert!(!alt_dir.join(name).exists(), "{name} devrait être supprimé");
+    }
+}
+
+#[test]
+fn publish_refuses_an_alternative_without_modifications() {
+    let mode = test_mode_dir("publish_empty");
+    seed(&mode, "clean");
+    let base = state::open(&mode, "id-1").expect("ouverture");
+    let state = AlternativeState {
+        version: STATE_VERSION,
+        trace_id: "id-1".to_string(),
+        base_hash: "sha256:test".to_string(),
+        updated_at: iso_now(),
+        published_at: None,
+        published_state_hash: None,
+        points: base.points,
+        edits: Vec::new(),
+    };
+    let path = state::state_path(&mode, "id-1");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+    std::fs::write(&path, serde_json::to_string(&state).expect("JSON")).expect("état");
+
+    let error = export::publish(&mode, "id-1").expect_err("refus attendu");
+    assert!(error.contains("Aucune modification"), "message : {error}");
+}
+
+#[test]
+fn publish_refuses_a_missing_state() {
+    let mode = test_mode_dir("publish_missing_state");
+    seed(&mode, "clean");
+    let error = export::publish(&mode, "id-1").expect_err("refus attendu");
+    assert!(error.contains("Aucun état alternatif"), "message : {error}");
+}
+
+#[test]
+fn publish_refuses_a_non_clean_main_trace() {
+    let mode = test_mode_dir("publish_needs_review");
+    seed(&mode, "needs_review");
+    let state = AlternativeState {
+        version: STATE_VERSION,
+        trace_id: "id-1".to_string(),
+        base_hash: "sha256:test".to_string(),
+        updated_at: iso_now(),
+        published_at: None,
+        published_state_hash: None,
+        points: sample_points(),
+        edits: vec![sample_edit()],
+    };
+    let path = state::state_path(&mode, "id-1");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+    std::fs::write(&path, serde_json::to_string(&state).expect("JSON")).expect("état");
+
+    assert!(export::publish(&mode, "id-1").is_err());
+}
+
+#[test]
+fn republishing_updates_the_published_state() {
+    let mode = test_mode_dir("publish_again");
+    seed(&mode, "clean");
+    save_modified(&mode);
+    export::publish(&mode, "id-1").expect("première publication");
+
+    let alt_dir = crate::import_gpx::alternative_dir(&mode, "id-1");
+    std::fs::write(alt_dir.join("keyframes_169.json"), "{}").expect("keyframes factices");
+
+    let published = state::load_state(&mode, "id-1").expect("état publié");
+    let mut points = published.points;
+    points[1].lat += 0.0003;
+    state::save(&mode, "id-1", points, vec![sample_edit()]).expect("seconde sauvegarde");
+    assert!(state::open(&mode, "id-1").expect("ouverture").needs_publish);
+
+    let result = export::publish(&mode, "id-1").expect("seconde publication");
+    assert!(!result.needs_publish);
+    assert!(!alt_dir.join("keyframes_169.json").exists());
+    assert!(!state::open(&mode, "id-1").expect("ouverture").needs_publish);
+}
+
+#[test]
+fn reconcile_repairs_a_missing_published_at() {
+    let mode = test_mode_dir("reconcile_repair");
+    seed(&mode, "clean");
+    save_modified(&mode);
+    export::publish(&mode, "id-1").expect("publication");
+
+    update_registry(&get_traces_path(&mode), |registry| {
+        registry[0]
+            .alternative
+            .as_mut()
+            .expect("méta")
+            .published_at = None;
+        Ok(())
+    })
+    .expect("méta altérée");
+
+    state::reconcile(&mode);
+
+    let registry = load_registry(&get_traces_path(&mode));
+    assert!(registry[0]
+        .alternative
+        .as_ref()
+        .expect("méta")
+        .published_at
+        .is_some());
+}
+
+#[test]
+fn reconcile_clears_published_at_when_the_gpx_is_missing() {
+    let mode = test_mode_dir("reconcile_clear_published");
+    seed(&mode, "clean");
+    save_modified(&mode);
+    export::publish(&mode, "id-1").expect("publication");
+
+    std::fs::remove_file(state::alt_gpx_path(&mode, "id-1")).expect("suppression du GPX");
+    state::reconcile(&mode);
+
+    let registry = load_registry(&get_traces_path(&mode));
+    assert_eq!(
+        registry[0]
+            .alternative
+            .as_ref()
+            .expect("méta")
+            .published_at,
+        None
+    );
 }
