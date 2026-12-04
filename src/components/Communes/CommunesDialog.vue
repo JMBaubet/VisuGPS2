@@ -32,7 +32,8 @@ import { computed, ref, watch } from 'vue'
 import { useAppStore } from '../../stores/app'
 import { useCommunesStore } from '../../stores/communes'
 import type { CommunePassage } from '../../stores/communes'
-import { useTracesStore } from '../../stores/traces'
+import { useTracesStore, type TraceVariant } from '../../stores/traces'
+import TraceSourceToggle from '../map/TraceSourceToggle.vue'
 
 const appStore = useAppStore()
 const communesStore = useCommunesStore()
@@ -46,6 +47,8 @@ const loading = ref(false)
 const suppressionEnCours = ref(false)
 /** Vrai quand la suppression attend confirmation. */
 const confirmationOuverte = ref(false)
+/** Source consultée : principale ou trace alternative publiée. */
+const variant = ref<TraceVariant>('main')
 
 /** Ouverture de la fenêtre : une trace est désignée. */
 const isOpen = computed(() => appStore.communesTraceId !== null)
@@ -53,6 +56,18 @@ const isOpen = computed(() => appStore.communesTraceId !== null)
 /** Trace consultée — nom affiché et cible de la réinitialisation. */
 const trace = computed(
   () => tracesStore.traces.find(t => t.id === appStore.communesTraceId) ?? null,
+)
+
+/** Une trace alternative publiée existe : le sélecteur de source est proposé. */
+const alternativePublished = computed(
+  () => !!trace.value?.alternative?.published_at,
+)
+
+/** Statut de la détection de la source consultée. */
+const activeStatus = computed(() =>
+  variant.value === 'alternative'
+    ? trace.value?.alternative?.communes_status ?? 'none'
+    : trace.value?.communes_status,
 )
 
 /** Nombre de communes distinctes traversées. */
@@ -67,7 +82,12 @@ const totalKm = computed(() => (passages.value ?? []).reduce((sum, p) => sum + p
  * kilomètres couverts et servant de référence au garde-fou. `0` tant que la
  * trace n'est pas dans la liste.
  */
-const traceTotalKm = computed(() => (trace.value?.stats.distance_m ?? 0) / 1000)
+const traceTotalKm = computed(
+  () =>
+    (variant.value === 'alternative'
+      ? trace.value?.alternative?.distance_m ?? 0
+      : trace.value?.stats.distance_m ?? 0) / 1000,
+)
 
 /** Kilomètres de la trace qui ne sont dans aucune commune détectée. */
 const uncoveredKm = computed(() =>
@@ -79,25 +99,29 @@ const uncoveredKm = computed(() =>
  * 5 % de la trace hors de toute commune) : c'est la source de vérité de
  * l'alerte, y compris après un redémarrage.
  */
-const coverageIssue = computed(() => trace.value?.communes_status === 'partial')
+const coverageIssue = computed(() => activeStatus.value === 'partial')
 
-/** Une détection est en cours (ou en file) pour la trace consultée. */
+/** Une détection est en cours (ou en file) pour la source consultée. */
 const isPending = computed(() => {
   const traceId = appStore.communesTraceId
-  return traceId !== null && communesStore.isPending(traceId)
+  return (
+    traceId !== null && communesStore.isPending(traceId, variant.value)
+  )
 })
 
 /** Dataset dont la dernière détection est sortie, ou `null`. */
 const outsideDataset = computed(() => {
   const traceId = appStore.communesTraceId
-  return traceId === null ? null : communesStore.outsideCoverageDataset(traceId)
+  return traceId === null
+    ? null
+    : communesStore.outsideCoverageDataset(traceId, variant.value)
 })
 
-/** Relit la description d'une trace. */
+/** Relit la description de la source consultée. */
 async function charger(traceId: string): Promise<void> {
   loading.value = true
   try {
-    passages.value = await communesStore.loadPassages(traceId)
+    passages.value = await communesStore.loadPassages(traceId, variant.value)
   } finally {
     loading.value = false
   }
@@ -117,7 +141,7 @@ function onDialogUpdate(value: boolean) {
 function recalculer() {
   const traceId = appStore.communesTraceId
   if (traceId === null) return
-  communesStore.request(traceId, { force: true })
+  communesStore.request(traceId, { force: true, variant: variant.value })
 }
 
 /** Supprime la détection de cette trace (diagnostic, mode debug). */
@@ -126,7 +150,7 @@ async function supprimerDetection() {
   if (traceId === null) return
   suppressionEnCours.value = true
   try {
-    await communesStore.resetDetection(traceId)
+    await communesStore.resetDetection(traceId, variant.value)
     confirmationOuverte.value = false
     fermer()
   } finally {
@@ -139,10 +163,21 @@ watch(
   () => appStore.communesTraceId,
   async traceId => {
     confirmationOuverte.value = false
+    // Chaque ouverture repart de la source principale.
+    variant.value = 'main'
     if (traceId === null) return
     await charger(traceId)
   },
 )
+
+/** Changement de source : relit la description de l'autre trace. */
+watch(variant, async () => {
+  const traceId = appStore.communesTraceId
+  confirmationOuverte.value = false
+  if (traceId === null) return
+  passages.value = null
+  await charger(traceId)
+})
 
 /**
  * Fin d'un recalcul : la description a été réécrite sur disque (ou le recalcul a
@@ -166,7 +201,15 @@ watch(isPending, async pending => {
         <v-icon icon="mdi-city" class="mr-2" />
         <span class="text-h6">Communes traversées</span>
         <v-spacer></v-spacer>
-        <span class="text-body-2 text-medium-emphasis text-truncate">{{ trace?.name ?? '' }}</span>
+        <TraceSourceToggle
+          v-if="alternativePublished"
+          :variant="variant"
+          class="mr-3"
+          @update:variant="variant = $event"
+        />
+        <span class="text-body-2 text-medium-emphasis text-truncate">
+          {{ trace?.name ?? '' }}{{ variant === 'alternative' ? ' · alternative' : '' }}
+        </span>
       </v-card-title>
 
       <v-divider></v-divider>
