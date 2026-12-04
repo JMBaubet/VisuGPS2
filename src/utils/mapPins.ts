@@ -16,6 +16,13 @@
 export const PIN_COLORS = {
   start: '#4CAF50',
   end: '#F44336',
+  /**
+   * Variantes claires : bornes de la trace alternative superposée à la
+   * principale, pour distinguer ses extrémités sans les confondre avec celles
+   * de la source.
+   */
+  startLight: '#81C784',
+  endLight: '#E57373',
 } as const
 
 /** Facteur de résolution du dessin (2× pour les écrans Retina). */

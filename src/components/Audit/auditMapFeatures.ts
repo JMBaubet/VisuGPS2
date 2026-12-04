@@ -471,6 +471,13 @@ export function buildEditRender(
   points: AuditPoint[],
   edits: TraceEdit[],
   selected: SelectedEditSegment | null,
+  /**
+   * Couleurs imposées par nature d'édition. Utilisées en mode trace
+   * alternative : la carte montre la principale en fond et ne peint que les
+   * modifications de l'alternative — portions en bleu ciel, déport du départ en
+   * vert clair, déport de l'arrivée en rouge clair.
+   */
+  colorOverride: Partial<Record<TraceEdit['kind'], string>> | null = null,
 ): GeoJSON.Feature[] {
   const indexById = new Map<number, number>()
   points.forEach((point, index) => indexById.set(point.id, index))
@@ -490,7 +497,7 @@ export function buildEditRender(
       // plus que du style (trait pointillé pour un tracé manuel). Les largeurs
       // décroissantes rendent lisibles des tracés superposés : départ (le plus
       // large, dessous), portion, arrivée (le plus fin, dessus).
-      const color = editKindColor(edit)
+      const color = colorOverride?.[edit.kind] ?? editKindColor(edit)
       const width = edit.kind === 'start' ? 10 : edit.kind === 'end' ? 6 : 8
       const isSelected =
         selected?.editId === edit.id && selected.segmentIndex === segmentIndex

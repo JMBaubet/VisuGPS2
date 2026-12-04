@@ -393,6 +393,16 @@ function renderEdits(): void {
       auditStore.working,
       auditStore.edits,
       auditStore.selectedEditSegment,
+      // Mode alternative : la principale reste en fond ; les portions sont en
+      // bleu ciel, les déports en vert clair (départ) et rouge clair (arrivée)
+      // pour les distinguer des portions.
+      auditStore.alternativeMode
+        ? {
+            start: PIN_COLORS.startLight,
+            portion: AUDIT_COLORS.alternative,
+            end: PIN_COLORS.endLight,
+          }
+        : null,
     )
     const collection: GeoJSON.FeatureCollection = {
       type: 'FeatureCollection',
@@ -1048,20 +1058,40 @@ function renderExtremityPins(): void {
   if (!instance || points.length < 2) return
   const deportedStart = auditStore.edits.some((edit) => edit.kind === 'start')
   const deportedEnd = auditStore.edits.some((edit) => edit.kind === 'end')
+  // Mode alternative : les pins marquent les extrémités de l'alternative (la
+  // trace de travail), en teintes claires, pour les distinguer de la
+  // principale affichée en fond.
+  const alternative = auditStore.alternativeMode
   const start = points[0]
   const end = points[points.length - 1]
   const pins = [
     {
       lat: start.lat,
       lon: start.lon,
-      color: deportedStart ? '#2E7D32' : PIN_COLORS.start,
-      title: deportedStart ? 'Départ déporté' : 'Départ',
+      color: alternative
+        ? PIN_COLORS.startLight
+        : deportedStart
+          ? '#2E7D32'
+          : PIN_COLORS.start,
+      title: alternative
+        ? 'Départ de la trace alternative'
+        : deportedStart
+          ? 'Départ déporté'
+          : 'Départ',
     },
     {
       lat: end.lat,
       lon: end.lon,
-      color: deportedEnd ? '#C62828' : PIN_COLORS.end,
-      title: deportedEnd ? 'Arrivée déportée' : 'Arrivée',
+      color: alternative
+        ? PIN_COLORS.endLight
+        : deportedEnd
+          ? '#C62828'
+          : PIN_COLORS.end,
+      title: alternative
+        ? "Arrivée de la trace alternative"
+        : deportedEnd
+          ? 'Arrivée déportée'
+          : 'Arrivée',
     },
   ]
   for (const pin of pins) {
@@ -1077,7 +1107,14 @@ function renderExtremityPins(): void {
 
 function renderBaseTrace(fit = false): void {
   whenMapReady(() => {
-    const points = auditStore.working
+    // En mode alternative, le fond reste la trace **principale** : l'overlay
+    // bleu ciel ne porte que les modifications de l'alternative. Le repli sur
+    // la trace de travail couvre l'instant où l'instantané n'est pas encore posé.
+    const mainPoints = auditStore.mainWorking ?? []
+    const points =
+      auditStore.alternativeMode && mainPoints.length >= 2
+        ? mainPoints
+        : auditStore.working
     if (points.length < 2) {
       regs.trace.update(LAYER_IDS.trace, emptyFC())
       regs.trace.update(LAYER_IDS.traceEnds, emptyFC())
@@ -1088,14 +1125,7 @@ function renderBaseTrace(fit = false): void {
     const coords: [number, number][] = points.map((p) => [p.lon, p.lat])
     regs.trace.update(
       LAYER_IDS.trace,
-      fcLine(
-        coords,
-        auditStore.alternativeMode
-          ? AUDIT_COLORS.alternative
-          : AUDIT_COLORS.trace,
-        MAP_WIDTHS.trace,
-        0.95,
-      ),
+      fcLine(coords, AUDIT_COLORS.trace, MAP_WIDTHS.trace, 0.95),
     )
 
     renderExtremityPins()
@@ -2104,10 +2134,15 @@ watch(
   },
 )
 
-// La couleur de la trace de travail dépend de la source éditée.
+// Mode alternative : le fond devient la trace principale (instantané) et les
+// segments d'édition passent en bleu ciel — les trois couches sont refaites.
 watch(
-  () => auditStore.alternativeMode,
-  () => renderBaseTrace(false),
+  () => [auditStore.alternativeMode, auditStore.mainWorking],
+  () => {
+    renderBaseTrace(false)
+    renderEdits()
+    renderExtremityPins()
+  },
 )
 
 watch(

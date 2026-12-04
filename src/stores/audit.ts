@@ -549,6 +549,12 @@ export const useAuditStore = defineStore('audit', () => {
   const mainSnapshot = shallowRef<MainAuditSnapshot | null>(null)
 
   // ─── Getters ───────────────────────────────────────────────────
+  /**
+   * Trace de travail **principale** mise de côté pendant l'édition de
+   * l'alternative, pour l'afficher en fond sur la carte (la trace alternative
+   * ne dessine que ses modifications).
+   */
+  const mainWorking = computed(() => mainSnapshot.value?.working ?? [])
   const pendingCount = computed(
     () => findings.value.filter((f) => f.status === 'pending').length,
   )
@@ -2004,6 +2010,7 @@ export const useAuditStore = defineStore('audit', () => {
     alternativeNeedsPublish,
     alternativeBusy,
     // Getters
+    mainWorking,
     pendingCount,
     correctedCount,
     fpCount,
