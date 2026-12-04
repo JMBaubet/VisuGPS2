@@ -28,7 +28,7 @@
         fusionnée
       </v-chip>
       <v-btn
-        v-if="canSplit"
+        v-if="canSplit && !locked"
         icon="mdi-call-merge"
         size="x-small"
         variant="text"
@@ -48,7 +48,7 @@
         séparée
       </v-chip>
       <v-btn
-        v-if="canMerge"
+        v-if="canMerge && !locked"
         icon="mdi-call-split"
         size="x-small"
         variant="text"
@@ -59,26 +59,37 @@
       />
 
       <v-spacer />
-      <v-btn
-        :icon="climb.valide ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
-        size="x-small"
-        variant="text"
-        :color="climb.valide ? 'success' : undefined"
-        :title="
-          climb.valide
-            ? 'Montée validée — cliquer pour invalider et dégeler ses bornes'
-            : 'Valider cette montée (examinée : ses bornes seront figées)'
-        "
-        @click.stop="emit('validate')"
-      />
-      <v-btn
-        icon="mdi-delete-outline"
-        size="x-small"
-        variant="text"
-        color="error"
-        title="Supprimer la montée"
-        @click.stop="emit('delete')"
-      />
+      <v-tooltip
+        v-if="locked"
+        text="Identique à la trace principale — validation héritée"
+        location="bottom"
+      >
+        <template #activator="{ props: tip }">
+          <v-icon v-bind="tip" icon="mdi-lock" size="16" />
+        </template>
+      </v-tooltip>
+      <template v-else>
+        <v-btn
+          :icon="climb.valide ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+          size="x-small"
+          variant="text"
+          :color="climb.valide ? 'success' : undefined"
+          :title="
+            climb.valide
+              ? 'Montée validée — cliquer pour invalider et dégeler ses bornes'
+              : 'Valider cette montée (examinée : ses bornes seront figées)'
+          "
+          @click.stop="emit('validate')"
+        />
+        <v-btn
+          icon="mdi-delete-outline"
+          size="x-small"
+          variant="text"
+          color="error"
+          title="Supprimer la montée"
+          @click.stop="emit('delete')"
+        />
+      </template>
     </div>
 
     <!-- Position de la montée sur la trace complète : profil miniature,
@@ -158,6 +169,10 @@
         </span>
       </div>
     </div>
+
+    <div v-if="locked" class="alt-climb-card__locked">
+      Identique à la trace principale — validation héritée
+    </div>
   </v-card>
 </template>
 
@@ -183,6 +198,8 @@ const props = defineProps<{
   altMax: number
   totalDistanceM: number
   selected: boolean
+  /** Montée identique à la principale : validation héritée, bornes figées. */
+  locked: boolean
 }>()
 
 const emit = defineEmits<{
@@ -344,5 +361,13 @@ const highlightWidth = computed(() => {
   font-weight: 600;
   color: rgba(var(--v-theme-on-surface), 0.92);
   white-space: nowrap;
+}
+
+/* Élément partagé : la validation vient de la trace principale. */
+.alt-climb-card__locked {
+  padding: 0 12px 8px;
+  font-size: 0.68rem;
+  font-style: italic;
+  color: rgba(var(--v-theme-on-surface), 0.6);
 }
 </style>

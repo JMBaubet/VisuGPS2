@@ -22,7 +22,7 @@
         fusionné ({{ group.tunnels.length }})
       </v-chip>
       <v-btn
-        v-if="group.merged"
+        v-if="group.merged && !locked"
         icon="mdi-call-split"
         size="x-small"
         variant="text"
@@ -32,7 +32,7 @@
         @click.stop="emit('split')"
       />
       <v-btn
-        v-if="canMerge"
+        v-if="canMerge && !locked"
         icon="mdi-call-merge"
         size="x-small"
         variant="text"
@@ -43,26 +43,37 @@
       />
 
       <v-spacer />
-      <v-btn
-        :icon="validated ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
-        size="x-small"
-        variant="text"
-        :color="validated ? 'success' : undefined"
-        :title="
-          validated
-            ? 'Tunnel validé — cliquer pour invalider et dégeler ses bornes'
-            : 'Valider ce tunnel (examiné : ses bornes seront figées)'
-        "
-        @click.stop="emit('validate')"
-      />
-      <v-btn
-        icon="mdi-delete-outline"
-        size="x-small"
-        variant="text"
-        color="error"
-        title="Supprimer le tunnel"
-        @click.stop="emit('delete')"
-      />
+      <v-tooltip
+        v-if="locked"
+        text="Identique à la trace principale — validation héritée"
+        location="bottom"
+      >
+        <template #activator="{ props: tip }">
+          <v-icon v-bind="tip" icon="mdi-lock" size="16" />
+        </template>
+      </v-tooltip>
+      <template v-else>
+        <v-btn
+          :icon="validated ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+          size="x-small"
+          variant="text"
+          :color="validated ? 'success' : undefined"
+          :title="
+            validated
+              ? 'Tunnel validé — cliquer pour invalider et dégeler ses bornes'
+              : 'Valider ce tunnel (examiné : ses bornes seront figées)'
+          "
+          @click.stop="emit('validate')"
+        />
+        <v-btn
+          icon="mdi-delete-outline"
+          size="x-small"
+          variant="text"
+          color="error"
+          title="Supprimer le tunnel"
+          @click.stop="emit('delete')"
+        />
+      </template>
     </div>
 
     <!-- Position des tronçons sur la trace complète : trait pointillé bleu
@@ -131,6 +142,10 @@
     <div v-if="group.merged" class="alt-tunnel-card__sub">
       {{ group.tunnels.length }} tronçons distincts
     </div>
+
+    <div v-if="locked" class="alt-tunnel-card__locked">
+      Identique à la trace principale — validation héritée
+    </div>
   </v-card>
 </template>
 
@@ -166,6 +181,8 @@ const props = defineProps<{
   selected: boolean
   canMerge: boolean
   previousGapM: number | null
+  /** Tunnel identique à la principale : validation héritée, bornes figées. */
+  locked: boolean
 }>()
 
 const emit = defineEmits<{
@@ -312,6 +329,14 @@ const spans = computed(() =>
   padding: 0 12px 8px;
   font-size: 0.68rem;
   color: rgba(var(--v-theme-on-surface), 0.55);
+}
+
+/* Élément partagé : la validation vient de la trace principale. */
+.alt-tunnel-card__locked {
+  padding: 0 12px 8px;
+  font-size: 0.68rem;
+  font-style: italic;
+  color: rgba(var(--v-theme-on-surface), 0.6);
 }
 
 .alt-tunnel-card__metric {

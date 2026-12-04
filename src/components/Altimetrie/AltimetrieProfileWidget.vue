@@ -104,6 +104,10 @@ const props = defineProps<{
   selectedTunnelIds: string[]
   /** Mode création manuelle de tunnel : entrée puis sortie. */
   creatingTunnel: boolean
+  /** Montées de l'alternative identiques à la principale : bornes figées. */
+  lockedClimbIds: number[]
+  /** Clés des groupes de tunnels partagés : bornes figées. */
+  lockedTunnelKeys: string[]
 }>()
 
 const emit = defineEmits<{
@@ -239,6 +243,16 @@ const selectedClimb = computed(
 )
 
 const tunnels = computed(() => props.tunnels ?? [])
+
+/** Montées héritées de la principale : leurs poignées ne se saisissent pas. */
+const lockedClimbs = computed(() => new Set(props.lockedClimbIds))
+
+/** Un tunnel est figé s'il appartient à un groupe partagé. */
+function isTunnelLocked(tunnel: Tunnel): boolean {
+  const key = tunnel.groupId ?? tunnel.id
+  return props.lockedTunnelKeys.includes(key)
+}
+
 const selectedTunnels = computed(() =>
   tunnels.value.filter(tunnel => props.selectedTunnelIds.includes(tunnel.id)),
 )
@@ -256,7 +270,9 @@ const selectedTunnelEnvelope = computed(() =>
  */
 const selectedTunnelEditable = computed(() => {
   if (!selectedTunnelEnvelope.value) return false
-  return !selectedTunnels.value.every(tunnel => tunnel.valide)
+  return !selectedTunnels.value.every(
+    tunnel => tunnel.valide || isTunnelLocked(tunnel),
+  )
 })
 
 const totalDistanceM = computed(() => {
@@ -727,8 +743,11 @@ function drawPlot(): void {
     for (const climb of climbs.value) {
       const isSelected = climb.id === props.selectedClimbId
       // Une montée validée est gelée : sélectionnée, elle n'affiche pas de
-      // poignées — et aucune n'est saisissable (cf. `hitHandle`).
-      if (isSelected && climb.valide) continue
+      // poignées — et aucune n'est saisissable (cf. `hitHandle`). Les montées
+      // héritées de la principale le sont aussi.
+      if (isSelected && (climb.valide || lockedClimbs.value.has(climb.id))) {
+        continue
+      }
       const drag =
         dragState.value?.climbId === climb.id ? dragState.value : null
       const valleyKm = drag?.handle === 'valley' ? drag.km : climb.startKm
@@ -1132,8 +1151,8 @@ function hitHandle(x: number, y: number): HandleHit | null {
 
   let best: (HandleHit & { distance: number }) | null = null
   for (const climb of climbs.value) {
-    // Une montée validée est gelée : ses poignées ne se saisissent pas.
-    if (climb.valide) continue
+    // Une montée validée — ou héritée de la principale — est gelée.
+    if (climb.valide || lockedClimbs.value.has(climb.id)) continue
     const valleyX = xOfDistance(climb.startKm * 1000, currentView)
     const summitX = xOfDistance(climb.endKm * 1000, currentView)
     const valleyDistance = Math.abs(x - valleyX)

@@ -4,6 +4,8 @@
       <AltimetrieToolbar
         :mode="activeTab"
         :trace-name="traceName"
+        :variant="variant"
+        :alternative-published="alternativePublished"
         :dirty="toolbarDirty"
         :saving="toolbarSaving"
         :validated="toolbarValidated"
@@ -17,6 +19,7 @@
         @save="onSaveClicked"
         @recalculate="onRecalculateClicked"
         @open-settings="toggleSettings"
+        @update:variant="onVariantChange"
       />
 
       <AltimetrieClimbsPanel
@@ -39,6 +42,8 @@
         :tunnel-notice="tunnelNotice"
         :can-create-tunnel="tunnelCreationAvailable"
         :merge-gap-m="mergeGapM"
+        :shared-climb-ids="sharedClimbIds"
+        :shared-tunnel-keys="sharedTunnelKeys"
         @update:active-tab="onTabChange"
         @select="onSelectClimb"
         @delete="onDeleteClimb"
@@ -106,6 +111,8 @@
             :tunnels="tunnelsStore.tunnels"
             :selected-tunnel-ids="selectedTunnelIds"
             :creating-tunnel="creatingTunnel"
+            :locked-climb-ids="sharedClimbIds"
+            :locked-tunnel-keys="sharedTunnelKeys"
             @select-climb="altimetrieStore.selectClimb"
             @recenter="onRecenter"
             @inspect="onInspect"
@@ -195,6 +202,28 @@
         @confirm="runTunnelDetection"
         @cancel="dialogTunnelDetectOpen = false"
       />
+
+      <!-- Bascule de source avec du travail non enregistré. -->
+      <v-dialog v-model="dialogSwitchOpen" max-width="440">
+        <v-card>
+          <v-card-title>Changer de source ?</v-card-title>
+          <v-card-text>
+            Des modifications ne sont pas enregistrées sur la source courante.
+            Basculer vers
+            {{ pendingVariant === 'alternative' ? 'la trace alternative' : 'la trace principale' }}
+            les abandonnera.
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="dialogSwitchOpen = false">
+              Annuler
+            </v-btn>
+            <v-btn color="primary" variant="tonal" @click="confirmSwitch">
+              Basculer
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
     </v-layout>
   </v-app>
 </template>
@@ -214,11 +243,12 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from '../stores/app'
 import { useAltimetrieStore, type AltimetrieParams } from '../stores/altimetrie'
 import { useTunnelsStore } from '../stores/tunnels'
 import { useSettingsStore } from '../stores/settings'
-import { useTracesStore } from '../stores/traces'
+import { useTracesStore, type TraceVariant } from '../stores/traces'
 import { useUiStore } from '../stores/ui'
 import AltimetrieToolbar from '../components/Altimetrie/AltimetrieToolbar.vue'
 import AltimetrieClimbsPanel from '../components/Altimetrie/AltimetrieClimbsPanel.vue'
@@ -289,6 +319,14 @@ const tunnelCreateHelpOpen = ref(false)
 const dialogRecalcOpen = ref(false)
 /** Confirmation de relance de la détection des tunnels. */
 const dialogTunnelDetectOpen = ref(false)
+/** Confirmation de bascule de source avec des modifications non enregistrées. */
+const dialogSwitchOpen = ref(false)
+/** Source visée par la bascule en attente de confirmation. */
+const pendingVariant = ref<TraceVariant>('main')
+/** Montées de l'alternative identiques à la principale (validation héritée). */
+const sharedClimbIds = ref<number[]>([])
+/** Clés des groupes de tunnels alternatifs identiques à la principale. */
+const sharedTunnelKeys = ref<string[]>([])
 /** Géométrie complète de la trace, pour le trait neutre de la carte. */
 const traceGeometry = ref<GeoJSON.Feature | null>(null)
 /** Instance de la carte, exposée pour le widget de profil. */
@@ -300,9 +338,21 @@ const inspectPoint = ref<InspectPoint | null>(null)
 let inspectTimer: ReturnType<typeof setTimeout> | null = null
 
 const traceId = computed(() => (route.query.traceId as string | null) ?? null)
-const traceName = computed(
-  () => tracesStore.traces.find(trace => trace.id === traceId.value)?.name ?? 'Trace',
+/** Source analysée : portée par la query `?variant=alternative`. */
+const variant = computed<TraceVariant>(() =>
+  route.query.variant === 'alternative' ? 'alternative' : 'main',
 )
+const trace = computed(
+  () => tracesStore.traces.find(entry => entry.id === traceId.value) ?? null,
+)
+/** Une trace alternative publiée existe : le sélecteur de source est proposé. */
+const alternativePublished = computed(
+  () => !!trace.value?.alternative?.published_at,
+)
+const traceName = computed(() => {
+  const base = trace.value?.name ?? 'Trace'
+  return variant.value === 'alternative' ? `${base} · alternative` : base
+})
 const profile = computed(() => altimetrieStore.file?.profile ?? [])
 /**
  * Distances cumulées des **points de la trace** — grille d'accrochage des
@@ -334,6 +384,42 @@ const isLoading = computed(
 const tunnelGroups = computed(() => tunnelsStore.groups)
 const selectedTunnelIds = computed(() => tunnelsStore.selectedTunnelIds)
 const tunnelCount = computed(() => tunnelsStore.tunnelCount)
+
+/** Ensemble des montées héritées de la principale, pour les compteurs. */
+const sharedClimbSet = computed(() => new Set(sharedClimbIds.value))
+const sharedTunnelSet = computed(() => new Set(sharedTunnelKeys.value))
+
+/** Clé d'identité d'un groupe : `groupId`, ou id du tronçon isolé. */
+function tunnelGroupKey(group: { groupId: string | null; id: string }): string {
+  return group.groupId ?? group.id
+}
+
+/**
+ * Éléments propres à la source analysée : les éléments identiques à la trace
+ * principale sont exclus des compteurs et de la proposition d'enregistrement —
+ * leur validation est héritée.
+ */
+const ownClimbs = computed(() =>
+  altimetrieStore.climbs.filter(climb => !sharedClimbSet.value.has(climb.id)),
+)
+const ownTunnelGroups = computed(() =>
+  tunnelGroups.value.filter(
+    group => !sharedTunnelSet.value.has(tunnelGroupKey(group)),
+  ),
+)
+
+/** Une montée est héritée de la principale : non éditable depuis l'alternative. */
+function isSharedClimb(id: number): boolean {
+  return sharedClimbSet.value.has(id)
+}
+
+/** Le tunnel appartient à un groupe hérité de la principale. */
+function isSharedTunnel(tunnelId: string): boolean {
+  const group = tunnelGroups.value.find(candidate =>
+    candidate.tunnels.some(tunnel => tunnel.id === tunnelId),
+  )
+  return group ? sharedTunnelSet.value.has(tunnelGroupKey(group)) : false
+}
 /** Mode de création actif, transmis à la carte. */
 const creationKind = computed<'climb' | 'tunnel' | null>(() =>
   creating.value ? 'climb' : creatingTunnel.value ? 'tunnel' : null,
@@ -342,10 +428,10 @@ const mergeGapM = computed(() =>
   settingNumber('Tunnels.Detection.mergeGap', 100),
 )
 const tunnelPending = computed(() =>
-  traceId.value ? tunnelsStore.isPending(traceId.value) : false,
+  traceId.value ? tunnelsStore.isPending(traceId.value, variant.value) : false,
 )
 const tunnelPreparing = computed(() =>
-  traceId.value ? tunnelsStore.isPreparing(traceId.value) : false,
+  traceId.value ? tunnelsStore.isPreparing(traceId.value, variant.value) : false,
 )
 const tunnelError = computed(() => {
   if (
@@ -364,13 +450,16 @@ const tunnelNotice = computed(() => {
   const id = traceId.value
   if (!id) return null
 
-  const outside = tunnelsStore.outsideCoverageDataset(id)
+  const outside = tunnelsStore.outsideCoverageDataset(id, variant.value)
   if (outside) {
     return `Trace hors de la couverture du dataset « ${outside} » : aucun tunnel ne peut être détecté. Sélectionnez un dataset qui couvre la trace, puis relancez la détection.`
   }
 
-  const trace = tracesStore.traces.find(candidate => candidate.id === id)
-  if (trace?.tunnels_status === 'outside_coverage') {
+  const status =
+    variant.value === 'alternative'
+      ? trace.value?.alternative?.tunnels_status
+      : trace.value?.tunnels_status
+  if (status === 'outside_coverage') {
     return 'Trace hors de la couverture du dataset servi : aucun tunnel ne peut être détecté. Sélectionnez un dataset qui couvre la trace, puis relancez la détection.'
   }
   return null
@@ -426,23 +515,34 @@ const toolbarSettingsCauses = computed(() =>
 const toolbarParamsOutdated = computed(
   () => activeTab.value === 'climbs' && paramsOutdated.value,
 )
-/** Avancement de l'examen, par onglet : éléments validés sur le total. */
+/**
+ * Avancement de l'examen, par onglet : éléments propres à la source validés sur
+ * le total des éléments propres. Les éléments hérités de la principale ne
+ * comptent ni comme travail ni comme progression.
+ */
 const toolbarValidatedCount = computed(() =>
   activeTab.value === 'tunnels'
-    ? tunnelsStore.validatedGroupCount
-    : altimetrieStore.validatedClimbCount,
+    ? tunnelExaminedCount.value
+    : climbExaminedCount.value,
 )
 const toolbarTotalCount = computed(() =>
   activeTab.value === 'tunnels'
-    ? tunnelCount.value
-    : altimetrieStore.climbs.length,
+    ? ownTunnelGroups.value.length
+    : ownClimbs.value.length,
 )
 
 // ─── Travail d'examen et sortie ──────────────────────────────────────
 
-const climbExaminedCount = computed(() => altimetrieStore.validatedClimbCount)
-const climbTotalCount = computed(() => altimetrieStore.climbs.length)
-const tunnelExaminedCount = computed(() => tunnelsStore.validatedGroupCount)
+const climbExaminedCount = computed(
+  () => ownClimbs.value.filter(climb => climb.valide).length,
+)
+const climbTotalCount = computed(() => ownClimbs.value.length)
+const tunnelExaminedCount = computed(
+  () =>
+    ownTunnelGroups.value.filter(group =>
+      group.tunnels.every(tunnel => tunnel.valide),
+    ).length,
+)
 
 /** Montées à enregistrer ou à valider avant de quitter. */
 const climbExitWork = computed(
@@ -488,7 +588,9 @@ const hasExitWork = computed(
 /** Cible de la proposition d'enregistrement : l'onglet actif. */
 const saveProposalMode = computed<'climbs' | 'tunnels'>(() => activeTab.value)
 const saveProposalCount = computed(() =>
-  activeTab.value === 'tunnels' ? tunnelCount.value : climbTotalCount.value,
+  activeTab.value === 'tunnels'
+    ? ownTunnelGroups.value.length
+    : climbTotalCount.value,
 )
 
 const totalDistanceM = computed(() => {
@@ -670,6 +772,7 @@ function onDraftBounds(payload: {
   handle: ClimbHandle
   km: number
 }): void {
+  if (isSharedClimb(payload.climbId)) return
   altimetrieStore.draftClimbBound(
     payload.climbId,
     payload.handle,
@@ -683,7 +786,7 @@ async function onEditBounds(payload: {
   handle: ClimbHandle
   km: number
 }): Promise<void> {
-  if (!traceId.value) return
+  if (!traceId.value || isSharedClimb(payload.climbId)) return
   try {
     await altimetrieStore.updateClimbBound(
       traceId.value,
@@ -718,6 +821,7 @@ async function onSaveClicked(): Promise<void> {
       wasValidated ? 'Altimétrie enregistrée.' : 'Altimétrie validée.',
     )
     await reloadRegistry()
+    await refreshSharedElements()
   } catch (error) {
     const message =
       typeof error === 'string'
@@ -737,6 +841,7 @@ async function saveTunnels(): Promise<void> {
       wasValidated ? 'Tunnels enregistrés.' : 'Tunnels validés.',
     )
     await reloadRegistry()
+    await refreshSharedElements()
   } catch (error) {
     const message =
       typeof error === 'string'
@@ -804,15 +909,16 @@ function onRecalculateClicked(): void {
 async function runRecalculation(): Promise<void> {
   if (!traceId.value) return
   dialogRecalcOpen.value = false
-  const beforeDplus =
-    tracesStore.traces.find(trace => trace.id === traceId.value)
-      ?.altimetrie_dplus_m ?? null
+  const dplusOf = (): number | null =>
+    variant.value === 'alternative'
+      ? trace.value?.alternative?.dplus_m ?? null
+      : trace.value?.altimetrie_dplus_m ?? null
+  const beforeDplus = dplusOf()
   try {
     await altimetrieStore.detect(traceId.value, currentParams.value)
     await tracesStore.loadTraces()
-    const afterDplus =
-      tracesStore.traces.find(trace => trace.id === traceId.value)
-        ?.altimetrie_dplus_m ?? null
+    await refreshSharedElements()
+    const afterDplus = dplusOf()
     if (beforeDplus !== null && afterDplus !== null) {
       ui.showInfo(
         `Détection recalculée — D+ : ${formatElevation(beforeDplus)} → ${formatElevation(afterDplus)}.`,
@@ -988,6 +1094,12 @@ function onTunnelCreateError(message: string): void {
 }
 
 async function onDeleteTunnel(id: string): Promise<void> {
+  if (isSharedTunnel(id)) {
+    ui.showInfo(
+      'Tunnel identique à la trace principale : il ne se supprime pas depuis l’alternative.',
+    )
+    return
+  }
   if (creatingTunnel.value) {
     ui.showWarning(
       'Terminez ou annulez la création de tunnel avant de modifier la liste.',
@@ -1002,6 +1114,12 @@ async function onDeleteTunnel(id: string): Promise<void> {
 }
 
 async function onMergeTunnel(id: string): Promise<void> {
+  if (isSharedTunnel(id)) {
+    ui.showInfo(
+      'Tunnel identique à la trace principale : il ne se modifie pas depuis l’alternative.',
+    )
+    return
+  }
   if (creatingTunnel.value) {
     ui.showWarning(
       'Terminez ou annulez la création de tunnel avant de modifier la liste.',
@@ -1023,6 +1141,12 @@ async function onMergeTunnel(id: string): Promise<void> {
 }
 
 async function onSplitTunnel(id: string): Promise<void> {
+  if (isSharedTunnel(id)) {
+    ui.showInfo(
+      'Tunnel identique à la trace principale : il ne se modifie pas depuis l’alternative.',
+    )
+    return
+  }
   if (creatingTunnel.value) {
     ui.showWarning(
       'Terminez ou annulez la création de tunnel avant de modifier la liste.',
@@ -1055,11 +1179,17 @@ function onRelaunchTunnels(): void {
 function runTunnelDetection(): void {
   dialogTunnelDetectOpen.value = false
   if (!traceId.value) return
-  tunnelsStore.request(traceId.value)
+  tunnelsStore.request(traceId.value, variant.value)
 }
 
 async function onDeleteClimb(id: number): Promise<void> {
   if (!traceId.value) return
+  if (isSharedClimb(id)) {
+    ui.showInfo(
+      'Montée identique à la trace principale : elle ne se supprime pas depuis l’alternative.',
+    )
+    return
+  }
   if (creating.value) {
     ui.showWarning(
       "Terminez ou annulez la création de montée avant de modifier la liste.",
@@ -1079,6 +1209,12 @@ async function onDeleteClimb(id: number): Promise<void> {
 
 async function onSplitClimb(id: number): Promise<void> {
   if (!traceId.value) return
+  if (isSharedClimb(id)) {
+    ui.showInfo(
+      'Montée identique à la trace principale : elle ne se modifie pas depuis l’alternative.',
+    )
+    return
+  }
   if (creating.value) {
     ui.showWarning(
       "Terminez ou annulez la création de montée avant de modifier la liste.",
@@ -1102,6 +1238,12 @@ async function onSplitClimb(id: number): Promise<void> {
  * il fige les bornes tant qu'il est posé.
  */
 function onValidateClimb(id: number): void {
+  if (isSharedClimb(id)) {
+    ui.showInfo(
+      'Montée identique à la trace principale : sa validation est héritée.',
+    )
+    return
+  }
   altimetrieStore.toggleClimbValidated(id)
 }
 
@@ -1112,6 +1254,12 @@ function onValidateClimb(id: number): void {
  * d'altitude du groupe dans le GPX, puis régénère l'analyse altimétrique.
  */
 async function onValidateTunnel(id: string): Promise<void> {
+  if (isSharedTunnel(id)) {
+    ui.showInfo(
+      'Tunnel identique à la trace principale : sa validation est héritée.',
+    )
+    return
+  }
   try {
     await tunnelsStore.toggleGroupValidated(id)
   } catch (error) {
@@ -1135,6 +1283,12 @@ function reportTunnelError(error: unknown, fallback: string): void {
 
 async function onMergeClimb(id: number): Promise<void> {
   if (!traceId.value) return
+  if (isSharedClimb(id)) {
+    ui.showInfo(
+      'Montée identique à la trace principale : elle ne se modifie pas depuis l’alternative.',
+    )
+    return
+  }
   if (creating.value) {
     ui.showWarning(
       "Terminez ou annulez la création de montée avant de modifier la liste.",
@@ -1209,38 +1363,59 @@ function finishExit(): void {
   router.push({ name: 'accueil' })
 }
 
-onMounted(async () => {
-  if (!traceId.value) {
-    ui.showError('Aucune trace à analyser.')
-    router.replace({ name: 'accueil' })
-    initializing.value = false
-    return
-  }
+/** Source chargée : évite de recharger sur un changement de query sans effet. */
+const loadedVariant = ref<TraceVariant | null>(null)
 
+/**
+ * Charge la session de la source courante : analyse, tunnels et éléments
+ * hérités de la principale. Appelée au montage puis à chaque bascule.
+ */
+async function loadSession(): Promise<void> {
+  if (!traceId.value) return
+  initializing.value = true
+  errorMessage.value = null
   try {
-    await settingsStore.loadSettings()
     await tracesStore.loadTraces()
 
-    const trace = tracesStore.traces.find(entry => entry.id === traceId.value)
-    if (!trace) {
+    const current = trace.value
+    if (!current) {
       ui.showError('Trace introuvable.')
       router.replace({ name: 'accueil' })
       return
     }
-    if (trace.audit_status !== 'clean') {
+    if (current.audit_status !== 'clean') {
       ui.showWarning(
         "L'altimétrie n'est disponible qu'après nettoyage de la trace.",
       )
       router.replace({ name: 'accueil' })
       return
     }
+    if (variant.value === 'alternative' && !current.alternative?.published_at) {
+      ui.showWarning('Aucune trace alternative publiée pour ce circuit.')
+      await switchVariant('main')
+      return
+    }
+
+    const source = variant.value
+    const alternative = current.alternative
+    const tunnelsStatus =
+      source === 'alternative'
+        ? alternative?.tunnels_status
+        : current.tunnels_status
+    const altimetrieValidated =
+      source === 'alternative'
+        ? alternative?.altimetrie_validated ?? false
+        : current.altimetrie_validated
 
     try {
       // Le cache a pu être rempli avant un nettoyage qui réécrit le GPX et
       // `trace.geojson` : on force une relecture pour colorer les segments
       // sur la géométrie réellement nettoyée.
-      tracesStore.invalidateGeometry(traceId.value)
-      traceGeometry.value = await tracesStore.getTraceGeometry(traceId.value)
+      tracesStore.invalidateGeometry(traceId.value, source)
+      traceGeometry.value = await tracesStore.getTraceGeometry(
+        traceId.value,
+        source,
+      )
     } catch (error) {
       console.warn(
         `[Altimetrie] Géométrie indisponible pour ${traceId.value} :`,
@@ -1251,7 +1426,8 @@ onMounted(async () => {
     await altimetrieStore.loadOrDetect(
       traceId.value,
       buildParams(),
-      trace.altimetrie_validated,
+      altimetrieValidated,
+      source,
     )
 
     // Onglet Tunnels : fichier éventuel (ou état local vide pour permettre la
@@ -1259,10 +1435,13 @@ onMounted(async () => {
     // globale ; un fichier vide hors couverture n'est pas « validé ».
     await tunnelsStore.loadOrCreate(
       traceId.value,
-      trace.tunnels_status === 'success',
-      trace.tunnels_status === 'outside_coverage',
+      tunnelsStatus === 'success',
+      tunnelsStatus === 'outside_coverage',
+      source,
     )
+    await refreshSharedElements()
     sessionReady.value = true
+    loadedVariant.value = source
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Analyse altimétrique impossible.'
@@ -1271,6 +1450,89 @@ onMounted(async () => {
   } finally {
     initializing.value = false
   }
+}
+
+/**
+ * Recalcule les montées et tunnels de l'alternative identiques à la principale.
+ * Sur la source principale, ou sans alternative publiée, il n'y a rien à
+ * hériter.
+ */
+async function refreshSharedElements(): Promise<void> {
+  if (variant.value !== 'alternative' || !traceId.value) {
+    sharedClimbIds.value = []
+    sharedTunnelKeys.value = []
+    return
+  }
+  try {
+    const shared = await invoke<{
+      climbIds: number[]
+      tunnelGroupKeys: string[]
+    }>('alternative_shared_elements', { traceId: traceId.value })
+    sharedClimbIds.value = shared.climbIds
+    sharedTunnelKeys.value = shared.tunnelGroupKeys
+  } catch (error) {
+    console.warn('[Altimetrie] Éléments partagés indisponibles :', error)
+    sharedClimbIds.value = []
+    sharedTunnelKeys.value = []
+  }
+}
+
+/** Écrit la source choisie dans la query : le watcher recharge la session. */
+async function switchVariant(next: TraceVariant): Promise<void> {
+  // Une création en cours n'a pas de sens sur l'autre source.
+  creating.value = false
+  creatingTunnel.value = false
+  createHelpOpen.value = false
+  tunnelCreateHelpOpen.value = false
+  const query = { ...route.query }
+  if (next === 'alternative') query.variant = 'alternative'
+  else delete query.variant
+  await router.replace({ query })
+}
+
+/** Sélecteur de la toolbar : confirmation si du travail serait perdu. */
+function onVariantChange(next: TraceVariant): void {
+  if (next === variant.value) return
+  if (hasExitWork.value) {
+    pendingVariant.value = next
+    dialogSwitchOpen.value = true
+    return
+  }
+  void switchVariant(next)
+}
+
+/** Bascule confirmée : les modifications non enregistrées sont abandonnées. */
+function confirmSwitch(): void {
+  dialogSwitchOpen.value = false
+  void switchVariant(pendingVariant.value)
+}
+
+onMounted(async () => {
+  if (!traceId.value) {
+    ui.showError('Aucune trace à analyser.')
+    router.replace({ name: 'accueil' })
+    initializing.value = false
+    return
+  }
+
+  await settingsStore.loadSettings()
+  await tracesStore.loadTraces()
+
+  // Query alternative sur un circuit sans GPX alternatif publié : retomber sur
+  // la source principale avant de charger la session.
+  if (variant.value === 'alternative' && !alternativePublished.value) {
+    ui.showWarning('Aucune trace alternative publiée pour ce circuit.')
+    await switchVariant('main')
+  }
+
+  await loadSession()
+})
+
+// Le changement de query (sélecteur, histoire) recharge la session quand elle
+// est déjà chargée. Le montage initial passe par `loadSession` directement.
+watch(variant, next => {
+  if (!sessionReady.value || next === loadedVariant.value) return
+  void loadSession()
 })
 
 onUnmounted(() => {
@@ -1282,10 +1544,7 @@ onUnmounted(() => {
 // ─── Proposition d'enregistrement à l'achèvement de l'examen ────────
 
 watch(
-  [
-    () => altimetrieStore.validatedClimbCount,
-    () => altimetrieStore.climbs.length,
-  ],
+  [() => climbExaminedCount.value, () => climbTotalCount.value],
   ([examined, total], previous) => {
     if (!sessionReady.value || activeTab.value !== 'climbs') return
     if (dialogExitOpen.value || dialogRecalcOpen.value) return
@@ -1302,10 +1561,7 @@ watch(
 )
 
 watch(
-  [
-    () => tunnelsStore.validatedGroupCount,
-    () => tunnelCount.value,
-  ],
+  [() => tunnelExaminedCount.value, () => ownTunnelGroups.value.length],
   ([examined, total], previous) => {
     if (!sessionReady.value || activeTab.value !== 'tunnels') return
     if (dialogExitOpen.value || dialogRecalcOpen.value) return

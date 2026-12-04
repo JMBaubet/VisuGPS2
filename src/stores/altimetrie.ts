@@ -9,6 +9,7 @@ import {
   applyClimbEnvelope,
   type ClimbHandle,
 } from '../utils/altimetrieClimbs'
+import type { TraceVariant } from './traces'
 
 /** Paramètres du pipeline, miroir de `AltimetrieParams` côté Rust. */
 export interface AltimetrieParams {
@@ -170,6 +171,14 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   /** Aperçu local d'une borne déplacée, affiché sans attendre le backend. */
   const boundsDraft = ref<BoundsDraft | null>(null)
   /**
+   * Source analysée : analyse principale ou celle de la trace alternative.
+   *
+   * Posée au chargement et au recalcul ; toutes les commandes d'édition
+   * (aperçu, sauvegarde) l'emportent avec elles, sans la redemander aux
+   * appelants — une seule vue pilote le store.
+   */
+  const variant = ref<TraceVariant>('main')
+  /**
    * Distances cumulées (m) des **points de la trace**, fournies par la vue.
    *
    * C'est la grille d'accrochage des montées : le backend résout les bornes sur
@@ -215,21 +224,32 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   )
 
   // ─── Actions ───────────────────────────────────────────────────────
+  /** Argument `variant` des commandes : absent pour la source principale. */
+  function variantArgs(): { variant?: TraceVariant } {
+    return variant.value === 'alternative' ? { variant: 'alternative' } : {}
+  }
+
   /**
    * Charge l'analyse existante ou la génère si le fichier est absent.
    *
    * C'est le point d'entrée de la vue : les traces importées avant la
    * fonctionnalité, ou dont la génération automatique a échoué, sont couvertes
-   * à la première ouverture.
+   * à la première ouverture. `source` choisit l'analyse principale ou celle de
+   * la trace alternative.
    */
   async function loadOrDetect(
     traceId: string,
     params: AltimetrieParams,
     persistedValidated = false,
+    source: TraceVariant = 'main',
   ): Promise<void> {
+    variant.value = source
     loading.value = true
     try {
-      const existing = await invoke<AltimetrieFile | null>('altimetrie_load', { traceId })
+      const existing = await invoke<AltimetrieFile | null>('altimetrie_load', {
+        traceId,
+        ...variantArgs(),
+      })
       if (existing) {
         file.value = existing
         // Un fichier existant conserve l'état de validation persisté.
@@ -237,7 +257,11 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       } else {
         // La détection produit une analyse neuve : le backend repose le
         // drapeau du registre, la validation appartient à l'opérateur.
-        file.value = await invoke<AltimetrieFile>('altimetrie_detect', { traceId, params })
+        file.value = await invoke<AltimetrieFile>('altimetrie_detect', {
+          traceId,
+          params,
+          ...variantArgs(),
+        })
         validated.value = false
       }
       dirty.value = false
@@ -249,10 +273,19 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   }
 
   /** Rejoue la détection avec les paramètres fournis (recalcul explicite). */
-  async function detect(traceId: string, params: AltimetrieParams): Promise<void> {
+  async function detect(
+    traceId: string,
+    params: AltimetrieParams,
+    source: TraceVariant = variant.value,
+  ): Promise<void> {
+    variant.value = source
     loading.value = true
     try {
-      file.value = await invoke<AltimetrieFile>('altimetrie_detect', { traceId, params })
+      file.value = await invoke<AltimetrieFile>('altimetrie_detect', {
+        traceId,
+        params,
+        ...variantArgs(),
+      })
       dirty.value = false
       // Le backend repose le drapeau du registre : l'analyse recalculée n'a pas
       // été relue par l'opérateur.
@@ -280,6 +313,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       file.value = await invoke<AltimetrieFile>('altimetrie_preview', {
         traceId,
         climbs,
+        ...variantArgs(),
       })
       dirty.value = true
     } catch (error) {
@@ -408,6 +442,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       file.value = await invoke<AltimetrieFile>('altimetrie_save', {
         traceId,
         climbs,
+        ...variantArgs(),
       })
       dirty.value = false
       // `altimetrie_save` pose le drapeau dans le registre : c'est la
@@ -639,8 +674,16 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
    * `validated` vient du registre (`altimetrie_validated`), seul juge de
    * l'état : une régénération le repose à `false`.
    */
-  async function reload(traceId: string, persistedValidated = false): Promise<void> {
-    const next = await invoke<AltimetrieFile | null>('altimetrie_load', { traceId })
+  async function reload(
+    traceId: string,
+    persistedValidated = false,
+    source: TraceVariant = 'main',
+  ): Promise<void> {
+    variant.value = source
+    const next = await invoke<AltimetrieFile | null>('altimetrie_load', {
+      traceId,
+      ...variantArgs(),
+    })
     if (!next) return
 
     file.value = next
@@ -660,6 +703,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     selectedClimbId.value = null
     boundsDraft.value = null
     traceDistances.value = []
+    variant.value = 'main'
   }
 
   return {
@@ -671,6 +715,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     validated,
     selectedClimbId,
     traceDistances,
+    variant,
     // Getters
     displayFile,
     climbs,

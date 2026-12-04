@@ -269,6 +269,8 @@ export const useTunnelsStore = defineStore('tunnels', () => {
   const selectedTunnelId = ref<string | null>(null)
   const boundsDraft = ref<TunnelBoundsDraft | null>(null)
   const viewTraceId = ref<string | null>(null)
+  /** Source de la vue : fichiers et GPX principaux ou alternatifs. */
+  const viewVariant = ref<TraceVariant>('main')
   const requirements = ref<TunnelRequirements | null>(null)
   const loadError = ref<string | null>(null)
 
@@ -388,12 +390,17 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     traceId: string,
     persistedValidated = false,
     outsideCoverageFile = false,
+    source: TraceVariant = 'main',
   ): Promise<void> {
     viewTraceId.value = traceId
+    viewVariant.value = source
     loading.value = true
     loadError.value = null
     try {
-      const loaded = await invoke<TunnelFile | null>('tunnels_load', { traceId })
+      const loaded = await invoke<TunnelFile | null>('tunnels_load', {
+        traceId,
+        ...(source === 'alternative' ? { variant: 'alternative' } : {}),
+      })
       if (viewTraceId.value !== traceId) return
       if (loaded) {
         file.value = loaded
@@ -659,7 +666,10 @@ export const useTunnelsStore = defineStore('tunnels', () => {
    * altimétrique est régénérée : le profil est rechargé pour suivre la
    * correction. Ne pose pas `validated` — c'est le rôle du bouton de la barre.
    */
-  async function commit(traceId: string): Promise<TunnelFile> {
+  async function commit(
+    traceId: string,
+    source: TraceVariant = viewVariant.value,
+  ): Promise<TunnelFile> {
     const current = file.value
     if (!current) {
       throw new Error("Aucun fichier de tunnels n'est chargé.")
@@ -671,8 +681,8 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     // Deux gestes rapprochés ne doivent pas se chevaucher : chaque écriture part
     // après la précédente, même si la précédente a échoué.
     const run = commitChain.then(
-      () => commitNow(traceId, payload),
-      () => commitNow(traceId, payload),
+      () => commitNow(traceId, payload, source),
+      () => commitNow(traceId, payload, source),
     )
     commitChain = run.then(
       () => undefined,
@@ -681,17 +691,31 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     return run
   }
 
-  async function commitNow(traceId: string, tunnels: Tunnel[]): Promise<TunnelFile> {
+  async function commitNow(
+    traceId: string,
+    tunnels: Tunnel[],
+    variant: TraceVariant,
+  ): Promise<TunnelFile> {
     // État local au moment du départ : s'il a changé depuis, un geste plus
     // récent a pris la main et son commit écrira le bon état — ne pas l'écraser.
     const started = file.value
     const tracesStore = useTracesStore()
-    const previousHash = tracesStore.traces.find(trace => trace.id === traceId)?.hash
+    const traceOf = () => tracesStore.traces.find(trace => trace.id === traceId)
+    // L'empreinte suivie est celle du GPX source : celui de la principale, ou
+    // celui du GPX alternatif publié.
+    const hashOf = () => {
+      const trace = traceOf()
+      return variant === 'alternative'
+        ? trace?.alternative?.gpx_hash
+        : trace?.hash
+    }
+    const previousHash = hashOf()
     saving.value = true
     try {
       const saved = await invoke<TunnelFile>('tunnels_save', {
         traceId,
         tunnels,
+        ...(variant === 'alternative' ? { variant: 'alternative' } : {}),
       })
       fileExists.value = true
       if (file.value === started) {
@@ -704,13 +728,13 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       // L'empreinte a changé : le backend a réécrit le GPX (lissage appliqué ou
       // rétabli) et régénéré l'analyse altimétrique. La comparaison d'empreinte
       // est exacte, là où l'horodatage de `altimetrie.json` est à la seconde.
-      const nextHash = tracesStore.traces.find(trace => trace.id === traceId)?.hash
-      if (previousHash !== nextHash) {
+      if (previousHash !== hashOf()) {
         const validated =
-          tracesStore.traces.find(trace => trace.id === traceId)
-            ?.altimetrie_validated ?? false
+          variant === 'alternative'
+            ? traceOf()?.alternative?.altimetrie_validated ?? false
+            : traceOf()?.altimetrie_validated ?? false
         try {
-          await useAltimetrieStore().reload(traceId, validated)
+          await useAltimetrieStore().reload(traceId, validated, variant)
         } catch (error) {
           console.warn(
             "[tunnels] Rechargement de l'altimétrie impossible :",
@@ -724,8 +748,11 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     }
   }
 
-  async function save(traceId: string): Promise<TunnelFile> {
-    const saved = await commit(traceId)
+  async function save(
+    traceId: string,
+    source: TraceVariant = viewVariant.value,
+  ): Promise<TunnelFile> {
+    const saved = await commit(traceId, source)
     validated.value = true
     return saved
   }
@@ -763,6 +790,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     selectedTunnelId.value = null
     boundsDraft.value = null
     viewTraceId.value = null
+    viewVariant.value = 'main'
     requirements.value = null
     loadError.value = null
     lastError.value = null
@@ -892,11 +920,12 @@ export const useTunnelsStore = defineStore('tunnels', () => {
           failed.delete(key)
           done += 1
           if (result.outsideCoverage) uncovered.push(label)
-          const isMainView =
-            item.variant === 'main' && viewTraceId.value === traceId
+          // La vue suit la source qu'elle affiche : principale ou alternative.
+          const isViewSource =
+            viewTraceId.value === traceId && viewVariant.value === item.variant
           const hadSmoothing =
-            isMainView && (file.value?.elevationBackups?.length ?? 0) > 0
-          if (isMainView) {
+            isViewSource && (file.value?.elevationBackups?.length ?? 0) > 0
+          if (isViewSource) {
             file.value = result.file
             fileExists.value = true
             validated.value = result.status === 'success'
@@ -909,7 +938,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
             // La détection a rétabli les altitudes d'origine et régénéré
             // l'analyse : le profil doit suivre, comme après un commit.
             try {
-              await useAltimetrieStore().reload(traceId, false)
+              await useAltimetrieStore().reload(traceId, false, item.variant)
             } catch (error) {
               console.warn(
                 "[tunnels] Rechargement de l'altimétrie impossible :",

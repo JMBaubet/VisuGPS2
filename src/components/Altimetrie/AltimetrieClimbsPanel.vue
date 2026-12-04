@@ -37,6 +37,7 @@
               :alt-max="altMax"
               :total-distance-m="totalDistanceM"
               :selected="climb.id === selectedId"
+              :locked="sharedClimbIds.includes(climb.id)"
               @click="emit('select', climb.id)"
               @delete="emit('delete', climb.id)"
               @split="emit('split', climb.id)"
@@ -83,6 +84,7 @@
               :selected="selectedTunnelIds.includes(group.id)"
               :can-merge="canMerge(group)"
               :previous-gap-m="previousGapM(group)"
+              :locked="isTunnelShared(group)"
               @click="emit('select-tunnel', group.id)"
               @delete="emit('delete-tunnel', group.id)"
               @merge="emit('merge-tunnel', group.id)"
@@ -208,6 +210,10 @@ const props = defineProps<{
   /** Le widget de profil sait créer un tunnel (étape suivante). */
   canCreateTunnel: boolean
   mergeGapM: number
+  /** Montées de l'alternative identiques à la principale (validation héritée). */
+  sharedClimbIds: number[]
+  /** Clés des groupes de tunnels partagés (`groupId`, ou id du tunnel isolé). */
+  sharedTunnelKeys: string[]
 }>()
 
 const emit = defineEmits<{
@@ -238,6 +244,16 @@ const tab = computed({
     emit('update:activeTab', value === 'tunnels' ? 'tunnels' : 'climbs')
   },
 })
+
+/** Clé d'identité d'un groupe : son `groupId`, ou l'id de son tronçon isolé. */
+function tunnelGroupKey(group: TunnelGroup): string {
+  return group.groupId ?? group.id
+}
+
+/** Le groupe est identique à celui de la trace principale. */
+function isTunnelShared(group: TunnelGroup): boolean {
+  return props.sharedTunnelKeys.includes(tunnelGroupKey(group))
+}
 
 /** Écart en mètres avec le groupe précédent, ou `null` pour le premier. */
 function previousGapM(group: TunnelGroup): number | null {
