@@ -53,6 +53,35 @@ export interface TracePoint {
  */
 export type CommunesStatus = 'none' | 'partial' | 'complete'
 
+/**
+ * Source d'une trace : la principale, ou sa **trace alternative** dérivée et
+ * stockée dans `traces/{trace_id}/alternative/`.
+ */
+export type TraceVariant = 'main' | 'alternative'
+
+/**
+ * Méta de la trace alternative, miroir de `AlternativeMeta` (Rust). Absente
+ * (`null`) tant qu'aucune alternative n'existe.
+ */
+export interface AlternativeMeta {
+  /** Distance 3D du GPX alternatif publié (m). */
+  distance_m: number
+  /** Empreinte SHA256 du GPX alternatif publié. */
+  gpx_hash: string | null
+  /** D+ lissé de l'altimétrie alternative, `null` tant qu'elle n'existe pas. */
+  dplus_m: number | null
+  /** Date de publication du GPX alternatif, `null` tant qu'il n'est pas publié. */
+  published_at: string | null
+  updated_at: string
+  altimetrie_validated: boolean
+  altimetrie_climb_count: number | null
+  tunnels_status: string | null
+  tunnels_count: number | null
+  communes_status: string | null
+  multiride_status: string | null
+  multiride_complete: boolean | null
+}
+
 /** Métadonnées complètes d'une trace importée. */
 export interface TraceMetadata {
   /** Identifiant unique (UUID v4). */
@@ -176,6 +205,12 @@ export interface TraceMetadata {
    * l'infobulle de l'icône combinée.
    */
   tunnels_count: number | null
+  /**
+   * Trace alternative dérivée de celle-ci, ou `null`. Elle vit dans son
+   * sous-dossier et n'a pas d'entrée de registre propre : la supprimer avec la
+   * principale est une cascade du dossier.
+   */
+  alternative: AlternativeMeta | null
 }
 
 // --- Store ---
@@ -207,6 +242,11 @@ export const useTracesStore = defineStore('traces', () => {
   const visibleTraceIds = ref<Set<string>>(new Set())
   /** Cache des géométries (LineString) déjà chargées depuis le backend, keyé par id. */
   const geometryCache = new Map<string, GeoJSON.Feature>()
+
+  /** Clé de cache d'une source : l'identifiant seul pour la principale. */
+  function geometryKey(traceId: string, variant: TraceVariant = 'main'): string {
+    return variant === 'alternative' ? `${traceId}:alternative` : traceId
+  }
 
   // Getters
   const traceCount = computed(() => traces.value.length)
@@ -251,11 +291,29 @@ export const useTracesStore = defineStore('traces', () => {
       // `trace.geojson` est régénéré, mais le cache mémoire détient encore
       // l'ancienne LineString. On l'invalide avant de publier la liste, sinon la
       // carte continuerait d'afficher la trace d'avant la réécriture.
-      const previousHashes = new Map(traces.value.map(t => [t.id, t.hash]))
+      const previousHashes = new Map<string, string>()
+      for (const trace of traces.value) {
+        previousHashes.set(trace.id, trace.hash)
+        if (trace.alternative?.gpx_hash) {
+          previousHashes.set(
+            geometryKey(trace.id, 'alternative'),
+            trace.alternative.gpx_hash,
+          )
+        }
+      }
       for (const trace of next) {
         const previous = previousHashes.get(trace.id)
         if (previous !== undefined && previous !== trace.hash) {
           geometryCache.delete(trace.id)
+        }
+
+        const altKey = geometryKey(trace.id, 'alternative')
+        const previousAlt = previousHashes.get(altKey)
+        const nextAlt = trace.alternative?.gpx_hash ?? undefined
+        if (previousAlt !== nextAlt) {
+          // Alternative apparue, disparue ou republiée : la géométrie en cache
+          // ne décrit plus le fichier.
+          geometryCache.delete(altKey)
         }
       }
       traces.value = next
@@ -312,6 +370,7 @@ export const useTracesStore = defineStore('traces', () => {
     try {
       await invoke('delete_trace', { traceId })   // camelCase TS → trace_id Rust
       geometryCache.delete(traceId)               // invalider le cache de géométrie
+      geometryCache.delete(geometryKey(traceId, 'alternative'))
       await loadTraces()                           // recharger (source de vérité = backend)
     } finally {
       loading.value = false
@@ -348,15 +407,19 @@ export const useTracesStore = defineStore('traces', () => {
    * suppression d'une trace, et `loadTraces` invalide les entrées dont le GPX a
    * été réécrit (empreinte modifiée).
    */
-  async function getTraceGeometry(traceId: string): Promise<GeoJSON.Feature> {
-    const cached = geometryCache.get(traceId)
+  async function getTraceGeometry(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): Promise<GeoJSON.Feature> {
+    const key = geometryKey(traceId, variant)
+    const cached = geometryCache.get(key)
     if (cached) return cached
 
     const result = await invoke<{ id: string; geometry: GeoJSON.Feature }>(
       'get_trace_geometry',
-      { traceId },
+      variant === 'alternative' ? { traceId, variant } : { traceId },
     )
-    geometryCache.set(traceId, result.geometry)
+    geometryCache.set(key, result.geometry)
     return result.geometry
   }
 
@@ -367,10 +430,13 @@ export const useTracesStore = defineStore('traces', () => {
    * 3D cumulée (Haversine + delta_alt). Pas de cache côté frontend (les
    * points ne sont chargés qu'une fois à l'entrée en édition).
    */
-  async function getTracePoints(traceId: string): Promise<TracePoint[]> {
+  async function getTracePoints(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): Promise<TracePoint[]> {
     const result = await invoke<{ id: string; points: TracePoint[] }>(
       'get_trace_points',
-      { traceId },
+      variant === 'alternative' ? { traceId, variant } : { traceId },
     )
     return result.points
   }
@@ -380,8 +446,11 @@ export const useTracesStore = defineStore('traces', () => {
    * source change, ex. après une finalisation de nettoyage) afin que la
    * prochaine lecture relise le backend.
    */
-  function invalidateGeometry(traceId: string) {
-    geometryCache.delete(traceId)
+  function invalidateGeometry(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ) {
+    geometryCache.delete(geometryKey(traceId, variant))
   }
 
   /**

@@ -17,7 +17,7 @@
 // `unlockEdition` la lève pour la session, et la réapplication réécrit le GPX.
 
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, shallowRef, computed } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useCommunesStore } from './communes'
 import { useTunnelsStore } from './tunnels'
@@ -374,6 +374,68 @@ export interface AuditRestoreMode {
   locked: boolean
 }
 
+// ─── Trace alternative ────────────────────────────────────────────────
+
+/** Vue IPC de l'état éditable de la trace alternative. */
+export interface AlternativeStateView {
+  traceId: string
+  points: AuditPoint[]
+  edits: TraceEdit[]
+  distanceM: number
+  dplusM: number
+  publishedAt: string | null
+  needsPublish: boolean
+}
+
+/** Résultat de la publication du GPX alternatif. */
+export interface AlternativeWriteResult {
+  publishedAt: string
+  distanceM: number
+  dplusM: number | null
+  needsPublish: boolean
+}
+
+/**
+ * Instantané de l'état principal, mis de côté le temps du mode alternative.
+ * Les tableaux sont conservés par référence : les commandes d'édition les
+ * remplacent, elles ne les mutent pas en place.
+ */
+interface MainAuditSnapshot {
+  working: AuditPoint[]
+  findings: Finding[]
+  edits: TraceEdit[]
+  selectedEditSegment: SelectedEditSegment | null
+  editorMode: EditorMode | null
+  editorNodes: EditNode[]
+  editorProfiles: EditProfile[]
+  editorCoords: LatLon[][]
+  editorStatus: EditSegmentStatus[]
+  editorErrors: (string | null)[]
+  editorNextProfile: EditProfile
+  editorMessage: string | null
+  params: AuditParams | null
+  selectedFindingId: string | null
+  nextPointId: number
+  analysisDurationMs: number
+  totalDistanceM: number
+  overlays: MapOverlay[]
+  deletePreview: DeletePreview | null
+  routePreview: RoutePreview | null
+  routeRange: [number, number] | null
+  deleteRange: [number, number] | null
+  isConsultation: boolean
+  dirty: boolean
+  archivedAt: string | null
+  sessionHadArchive: boolean
+  startedValidated: boolean
+  archivePersisted: boolean
+  gpWritten: boolean
+  baselineSignature: string | null
+  alertOpen: boolean
+  alertTitle: string
+  alertMessage: string
+}
+
 export const useAuditStore = defineStore('audit', () => {
   // ─── State ─────────────────────────────────────────────────────
   const currentTraceId = ref<string | null>(null)
@@ -470,6 +532,22 @@ export const useAuditStore = defineStore('audit', () => {
    */
   const baselineSignature = ref<string | null>(null)
 
+  // ─── Mode trace alternative ────────────────────────────────────
+  /** `true` quand la vue édite l'alternative au lieu de la source principale. */
+  const alternativeMode = ref(false)
+  /** Distance de la trace de travail alternative (m), mise à jour à chaque geste. */
+  const alternativeDistanceM = ref(0)
+  /** D+ brut estimé de la trace de travail alternative (m). */
+  const alternativeDplusM = ref(0)
+  /** Date de publication du GPX alternatif, `null` tant qu'il n'est pas publié. */
+  const alternativePublishedAt = ref<string | null>(null)
+  /** `true` quand l'état diffère du GPX alternatif publié. */
+  const alternativeNeedsPublish = ref(false)
+  /** Une publication est en cours : édition et second clic sont bloqués. */
+  const alternativeBusy = ref(false)
+  /** État principal mis de côté à l'entrée du mode alternative. */
+  const mainSnapshot = shallowRef<MainAuditSnapshot | null>(null)
+
   // ─── Getters ───────────────────────────────────────────────────
   const pendingCount = computed(
     () => findings.value.filter((f) => f.status === 'pending').length,
@@ -495,6 +573,7 @@ export const useAuditStore = defineStore('audit', () => {
    */
   const canApply = computed(
     () =>
+      !alternativeMode.value &&
       !isConsultation.value &&
       dirty.value &&
       allProcessed.value &&
@@ -509,6 +588,7 @@ export const useAuditStore = defineStore('audit', () => {
    */
   const hasUnappliedWork = computed(
     () =>
+      !alternativeMode.value &&
       dirty.value &&
       (pendingCount.value > 0 ||
         hasWorkInProgress.value ||
@@ -536,6 +616,14 @@ export const useAuditStore = defineStore('audit', () => {
    * validation. Défense en profondeur — l'interface masque déjà ces actions.
    */
   function assertEditable(): void {
+    if (alternativeMode.value) {
+      if (alternativeBusy.value) {
+        throw new Error(
+          "Publication de la trace alternative en cours : attendez la fin.",
+        )
+      }
+      return
+    }
     if (isConsultation.value) {
       throw new Error(
         "Audit verrouillé : utilisez « Déverrouiller » pour le modifier.",
@@ -543,11 +631,142 @@ export const useAuditStore = defineStore('audit', () => {
     }
   }
 
+  /** Refuse les actions sur les anomalies en mode trace alternative. */
+  function assertFindingsAvailable(): void {
+    if (alternativeMode.value) {
+      throw new Error(
+        "Les anomalies de la source ne sont pas disponibles en mode trace alternative.",
+      )
+    }
+  }
+
+  // ─── Mode trace alternative : instantané et persistance ─────────
+
+  /** Capture l'état principal avant de basculer sur l'alternative. */
+  function snapshotMainState(): MainAuditSnapshot {
+    return {
+      working: working.value,
+      findings: findings.value,
+      edits: edits.value,
+      selectedEditSegment: selectedEditSegment.value,
+      editorMode: editorMode.value,
+      editorNodes: editorNodes.value,
+      editorProfiles: editorProfiles.value,
+      editorCoords: editorCoords.value,
+      editorStatus: editorStatus.value,
+      editorErrors: editorErrors.value,
+      editorNextProfile: editorNextProfile.value,
+      editorMessage: editorMessage.value,
+      params: params.value,
+      selectedFindingId: selectedFindingId.value,
+      nextPointId: nextPointId.value,
+      analysisDurationMs: analysisDurationMs.value,
+      totalDistanceM: totalDistanceM.value,
+      overlays: overlays.value,
+      deletePreview: deletePreview.value,
+      routePreview: routePreview.value,
+      routeRange: routeRange.value,
+      deleteRange: deleteRange.value,
+      isConsultation: isConsultation.value,
+      dirty: dirty.value,
+      archivedAt: archivedAt.value,
+      sessionHadArchive: sessionHadArchive.value,
+      startedValidated: startedValidated.value,
+      archivePersisted: archivePersisted.value,
+      gpWritten: gpWritten.value,
+      baselineSignature: baselineSignature.value,
+      alertOpen: alertOpen.value,
+      alertTitle: alertTitle.value,
+      alertMessage: alertMessage.value,
+    }
+  }
+
+  /** Restaure l'état principal mis de côté à l'entrée du mode alternative. */
+  function restoreMainSnapshot(): void {
+    const snapshot = mainSnapshot.value
+    if (!snapshot) return
+    working.value = snapshot.working
+    findings.value = snapshot.findings
+    edits.value = snapshot.edits
+    selectedEditSegment.value = snapshot.selectedEditSegment
+    editorMode.value = snapshot.editorMode
+    editorNodes.value = snapshot.editorNodes
+    editorProfiles.value = snapshot.editorProfiles
+    editorCoords.value = snapshot.editorCoords
+    editorStatus.value = snapshot.editorStatus
+    editorErrors.value = snapshot.editorErrors
+    editorNextProfile.value = snapshot.editorNextProfile
+    editorMessage.value = snapshot.editorMessage
+    params.value = snapshot.params
+    selectedFindingId.value = snapshot.selectedFindingId
+    nextPointId.value = snapshot.nextPointId
+    analysisDurationMs.value = snapshot.analysisDurationMs
+    totalDistanceM.value = snapshot.totalDistanceM
+    overlays.value = snapshot.overlays
+    deletePreview.value = snapshot.deletePreview
+    routePreview.value = snapshot.routePreview
+    routeRange.value = snapshot.routeRange
+    deleteRange.value = snapshot.deleteRange
+    isConsultation.value = snapshot.isConsultation
+    dirty.value = snapshot.dirty
+    archivedAt.value = snapshot.archivedAt
+    sessionHadArchive.value = snapshot.sessionHadArchive
+    startedValidated.value = snapshot.startedValidated
+    archivePersisted.value = snapshot.archivePersisted
+    gpWritten.value = snapshot.gpWritten
+    baselineSignature.value = snapshot.baselineSignature
+    alertOpen.value = snapshot.alertOpen
+    alertTitle.value = snapshot.alertTitle
+    alertMessage.value = snapshot.alertMessage
+    mainSnapshot.value = null
+  }
+
+  /** Efface tout état de mode alternative, sans restaurer l'instantané. */
+  function resetAlternativeState(): void {
+    alternativeMode.value = false
+    mainSnapshot.value = null
+    alternativeDistanceM.value = 0
+    alternativeDplusM.value = 0
+    alternativePublishedAt.value = null
+    alternativeNeedsPublish.value = false
+    alternativeBusy.value = false
+  }
+
+  /** Publie la vue IPC de l'état alternatif dans les refs du store. */
+  function applyAlternativeView(view: AlternativeStateView): void {
+    working.value = view.points
+    edits.value = view.edits
+    alternativeDistanceM.value = view.distanceM
+    alternativeDplusM.value = view.dplusM
+    alternativePublishedAt.value = view.publishedAt
+    alternativeNeedsPublish.value = view.needsPublish
+    totalDistanceM.value = view.distanceM
+    dirty.value = view.needsPublish
+    nextPointId.value = 0
+    syncNextPointId()
+  }
+
+  /**
+   * Persiste l'état alternatif. Sans modification, rien n'est écrit (l'état
+   * vide n'a pas de sens, et une alternative publiée sans modification est
+   * gérée par le flux de suppression du front).
+   */
+  async function persistAlternative(): Promise<void> {
+    if (!currentTraceId.value || edits.value.length === 0) return
+    const view = await invoke<AlternativeStateView>('alternative_save_state', {
+      traceId: currentTraceId.value,
+      points: working.value,
+      edits: edits.value,
+    })
+    applyAlternativeView(view)
+  }
+
   /**
    * Lance la détection (AR + RP) sur la trace donnée.
    * Remplace intégralement l'état courant, puis **archive** le résultat.
    */
   async function runAudit(traceId: string, p: AuditParams): Promise<void> {
+    resetAlternativeState()
     const result = await invoke<AuditDetectionResult>('audit_run_detection', {
       traceId,
       params: p,
@@ -591,6 +810,7 @@ export const useAuditStore = defineStore('audit', () => {
     de: number,
   ): Promise<void> {
     assertEditable()
+    assertFindingsAvailable()
     if (!currentTraceId.value) {
       throw new Error("Aucune trace en cours d'audit.")
     }
@@ -626,6 +846,7 @@ export const useAuditStore = defineStore('audit', () => {
     profile: 'driving-car' | 'cycling-road',
   ): Promise<void> {
     assertEditable()
+    assertFindingsAvailable()
     if (!currentTraceId.value) {
       throw new Error("Aucune trace en cours d'audit.")
     }
@@ -652,6 +873,7 @@ export const useAuditStore = defineStore('audit', () => {
   /** Marque un finding comme faux positif (trace inchangée). */
   async function markFp(findingId: string): Promise<void> {
     assertEditable()
+    assertFindingsAvailable()
     findings.value = await invoke<Finding[]>('audit_mark_fp', {
       findings: findings.value,
       findingId,
@@ -664,6 +886,7 @@ export const useAuditStore = defineStore('audit', () => {
   /** Retire le marqueur faux positif (retour à `pending`). */
   async function unmarkFp(findingId: string): Promise<void> {
     assertEditable()
+    assertFindingsAvailable()
     findings.value = await invoke<Finding[]>('audit_unmark_fp', {
       findings: findings.value,
       findingId,
@@ -680,6 +903,7 @@ export const useAuditStore = defineStore('audit', () => {
    */
   async function undoCorrection(findingId: string): Promise<void> {
     assertEditable()
+    assertFindingsAvailable()
     if (!currentTraceId.value) {
       throw new Error("Aucune trace en cours d'audit.")
     }
@@ -789,7 +1013,11 @@ export const useAuditStore = defineStore('audit', () => {
     if (!keepSelection) selectedEditSegment.value = null
     pruneEdits()
     syncNextPointId()
-    await loadMapOverlays()
+    if (alternativeMode.value) {
+      overlays.value = []
+    } else {
+      await loadMapOverlays()
+    }
     await persistOrWarn()
   }
 
@@ -1264,6 +1492,11 @@ export const useAuditStore = defineStore('audit', () => {
    */
   async function validateAndRewrite(): Promise<unknown> {
     assertEditable()
+    if (alternativeMode.value) {
+      throw new Error(
+        "La trace alternative n'a pas d'audit à appliquer : publiez ou modifiez son GPX.",
+      )
+    }
     if (!currentTraceId.value) {
       throw new Error("Aucune trace en cours d'audit.")
     }
@@ -1312,6 +1545,7 @@ export const useAuditStore = defineStore('audit', () => {
    * décide alors de relancer la détection (ou de n'afficher que la trace).
    */
   async function restore(traceId: string, mode: AuditRestoreMode): Promise<boolean> {
+    resetAlternativeState()
     isConsultation.value = mode.locked
     const archive = await invoke<AuditArchive | null>('audit_load_archive', {
       traceId,
@@ -1376,6 +1610,7 @@ export const useAuditStore = defineStore('audit', () => {
     p: AuditParams,
     locked: boolean,
   ): Promise<void> {
+    resetAlternativeState()
     const tracePoints = await useTracesStore().getTracePoints(traceId)
     const points: AuditPoint[] = tracePoints.map((point, index) => ({
       id: index,
@@ -1410,6 +1645,136 @@ export const useAuditStore = defineStore('audit', () => {
     await loadMapOverlays()
   }
 
+  // ─── Trace alternative ─────────────────────────────────────────
+
+  /**
+   * Entre dans le mode d'édition de la trace alternative.
+   *
+   * Refusé quand la principale n'est pas `clean`, ou quand la session
+   * principale porte des modifications non appliquées : la base de
+   * l'alternative est le GPX **sur disque**, pas une trace de travail non
+   * écrite. L'état principal est mis de côté, puis restauré à la sortie.
+   */
+  async function openAlternative(): Promise<void> {
+    if (alternativeMode.value) return
+    const traceId = currentTraceId.value
+    if (!traceId) throw new Error("Aucune trace en cours d'audit.")
+
+    const trace = useTracesStore().traces.find((item) => item.id === traceId)
+    if (!trace || trace.audit_status !== 'clean') {
+      throw new Error(
+        "La trace principale doit être auditée (clean) pour créer ou modifier une alternative.",
+      )
+    }
+    if (dirty.value || hasUnappliedWork.value) {
+      throw new Error(
+        "Appliquez ou annulez les modifications de la source avant de créer l'alternative.",
+      )
+    }
+
+    const view = await invoke<AlternativeStateView>('alternative_open', {
+      traceId,
+    })
+
+    mainSnapshot.value = snapshotMainState()
+    alternativeMode.value = true
+    findings.value = []
+    selectedFindingId.value = null
+    selectedEditSegment.value = null
+    resetEditor()
+    deletePreview.value = null
+    routePreview.value = null
+    routeRange.value = null
+    deleteRange.value = null
+    overlays.value = []
+    isConsultation.value = false
+    archivedAt.value = null
+    analysisDurationMs.value = 0
+    applyAlternativeView(view)
+  }
+
+  /**
+   * Quitte le mode alternative : persiste l'état s'il porte des modifications,
+   * puis restaure l'état principal mis de côté.
+   *
+   * Une écriture impossible lève l'erreur sans restaurer l'état : le mode reste
+   * ouvert pour ne pas perdre silencieusement les modifications.
+   */
+  async function closeAlternative(persistState = true): Promise<void> {
+    if (!alternativeMode.value) return
+    if (persistState && edits.value.length > 0) {
+      await persistAlternative()
+    }
+    restoreMainSnapshot()
+    alternativeMode.value = false
+    alternativeDistanceM.value = 0
+    alternativeDplusM.value = 0
+    alternativePublishedAt.value = null
+    alternativeNeedsPublish.value = false
+    alternativeBusy.value = false
+  }
+
+  /**
+   * Publie le GPX alternatif depuis l'état courant, puis recharge le registre.
+   * L'altimétrie et le multiride alternatifs sont générés par le backend ;
+   * les communes et tunnels sont demandés par la vue (files existantes).
+   */
+  async function createAlternativeGpx(): Promise<AlternativeWriteResult> {
+    if (!alternativeMode.value) {
+      throw new Error("Le mode trace alternative n'est pas actif.")
+    }
+    const traceId = currentTraceId.value
+    if (!traceId) throw new Error("Aucune trace en cours d'audit.")
+    if (edits.value.length === 0) {
+      throw new Error("Aucune modification à publier.")
+    }
+    if (alternativeBusy.value) {
+      throw new Error("Publication de la trace alternative déjà en cours.")
+    }
+
+    alternativeBusy.value = true
+    try {
+      await persistAlternative()
+      const result = await invoke<AlternativeWriteResult>(
+        'alternative_write_gpx',
+        { traceId },
+      )
+      alternativePublishedAt.value = result.publishedAt
+      alternativeDistanceM.value = result.distanceM
+      alternativeDplusM.value = result.dplusM ?? 0
+      alternativeNeedsPublish.value = result.needsPublish
+      totalDistanceM.value = result.distanceM
+      dirty.value = result.needsPublish
+      useTracesStore().invalidateGeometry(traceId, 'alternative')
+      await useTracesStore().loadTraces()
+      return result
+    } finally {
+      alternativeBusy.value = false
+    }
+  }
+
+  /**
+   * Supprime l'alternative entière (état, GPX, analyses, keyframes). Si le mode
+   * alternative est actif, l'état principal est restauré et le mode quitté.
+   */
+  async function deleteAlternative(): Promise<void> {
+    const traceId = currentTraceId.value
+    if (!traceId) throw new Error("Aucune trace en cours d'audit.")
+    await invoke('alternative_delete', { traceId })
+
+    if (alternativeMode.value) {
+      restoreMainSnapshot()
+      alternativeMode.value = false
+    }
+    alternativeDistanceM.value = 0
+    alternativeDplusM.value = 0
+    alternativePublishedAt.value = null
+    alternativeNeedsPublish.value = false
+    alternativeBusy.value = false
+    useTracesStore().invalidateGeometry(traceId, 'alternative')
+    await useTracesStore().loadTraces()
+  }
+
   /**
    * Écrit l'archive de l'état de travail courant (trace, findings, traitements).
    *
@@ -1417,6 +1782,10 @@ export const useAuditStore = defineStore('audit', () => {
    * objet : c'est un no-op silencieux.
    */
   async function persist(validated = false): Promise<void> {
+    if (alternativeMode.value) {
+      await persistAlternative()
+      return
+    }
     if (!currentTraceId.value || !params.value) return
     archivedAt.value = await invoke<string>('audit_save_state', {
       traceId: currentTraceId.value,
@@ -1440,9 +1809,15 @@ export const useAuditStore = defineStore('audit', () => {
       await persist(validated)
     } catch (error) {
       const msg = typeof error === 'string' ? error : 'écriture impossible'
-      useUiStore().showWarning(
-        `Archive de l'audit non écrite (${msg}) — le travail ne sera pas restituable.`,
-      )
+      if (alternativeMode.value) {
+        useUiStore().showWarning(
+          `État de la trace alternative non écrit (${msg}) — les modifications ne seront pas restituées.`,
+        )
+      } else {
+        useUiStore().showWarning(
+          `Archive de l'audit non écrite (${msg}) — le travail ne sera pas restituable.`,
+        )
+      }
     }
   }
 
@@ -1459,6 +1834,9 @@ export const useAuditStore = defineStore('audit', () => {
    * @param traceIsClean statut courant du registre (`clean` = déjà validée)
    */
   function exitAction(traceIsClean: boolean): AuditExitAction {
+    // En mode alternative, l'état est déjà persisté : la sortie de la vue
+    // ferme d'abord ce mode, puis applique la logique principale.
+    if (alternativeMode.value) return 'none'
     const current = auditSignature(working.value, findings.value)
     const gpNeedsRewrite =
       dirty.value &&
@@ -1544,6 +1922,7 @@ export const useAuditStore = defineStore('audit', () => {
     archivePersisted.value = false
     gpWritten.value = false
     baselineSignature.value = null
+    resetAlternativeState()
   }
 
   /** Sélectionne ou désélectionne un finding. */
@@ -1618,6 +1997,12 @@ export const useAuditStore = defineStore('audit', () => {
     archivePersisted,
     gpWritten,
     baselineSignature,
+    alternativeMode,
+    alternativeDistanceM,
+    alternativeDplusM,
+    alternativePublishedAt,
+    alternativeNeedsPublish,
+    alternativeBusy,
     // Getters
     pendingCount,
     correctedCount,
@@ -1657,6 +2042,10 @@ export const useAuditStore = defineStore('audit', () => {
     unmarkFp,
     undoCorrection,
     validateAndRewrite,
+    openAlternative,
+    closeAlternative,
+    createAlternativeGpx,
+    deleteAlternative,
     exitAction,
     discardSessionArchive,
     revertToReview,
