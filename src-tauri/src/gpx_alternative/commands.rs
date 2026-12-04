@@ -78,5 +78,17 @@ pub async fn alternative_write_gpx(
             Some(crate::gpx_altimetrie::commands::positive_gain(&file.profile));
     }
 
+    // Passages multiples alternatifs : même chaîne best-effort que l'altimétrie.
+    let multiride_params =
+        crate::gpx_multiride::commands::read_multiride_params(&app).await;
+    crate::gpx_multiride::commands::detect_status_variant(
+        &mode_dir,
+        &trace_id,
+        "alternative.gpx",
+        &gpx_path,
+        multiride_params,
+        Some("alternative"),
+    );
+
     Ok(result)
 }

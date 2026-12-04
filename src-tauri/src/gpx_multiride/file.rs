@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::pipeline::write_atomic;
+use crate::import_gpx::alternative_dir;
 
 use super::types::{
     MultirideArchive, MultirideBornesAvant, MultirideLatLon, MultirideParams, MultiridePassage,
@@ -60,6 +61,18 @@ const NOTE: &str = "Chaque Feature représente un passage. La géométrie LineSt
 /// Chemin du fichier d'une trace : `{mode}/traces/{trace_id}/multiride.json`.
 pub fn file_path(mode_dir: &Path, trace_id: &str) -> PathBuf {
     mode_dir.join("traces").join(trace_id).join(FILE_NAME)
+}
+
+/// Chemin du fichier de la source demandée.
+pub fn file_path_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> PathBuf {
+    match variant {
+        Some("alternative") => alternative_dir(mode_dir, trace_id).join(FILE_NAME),
+        _ => file_path(mode_dir, trace_id),
+    }
 }
 
 // ─── Format du fichier (nomenclature de la spécification) ─────────────

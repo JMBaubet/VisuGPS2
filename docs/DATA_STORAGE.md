@@ -289,6 +289,13 @@ client (`Communes.Detection.minKeepKm`) et la couverture partielle s'appliquent
 à la longueur de la trace alternative, et le statut est écrit dans
 `communesStatus` de la méta — jamais dans les champs de la principale.
 
+`alternative/multiride.json` est produit par la même chaîne que la principale,
+avec `source = "alternative.gpx"` : la détection est lancée à la publication
+(best-effort), les gestes et la validation réécrivent le fichier alternatif et
+posent `multirideStatus` / `multirideComplete` dans la méta. La validation
+alternative ne lève aucune barrière sur la principale ; elle sert sa propre
+édition caméra.
+
 
 
 ### `traces/{trace_id}/audit.json` — Archive d'audit

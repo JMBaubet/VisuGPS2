@@ -35,6 +35,7 @@ use tauri::Manager;
 use crate::gpx_audit::export::iso_now;
 use crate::import_gpx::{
     get_mode_dir, get_trace_gpx_path, get_traces_path, load_registry, update_registry,
+    validate_variant, variant_gpx_path,
 };
 use crate::settings::{get_toml_value_by_path, SettingsState};
 
@@ -118,8 +119,25 @@ pub fn detect_and_save(
     gpx_path: &Path,
     params: MultirideParams,
 ) -> Result<MultirideArchive, String> {
+    detect_and_save_variant(mode_dir, trace_id, source, gpx_path, params, None)
+}
+
+/// Variante de `detect_and_save` : le fichier est écrit dans le sous-dossier de
+/// l'alternative quand `variant` le demande.
+pub fn detect_and_save_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    source: &str,
+    gpx_path: &Path,
+    params: MultirideParams,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
     let archive = detection::detect(trace_id, source, gpx_path, params)?;
-    file::save_file(&file::file_path(mode_dir, trace_id), &archive)?;
+    file::save_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        &archive,
+    )?;
     Ok(archive)
 }
 
@@ -166,6 +184,58 @@ pub fn detect_status(
     }
 }
 
+/// Variante de `detect_status` pour l'alternative : la détection best-effort
+/// écrit le fichier **et** pose le statut dans la méta `alternative` (la
+/// principale, elle, est laissée à l'appelant de la chaîne automatique).
+pub fn detect_status_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    source: &str,
+    gpx_path: &Path,
+    params: MultirideParams,
+    variant: Option<&str>,
+) -> Option<(String, bool)> {
+    if variant.is_none() {
+        return detect_status(mode_dir, trace_id, source, gpx_path, params);
+    }
+    if validate_variant(variant).is_err() {
+        return None;
+    }
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        detect_and_save_variant(mode_dir, trace_id, source, gpx_path, params, variant)
+    }));
+
+    match outcome {
+        Ok(Ok(archive)) => {
+            if let Err(error) = set_status_variant(mode_dir, trace_id, &archive, variant) {
+                eprintln!(
+                    "[multiride] statut alternatif non posé pour {} : {}",
+                    trace_id, error
+                );
+                return None;
+            }
+            Some((
+                archive.status().to_string(),
+                archive.all_segments_treated(),
+            ))
+        }
+        Ok(Err(error)) => {
+            eprintln!(
+                "[multiride] détection alternative non jouée pour {} : {}",
+                trace_id, error
+            );
+            None
+        }
+        Err(_) => {
+            eprintln!(
+                "[multiride] détection alternative interrompue pour {} : panique",
+                trace_id
+            );
+            None
+        }
+    }
+}
 /// Détecte les passages multiples d'une trace, écrit le fichier de description
 /// et pose le statut de la trace (`none` ou `pending`).
 #[tauri::command]
@@ -173,9 +243,15 @@ pub async fn multiride_detect(
     app: tauri::AppHandle,
     trace_id: String,
     params: MultirideParams,
+    variant: Option<String>,
 ) -> Result<MultirideDetectionResult, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let result = detect_impl(&mode_dir, &trace_id, params)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let result = match variant {
+        None => detect_impl(&mode_dir, &trace_id, params)?,
+        Some(_) => detect_impl_variant(&mode_dir, &trace_id, params, variant)?,
+    };
     println!(
         "[multiride] detection trace={} passages={} statut={} durée={}ms",
         trace_id,
@@ -196,18 +272,53 @@ pub fn detect_impl(
     trace_id: &str,
     params: MultirideParams,
 ) -> Result<MultirideDetectionResult, String> {
+    detect_impl_variant(mode_dir, trace_id, params, None)
+}
+
+/// Variante de `detect_impl` : la source (principale ou alternative) est
+/// résolue avant la détection, le fichier et le statut suivent la même variante.
+pub fn detect_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    params: MultirideParams,
+    variant: Option<&str>,
+) -> Result<MultirideDetectionResult, String> {
+    validate_variant(variant)?;
     let started = std::time::Instant::now();
 
-    let traces_path = get_traces_path(mode_dir);
-    let registry = load_registry(&traces_path);
-    let trace = registry
-        .iter()
-        .find(|t| t.id == trace_id)
-        .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
-    let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &trace.filename);
+    let (source, gpx_path) = match variant {
+        None => {
+            let traces_path = get_traces_path(mode_dir);
+            let registry = load_registry(&traces_path);
+            let trace = registry
+                .iter()
+                .find(|t| t.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+            (
+                trace.filename.clone(),
+                get_trace_gpx_path(mode_dir, trace_id, &trace.filename),
+            )
+        }
+        Some(_) => {
+            let traces_path = get_traces_path(mode_dir);
+            let registry = load_registry(&traces_path);
+            if !registry.iter().any(|t| t.id == trace_id) {
+                return Err(format!("Trace introuvable : {}.", trace_id));
+            }
+            let gpx_path = variant_gpx_path(mode_dir, trace_id, variant)?;
+            if !gpx_path.exists() {
+                return Err(format!(
+                    "GPX alternatif introuvable pour la trace (id={}).",
+                    trace_id
+                ));
+            }
+            ("alternative.gpx".to_string(), gpx_path)
+        }
+    };
 
-    let archive = detect_and_save(mode_dir, trace_id, &trace.filename, &gpx_path, params)?;
-    let status = set_status(mode_dir, trace_id, &archive)?;
+    let archive =
+        detect_and_save_variant(mode_dir, trace_id, &source, &gpx_path, params, variant)?;
+    let status = set_status_variant(mode_dir, trace_id, &archive, variant)?;
 
     Ok(MultirideDetectionResult {
         archive,
@@ -230,9 +341,15 @@ pub async fn multiride_merge_segment(
     trace_id: String,
     archive: MultirideArchive,
     segment: usize,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = merge_impl(&mode_dir, &trace_id, archive, segment)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => merge_impl(&mode_dir, &trace_id, archive, segment)?,
+        Some(_) => merge_impl_variant(&mode_dir, &trace_id, archive, segment, variant)?,
+    };
     println!(
         "[multiride] fusion trace={} segment={} passages={}",
         trace_id,
@@ -250,9 +367,15 @@ pub async fn multiride_toggle_fp(
     trace_id: String,
     archive: MultirideArchive,
     segment: usize,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = toggle_fp_impl(&mode_dir, &trace_id, archive, segment)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => toggle_fp_impl(&mode_dir, &trace_id, archive, segment)?,
+        Some(_) => toggle_fp_impl_variant(&mode_dir, &trace_id, archive, segment, variant)?,
+    };
     println!(
         "[multiride] faux positif trace={} segment={} écarté={}",
         trace_id,
@@ -281,9 +404,17 @@ pub async fn multiride_validate_segment(
     trace_id: String,
     archive: MultirideArchive,
     segment: usize,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = validate_segment_impl(&mode_dir, &trace_id, archive, segment)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => validate_segment_impl(&mode_dir, &trace_id, archive, segment)?,
+        Some(_) => {
+            validate_segment_impl_variant(&mode_dir, &trace_id, archive, segment, variant)?
+        }
+    };
     println!(
         "[multiride] segment approuvé trace={} segment={} passages={}",
         trace_id,
@@ -314,17 +445,32 @@ pub async fn multiride_set_passage_bounds(
     passage: usize,
     start_point: usize,
     end_point: usize,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = set_passage_bounds_impl(
-        &mode_dir,
-        &trace_id,
-        archive,
-        segment,
-        passage,
-        start_point,
-        end_point,
-    )?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => set_passage_bounds_impl(
+            &mode_dir,
+            &trace_id,
+            archive,
+            segment,
+            passage,
+            start_point,
+            end_point,
+        )?,
+        Some(_) => set_passage_bounds_impl_variant(
+            &mode_dir,
+            &trace_id,
+            archive,
+            segment,
+            passage,
+            start_point,
+            end_point,
+            variant,
+        )?,
+    };
     println!(
         "[multiride] bornes trace={} segment={} emprunt={} points={}→{}",
         trace_id, segment, passage, start_point, end_point
@@ -345,7 +491,34 @@ pub fn set_passage_bounds_impl(
     start_point: usize,
     end_point: usize,
 ) -> Result<MultirideArchive, String> {
-    let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &archive.source);
+    set_passage_bounds_impl_variant(
+        mode_dir,
+        trace_id,
+        archive,
+        segment,
+        passage,
+        start_point,
+        end_point,
+        None,
+    )
+}
+
+/// Variante de `set_passage_bounds_impl` pour la source demandée.
+pub fn set_passage_bounds_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    segment: usize,
+    passage: usize,
+    start_point: usize,
+    end_point: usize,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
+    let gpx_path = match variant {
+        None => get_trace_gpx_path(mode_dir, trace_id, &archive.source),
+        Some(_) => variant_gpx_path(mode_dir, trace_id, variant)?,
+    };
     let points = detection::load_points(&gpx_path)?;
     let geom = projection::build_geometry(&points)?;
 
@@ -366,8 +539,8 @@ pub fn set_passage_bounds_impl(
         },
     )?;
 
-    save_adjusted(mode_dir, trace_id, &updated)?;
-    set_status(mode_dir, trace_id, &updated)?;
+    save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
+    set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
 }
 
@@ -385,9 +558,15 @@ pub async fn multiride_undo_segment(
     trace_id: String,
     archive: MultirideArchive,
     segment: usize,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = undo_impl(&mode_dir, &trace_id, archive, segment)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => undo_impl(&mode_dir, &trace_id, archive, segment)?,
+        Some(_) => undo_impl_variant(&mode_dir, &trace_id, archive, segment, variant)?,
+    };
     println!(
         "[multiride] annulation trace={} segment={} passages={}",
         trace_id,
@@ -404,9 +583,15 @@ pub async fn multiride_reset(
     app: tauri::AppHandle,
     trace_id: String,
     archive: MultirideArchive,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = reset_impl(&mode_dir, &trace_id, archive)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => reset_impl(&mode_dir, &trace_id, archive)?,
+        Some(_) => reset_impl_variant(&mode_dir, &trace_id, archive, variant)?,
+    };
     println!(
         "[multiride] réinitialisation trace={} passages={}",
         trace_id,
@@ -422,9 +607,21 @@ pub fn merge_impl(
     archive: MultirideArchive,
     segment: usize,
 ) -> Result<MultirideArchive, String> {
+    merge_impl_variant(mode_dir, trace_id, archive, segment, None)
+}
+
+/// Variante de `multiride_merge_segment` pour la source demandée.
+pub fn merge_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    segment: usize,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
     let updated = adjustments::merge_segment(&archive, segment)?;
-    save_adjusted(mode_dir, trace_id, &updated)?;
-    set_status(mode_dir, trace_id, &updated)?;
+    save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
+    set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
 }
 
@@ -435,9 +632,21 @@ pub fn toggle_fp_impl(
     archive: MultirideArchive,
     segment: usize,
 ) -> Result<MultirideArchive, String> {
+    toggle_fp_impl_variant(mode_dir, trace_id, archive, segment, None)
+}
+
+/// Variante de `multiride_toggle_fp` pour la source demandée.
+pub fn toggle_fp_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    segment: usize,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
     let updated = adjustments::toggle_fp(&archive, segment)?;
-    save_adjusted(mode_dir, trace_id, &updated)?;
-    set_status(mode_dir, trace_id, &updated)?;
+    save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
+    set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
 }
 
@@ -448,9 +657,21 @@ pub fn undo_impl(
     archive: MultirideArchive,
     segment: usize,
 ) -> Result<MultirideArchive, String> {
+    undo_impl_variant(mode_dir, trace_id, archive, segment, None)
+}
+
+/// Variante de `multiride_undo_segment` pour la source demandée.
+pub fn undo_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    segment: usize,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
     let updated = adjustments::undo_segment(&archive, segment)?;
-    save_adjusted(mode_dir, trace_id, &updated)?;
-    set_status(mode_dir, trace_id, &updated)?;
+    save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
+    set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
 }
 
@@ -461,9 +682,21 @@ pub fn validate_segment_impl(
     archive: MultirideArchive,
     segment: usize,
 ) -> Result<MultirideArchive, String> {
+    validate_segment_impl_variant(mode_dir, trace_id, archive, segment, None)
+}
+
+/// Variante de `multiride_validate_segment` pour la source demandée.
+pub fn validate_segment_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    segment: usize,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
     let updated = adjustments::validate_segment(&archive, segment)?;
-    save_adjusted(mode_dir, trace_id, &updated)?;
-    set_status(mode_dir, trace_id, &updated)?;
+    save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
+    set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
 }
 
@@ -479,6 +712,17 @@ pub fn reset_impl(
     trace_id: &str,
     archive: MultirideArchive,
 ) -> Result<MultirideArchive, String> {
+    reset_impl_variant(mode_dir, trace_id, archive, None)
+}
+
+/// Variante de `multiride_reset` pour la source demandée.
+pub fn reset_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: MultirideArchive,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    validate_variant(variant)?;
     if archive.trace_id != trace_id {
         return Err(format!(
             "L'état à réinitialiser appartient à une autre trace ({} au lieu de {}).",
@@ -486,7 +730,10 @@ pub fn reset_impl(
         ));
     }
 
-    let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &archive.source);
+    let gpx_path = match variant {
+        None => get_trace_gpx_path(mode_dir, trace_id, &archive.source),
+        Some(_) => variant_gpx_path(mode_dir, trace_id, variant)?,
+    };
     let detected = detection::detect(trace_id, &archive.source, &gpx_path, archive.params.clone())?;
     // La détection rejouée remplace celle qui avait été validée : la
     // validation tombe, comme pour tout autre geste.
@@ -494,8 +741,11 @@ pub fn reset_impl(
         valide: false,
         ..detected
     };
-    file::save_file(&file::file_path(mode_dir, trace_id), &fresh)?;
-    set_status(mode_dir, trace_id, &fresh)?;
+    file::save_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        &fresh,
+    )?;
+    set_status_variant(mode_dir, trace_id, &fresh, variant)?;
     Ok(fresh)
 }
 
@@ -514,6 +764,29 @@ fn save_adjusted(
     file::save_file(&file::file_path(mode_dir, trace_id), archive)
 }
 
+/// Variante d'écriture de l'état ajusté pour la source demandée.
+fn save_adjusted_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: &MultirideArchive,
+    variant: Option<&str>,
+) -> Result<(), String> {
+    if variant.is_none() {
+        return save_adjusted(mode_dir, trace_id, archive);
+    }
+    validate_variant(variant)?;
+    if archive.trace_id != trace_id {
+        return Err(format!(
+            "L'état ajusté appartient à une autre trace ({} au lieu de {}).",
+            archive.trace_id, trace_id
+        ));
+    }
+    file::save_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        archive,
+    )
+}
+
 // ─── Relecture ────────────────────────────────────────────────────────
 
 /// Relit le fichier de description d'une trace (`null` si absent ou
@@ -522,14 +795,31 @@ fn save_adjusted(
 pub async fn multiride_load(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<Option<MultirideArchive>, String> {
     let mode_dir = get_mode_dir(&app)?;
-    Ok(load_impl(&mode_dir, &trace_id))
+    Ok(load_impl_variant(&mode_dir, &trace_id, variant.as_deref()))
 }
 
 /// Implémentation testable de `multiride_load` (sans `AppHandle`).
 pub fn load_impl(mode_dir: &Path, trace_id: &str) -> Option<MultirideArchive> {
     file::load_file(&file::file_path(mode_dir, trace_id), trace_id)
+}
+
+/// Variante de `load_impl` pour la source demandée.
+pub fn load_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Option<MultirideArchive> {
+    if variant.is_none() {
+        return load_impl(mode_dir, trace_id);
+    }
+    validate_variant(variant).ok()?;
+    file::load_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        trace_id,
+    )
 }
 
 // ─── Validation ───────────────────────────────────────────────────────
@@ -545,9 +835,15 @@ pub async fn multiride_validate(
     app: tauri::AppHandle,
     trace_id: String,
     archive: MultirideArchive,
+    variant: Option<String>,
 ) -> Result<MultirideArchive, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let updated = validate_impl(&mode_dir, &trace_id, archive)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let updated = match variant {
+        None => validate_impl(&mode_dir, &trace_id, archive)?,
+        Some(_) => validate_impl_variant(&mode_dir, &trace_id, archive, variant)?,
+    };
     println!(
         "[multiride] validate trace={} passages={} statut={}",
         trace_id,
@@ -578,6 +874,35 @@ pub fn validate_impl(
     Ok(archive)
 }
 
+/// Variante de `validate_impl` pour la source demandée.
+pub fn validate_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    mut archive: MultirideArchive,
+    variant: Option<&str>,
+) -> Result<MultirideArchive, String> {
+    if variant.is_none() {
+        return validate_impl(mode_dir, trace_id, archive);
+    }
+    validate_variant(variant)?;
+    if archive.trace_id != trace_id {
+        return Err(format!(
+            "L'état à valider appartient à une autre trace ({} au lieu de {}).",
+            archive.trace_id, trace_id
+        ));
+    }
+
+    archive.valide = true;
+    archive.updated_at = iso_now();
+    file::save_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        &archive,
+    )?;
+    set_status_variant(mode_dir, trace_id, &archive, variant)?;
+
+    Ok(archive)
+}
+
 // ─── Registre ─────────────────────────────────────────────────────────
 
 /// Pose `multiride_status` et `multiride_complete` dans le registre des traces,
@@ -603,6 +928,35 @@ fn set_status(
             .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
         entry.multiride_status = Some(status.clone());
         entry.multiride_complete = Some(complete);
+        Ok(status.clone())
+    })
+}
+
+/// Variante de `set_status` : la principale met à jour ses champs, l'alternative
+/// sa méta `AlternativeMeta`.
+fn set_status_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    archive: &MultirideArchive,
+    variant: Option<&str>,
+) -> Result<String, String> {
+    if variant.is_none() {
+        return set_status(mode_dir, trace_id, archive);
+    }
+    validate_variant(variant)?;
+    let status = archive.status().to_string();
+    let complete = archive.all_segments_treated();
+
+    update_registry(&get_traces_path(mode_dir), |registry| {
+        let entry = registry
+            .iter_mut()
+            .find(|t| t.id == trace_id)
+            .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+        let meta = entry
+            .alternative
+            .get_or_insert_with(Default::default);
+        meta.multiride_status = Some(status.clone());
+        meta.multiride_complete = Some(complete);
         Ok(status.clone())
     })
 }

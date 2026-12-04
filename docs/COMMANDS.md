@@ -379,6 +379,15 @@ pub struct AuditArchive {
 > se referme dans la même passe, sans attendre un rechargement. Le fichier,
 > lui, est réécrit par chacune.
 
+> **Variante alternative** : toutes les commandes `multiride_*` acceptent en
+> dernier argument `variant: Option<String>`. Avec `"alternative"`, elles lisent
+> et écrivent `traces/{trace_id}/alternative/multiride.json`, utilisent le GPX
+> alternatif pour la détection, l'édition des bornes et la réinitialisation
+> (`source = "alternative.gpx"`), et posent `multirideStatus` /
+> `multirideComplete` dans la méta `alternative` — jamais les champs de la
+> principale. La publication du GPX alternatif lance cette détection en
+> best-effort.
+
 | Commande | Signature Rust | Retour |
 |---|---|---|
 | `multiride_detect` | `async (app, trace_id: String, params: MultirideParams) -> Result<MultirideDetectionResult, String>` | Relit le GPX de la trace, rééchantillonne, apparie les points superposés, assemble les segments et qualifie les sens. Écrit `multiride.json`, pose `multiride_status` (`none` ou `pending`) et retourne l'état, le statut et la durée. Appelée par la vue et par sa relance. |

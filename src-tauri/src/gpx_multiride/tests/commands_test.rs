@@ -9,18 +9,21 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::gpx_multiride::commands::{
-    backfill_completion, default_multiride_params, detect_impl, detect_status, load_impl,
-    multiride_params_from_settings, set_passage_bounds_impl, toggle_fp_impl, undo_impl,
-    validate_impl, validate_segment_impl,
+    backfill_completion, default_multiride_params, detect_impl, detect_impl_variant,
+    detect_status, load_impl, load_impl_variant, multiride_params_from_settings,
+    set_passage_bounds_impl, toggle_fp_impl, undo_impl, validate_impl, validate_impl_variant,
+    validate_segment_impl,
 };
-use crate::gpx_multiride::file::{build_archive, file_path, load_file, save_file};
+use crate::gpx_multiride::file::{
+    build_archive, file_path, file_path_variant, load_file, save_file,
+};
 use crate::gpx_multiride::types::{
     MultirideArchive, MultirideLatLon, MultirideParams, MultiridePassage, MultirideSens,
     STATUS_NONE, STATUS_PENDING, STATUS_VALIDATED,
 };
 use crate::import_gpx::{
-    get_trace_gpx_path, get_traces_path, load_registry, save_registry, Point3D, TraceMetadata,
-    TraceStats,
+    alternative_dir, get_trace_gpx_path, get_traces_path, load_registry, save_registry, Point3D,
+    TraceMetadata, TraceStats,
 };
 use crate::settings::get_toml_value_by_path;
 
@@ -591,4 +594,66 @@ fn undo_restores_the_detected_bounds_through_the_command() {
     let reloaded = load_file(&file_path(&mode, &id), &id).unwrap();
     assert_eq!(reloaded.passages[0].point_entree, 1);
     assert_eq!(reloaded.passages[0].point_sortie, 8);
+}
+
+/// Copie le GPX de la trace dans le sous-dossier alternatif.
+fn copy_gpx_to_alternative(mode: &std::path::Path, id: &str) {
+    let alt_dir = alternative_dir(mode, id);
+    fs::create_dir_all(&alt_dir).unwrap();
+    fs::copy(
+        get_trace_gpx_path(mode, id, "trace_test.gpx"),
+        alt_dir.join("alternative.gpx"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn variant_detection_writes_the_alternative_file_and_meta() {
+    let (mode, id) = mode_with_trace("variant_detect", 8);
+    copy_gpx_to_alternative(&mode, &id);
+
+    let result =
+        detect_impl_variant(&mode, &id, params(), Some("alternative")).expect("détection alt");
+
+    assert_eq!(result.status, STATUS_NONE);
+    assert!(file_path_variant(&mode, &id, Some("alternative")).exists());
+    assert!(!file_path(&mode, &id).exists(), "aucun fichier principal");
+
+    let entry = load_registry(&get_traces_path(&mode))[0].clone();
+    assert_eq!(entry.multiride_status, None, "statut principal intact");
+    assert_eq!(entry.multiride_complete, None);
+    let meta = entry.alternative.as_ref().expect("méta alternative");
+    assert_eq!(meta.multiride_status.as_deref(), Some(STATUS_NONE));
+    assert!(meta.multiride_complete.is_some());
+
+    let loaded = load_impl_variant(&mode, &id, Some("alternative")).expect("archive alt");
+    assert_eq!(loaded.passages.len(), result.archive.passages.len());
+
+    fs::remove_dir_all(&mode).unwrap();
+}
+
+#[test]
+fn variant_validation_marks_only_the_alternative() {
+    let (mode, id) = mode_with_trace("variant_validate", 8);
+    // L'état de test porte un passage : la validation a un sens et le statut
+    // vaut « validated ». Le helper écrit le fichier principal, on le retire.
+    let archive = archive_with_one_passage(&mode, &id);
+    fs::remove_file(file_path(&mode, &id)).unwrap();
+
+    let validated =
+        validate_impl_variant(&mode, &id, archive, Some("alternative")).expect("validation alt");
+    assert!(validated.valide);
+
+    let stored = load_impl_variant(&mode, &id, Some("alternative")).expect("archive alt");
+    assert!(stored.valide);
+    assert!(file_path_variant(&mode, &id, Some("alternative")).exists());
+    assert!(!file_path(&mode, &id).exists(), "aucun fichier principal");
+
+    let entry = load_registry(&get_traces_path(&mode))[0].clone();
+    assert_eq!(entry.multiride_status, None, "statut principal intact");
+    assert_eq!(entry.multiride_complete, None);
+    let meta = entry.alternative.as_ref().expect("méta alternative");
+    assert_eq!(meta.multiride_status.as_deref(), Some(STATUS_VALIDATED));
+
+    fs::remove_dir_all(&mode).unwrap();
 }
