@@ -1794,6 +1794,114 @@ Import propre / validation d'audit
 Les paramètres `preview`/`save` sont ceux du fichier, jamais ceux du drawer :
 un changement de réglage ne s'applique qu'après « Recalculer ».
 
+## Trace alternative (`gpx_alternative/`)
+
+Une **trace alternative** est une variante d'une trace principale `clean`,
+construite depuis la vue Audit par des **déports de départ/arrivée** et des
+**portions remplacées** (même machinerie d'édition que l'audit, mêmes types
+`AuditPoint` et `TraceEdit`). Elle ne possède **pas d'entrée de registre
+propre** : elle est un artefact de la trace principale, rattachée par la méta
+`alternative` du registre (`AlternativeMeta`).
+
+### Stockage
+
+```text
+traces/{trace_id}/
+└── alternative/
+    ├── alternative.json   # état éditable : points, éditions, baseHash,
+    │                      # publishedAt, publishedStateHash (empreinte
+    │                      # points+éditions au moment de publier)
+    ├── alternative.gpx    # GPX publié (entête du GPX principal, marqueur
+    │                      # <alternative>, pas de .orig)
+    ├── trace.geojson
+    ├── altimetrie.json | tunnels.json | communes.json | multiride.json
+    ├── keyframes_169.json
+    └── keyframes_43.json
+```
+
+La suppression de la trace principale supprime le dossier, donc l'alternative.
+`gpx_alternative::state::reconcile`, appelé par `get_traces`, répare une méta
+absente alors que le dossier existe (ou l'inverse) et réaligne `publishedAt`,
+`gpxHash` et la distance.
+
+### Module Rust
+
+- `types.rs` : `AlternativeState`, `AlternativeStateView`, `AlternativeWriteResult`,
+  `SharedElements`.
+- `state.rs` : `open` (état existant, sinon base construite depuis le GPX
+  principal sur disque), `save` atomique, `measure` (distance 3D, D+ brut),
+  `state_hash` (empreinte points+éditions → `needsPublish`), `mark_published`,
+  `remove_all`, `reconcile`.
+- `export.rs` : sérialisation du GPX alternatif, GeoJSON, stats, hash, méta du
+  registre ; suppression des **analyses et keyframes alternatifs** à chaque
+  publication, puis régénération best-effort de l'altimétrie et du multiride
+  depuis le GPX alternatif.
+- `shared.rs` : montées et groupes de tunnels de l'alternative dont les **deux
+  extrémités coïncident à 1 m près** avec ceux de la principale, en coordonnées
+  résolues sur les traces (jamais en kilomètres). Ces éléments sont verrouillés
+  dans la vue Altimétrie de l'alternative : validation héritée de la principale.
+- `commands.rs` : `alternative_open`, `alternative_save_state`,
+  `alternative_write_gpx`, `alternative_delete`, `alternative_shared_elements`.
+
+### Paramètre `variant`
+
+Toutes les commandes qui lisent ou écrivent un artefact de trace acceptent un
+dernier argument `variant: Option<String>` : absent = trace principale,
+`Some("alternative")` = sous-dossier alternatif, toute autre valeur = erreur
+(`import_gpx::validate_variant`). Les helpers `alternative_dir`, `variant_dir`,
+`variant_gpx_path`, `variant_gpx_hash` centralisent les chemins ; chaque module
+expose son `file_path_variant`. Commandes concernées : points et géométrie,
+keyframes, altimétrie, tunnels (y compris le lissage d'altitude sur le GPX
+alternatif), communes, multiride. Les statuts de validation et les compteurs de
+l'alternative sont écrits dans `AlternativeMeta`, jamais dans les champs de la
+trace principale.
+
+### Cycle de vie
+
+- **Publication** : le front persiste l'état (`alternative_save_state`) puis
+  publie (`alternative_write_gpx`). La commande refuse une alternative sans
+  modification, écrit GPX/GeoJSON/stats/hash, **efface analyses et keyframes
+  alternatifs**, pose `publishedAt`/`publishedStateHash` et la méta, puis
+  régénère altimétrie et multiride. Le front demande ensuite les communes et
+  tunnels par les files existantes (clé de tâche `traceId:alternative`).
+- **Zéro modification** : supprimer la dernière modification d'une alternative
+  publiée exige la suppression du GPX et de ses analyses (dialogue dédié) ;
+  sans GPX publié, l'état est effacé et le mode quitté.
+- **Réécriture principale** : `audit_validate` et `audit_revert` suppriment le
+  dossier alternatif et la méta. Le lissage des tunnels principaux, qui ne
+  change pas les coordonnées, ne supprime pas l'alternative.
+- Les keyframes alternatifs sont invalidés à chaque publication (géométrie
+  potentiellement changée) ; le lissage des tunnels alternatifs les conserve.
+
+### Flux frontend
+
+- **Audit** : onglets **Principale / Alternative** en tête de colonne sur une
+  trace propre. Le mode alternative met la session principale de côté
+  (`mainSnapshot`) et bascule `working`/`edits` sur l'état alternatif. La carte
+  superpose la trace principale en bleu et les modifications de l'alternative
+  (portions en bleu ciel, déports du départ en vert clair et de l'arrivée en
+  rouge clair) ; les pins des extrémités alternatives prennent ces teintes
+  claires. La carte de tête résume distance et D+ estimé ; « Créer / Recréer le
+  GPX » (vert dès qu'une publication est nécessaire) est son seul bouton, la
+  sortie passant par l'onglet Principale. À sa gauche : « Modifications non
+  publiées » en rouge, ou la date de publication en vert sur deux lignes.
+  Quitter la vue avec des modifications non publiées ouvre une modale
+  (Rester / Quitter sans publier).
+- **Altimétrie / Multiride** : onglets de source dans le panneau gauche ; la
+  query `?variant=alternative` pilote le chargement de la variante. L'altimétrie
+  appelle `alternative_shared_elements` pour verrouiller les éléments hérités
+  (cadenas, bornes figées, exclus des compteurs et de la proposition).
+- **Communes** : sélecteur de source dans la fenêtre de consultation ; résumé et
+  ratio calculés sur `AlternativeMeta.distance_m`.
+- **Circuit** : icône d'accès Audit `mdi-source-branch` quand l'alternative est
+  publiée ; menu Éditer « trace principale / trace alternative » ; volet Info
+  avec la ligne « Trace alternative » (distance, D+ lissé).
+- **Édition caméra** : `editionStore.selectedVariant` sélectionne la géométrie,
+  les points et les fichiers `alternative/keyframes_{ratio}.json`. La vue
+  vérifie la publication et la propreté de la principale, applique la barrière
+  Multiride de l'alternative (`/multiride?…&variant=alternative`), sans
+  barrière d'audit ni d'altimétrie.
+
 ## Harmonisation des cartes (Audit, Multiride, Altimétrie)
 
 Les trois cartes d'analyse partagent une **charte de rendu**, un **style** et un
