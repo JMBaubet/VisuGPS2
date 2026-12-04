@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import 'flag-icons/css/flag-icons.min.css'
 
 const props = defineProps<{
   code: string | null

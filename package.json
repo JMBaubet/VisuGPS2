@@ -12,7 +12,7 @@
   "dependencies": {
     "@mapbox/mapbox-gl-draw": "^1.5.2",
     "@mdi/font": "^7.4.47",
-    "@tauri-apps/api": "^2.10.1",
+    "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-opener": "^2",
     "@types/mapbox-gl": "^3.4.1",
     "flag-icons": "^7.6.0",
@@ -23,7 +23,7 @@
     "vuetify": "^3.12.4"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "^2.13.0",
     "@types/mapbox__mapbox-gl-draw": "^1.4.9",
     "@vitejs/plugin-vue": "^5.2.1",
     "sass": "^1.98.0",
