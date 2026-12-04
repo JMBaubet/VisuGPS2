@@ -70,12 +70,21 @@ export interface CircuitCommunesInfo {
   communeCount: number
 }
 
+/** Synthèse de la trace alternative publiée. */
+export interface CircuitAlternativeInfo {
+  distanceM: number
+  /** D+ lissé ; absent tant que l'altimétrie alternative n'est pas calculée. */
+  dplusM: number | null
+  publishedAt: string
+}
+
 /** Réponse de la commande `get_trace_info`. */
 export interface CircuitInfo {
   audit: CircuitAuditInfo | null
   multiride: CircuitMultirideInfo | null
   altimetrie: CircuitAltimetrieInfo | null
   communes: CircuitCommunesInfo | null
+  alternative: CircuitAlternativeInfo | null
 }
 
 export function useCircuitInfo() {

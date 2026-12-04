@@ -101,6 +101,17 @@ pub struct CommunesInfo {
     pub commune_count: usize,
 }
 
+/// Synthèse de la trace alternative : distance et D+ lissé du GPX publié,
+/// lus dans la méta du registre. Absente tant qu'aucun GPX n'est publié.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlternativeInfo {
+    pub distance_m: f64,
+    /// D+ lissé issu de l'altimétrie alternative ; `None` tant qu'elle manque.
+    pub dplus_m: Option<f64>,
+    pub published_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceInfo {
@@ -108,6 +119,7 @@ pub struct TraceInfo {
     pub multiride: Option<MultirideInfo>,
     pub altimetrie: Option<AltimetrieInfo>,
     pub communes: Option<CommunesInfo>,
+    pub alternative: Option<AlternativeInfo>,
 }
 
 // ─── Lecture allégée de l'archive d'audit ─────────────────────────────
@@ -360,13 +372,25 @@ pub fn build_trace_info(mode_dir: &Path, trace_id: &str) -> TraceInfo {
     let multiride = crate::gpx_multiride::commands::load_impl(mode_dir, trace_id)
         .map(|archive| multiride_info(&archive.passages, &archive.updated_at));
 
-    let altimetrie_validated = crate::import_gpx::load_registry(
-        &crate::import_gpx::get_traces_path(mode_dir),
-    )
-    .into_iter()
-    .find(|trace| trace.id == trace_id)
-    .map(|trace| trace.altimetrie_validated)
-    .unwrap_or(false);
+    let entry = crate::import_gpx::load_registry(&crate::import_gpx::get_traces_path(mode_dir))
+        .into_iter()
+        .find(|trace| trace.id == trace_id);
+    let altimetrie_validated = entry
+        .as_ref()
+        .map(|trace| trace.altimetrie_validated)
+        .unwrap_or(false);
+    // Seule une alternative **publiée** (GPX sur disque) est une trace à part
+    // entière : une alternative en cours d'édition n'a pas de synthèse.
+    let alternative = entry
+        .as_ref()
+        .and_then(|trace| trace.alternative.as_ref())
+        .and_then(|meta| {
+            meta.published_at.as_ref().map(|published_at| AlternativeInfo {
+                distance_m: meta.distance_m,
+                dplus_m: meta.dplus_m,
+                published_at: published_at.clone(),
+            })
+        });
 
     let altimetrie = crate::gpx_altimetrie::file::load_file(
         &crate::gpx_altimetrie::file::file_path(mode_dir, trace_id),
@@ -390,6 +414,7 @@ pub fn build_trace_info(mode_dir: &Path, trace_id: &str) -> TraceInfo {
         multiride,
         altimetrie,
         communes,
+        alternative,
     }
 }
 
@@ -644,6 +669,86 @@ mod tests {
         assert_eq!(info.rp_total, 1);
         assert_eq!(info.rp_treated, 1);
         assert_eq!(info.rp_pending, 0);
+
+        let _ = std::fs::remove_dir_all(&mode_dir);
+    }
+
+    fn trace_metadata(
+        id: &str,
+        alternative: Option<crate::import_gpx::AlternativeMeta>,
+    ) -> crate::import_gpx::TraceMetadata {
+        use crate::import_gpx::{Point3D, TraceMetadata, TraceStats};
+        TraceMetadata {
+            id: id.to_string(),
+            name: "Trace de test".to_string(),
+            source: "test".to_string(),
+            source_url: None,
+            activity_type: None,
+            filename: "trace.gpx".to_string(),
+            import_date: "2026-01-01T00:00:00Z".to_string(),
+            stats: TraceStats {
+                start_point: Point3D { lat: 45.0, lon: 2.0, alt: Some(100.0) },
+                end_point: Point3D { lat: 45.1, lon: 2.1, alt: Some(100.0) },
+                distance_m: 1000.0,
+                positive_elevation_m: 100.0,
+                negative_elevation_m: 100.0,
+                alt_min_m: Some(100.0),
+                alt_max_m: Some(200.0),
+                points_count: 10,
+                duration_s: None,
+            },
+            hash: "sha256:test".to_string(),
+            favorite: false,
+            is_displayed: false,
+            audit_status: "clean".to_string(),
+            audit_archived: false,
+            multiride_status: None,
+            multiride_complete: None,
+            communes_completed: false,
+            communes_status: None,
+            altimetrie_validated: false,
+            altimetrie_climb_count: None,
+            altimetrie_dplus_m: None,
+            tunnels_status: None,
+            tunnels_count: None,
+            alternative,
+        }
+    }
+
+    #[test]
+    fn alternative_info_requires_published_gpx() {
+        let mode_dir =
+            std::env::temp_dir().join(format!("vg2-trace-info-alt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&mode_dir).expect("dossier temporaire");
+        let trace_id = "t-alt";
+
+        // Alternative seulement ébauchée (aucune publication) : pas de synthèse.
+        let mut meta = crate::import_gpx::AlternativeMeta {
+            distance_m: 1234.0,
+            dplus_m: Some(210.0),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            ..Default::default()
+        };
+        crate::import_gpx::save_registry(
+            &crate::import_gpx::get_traces_path(&mode_dir),
+            &[trace_metadata(trace_id, Some(meta.clone()))],
+        )
+        .expect("écriture du registre");
+        assert!(build_trace_info(&mode_dir, trace_id).alternative.is_none());
+
+        // Publiée : distance et D+ lissé remontent au volet Info.
+        meta.published_at = Some("2026-01-02T00:00:00Z".to_string());
+        crate::import_gpx::save_registry(
+            &crate::import_gpx::get_traces_path(&mode_dir),
+            &[trace_metadata(trace_id, Some(meta))],
+        )
+        .expect("écriture du registre");
+        let alternative = build_trace_info(&mode_dir, trace_id)
+            .alternative
+            .expect("l'alternative publiée doit être exposée");
+        assert_eq!(alternative.distance_m, 1234.0);
+        assert_eq!(alternative.dplus_m, Some(210.0));
+        assert_eq!(alternative.published_at, "2026-01-02T00:00:00Z");
 
         let _ = std::fs::remove_dir_all(&mode_dir);
     }

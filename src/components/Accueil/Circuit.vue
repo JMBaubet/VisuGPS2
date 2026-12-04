@@ -127,7 +127,7 @@
           v-if="!needsAudit"
           class="action-btn"
           :class="{ 'action-btn--hidden': !isHovering }"
-          icon="mdi-map-marker-path"
+          :icon="hasAlternative ? 'mdi-source-branch' : 'mdi-map-marker-path'"
           :color="auditSourceColor"
           variant="text"
           density="comfortable"
@@ -562,6 +562,25 @@
                 </span>
               </span>
             </div>
+
+            <!-- Trace alternative : distance et D+ lissé du GPX publié. Le D+
+                 reste « — » tant que l'altimétrie alternative n'est pas calculée. -->
+            <div v-if="infoSummary.alternative" class="circuit-info__row">
+              <span class="circuit-info__left">
+                <v-icon
+                  size="x-small"
+                  color="#4FC3F7"
+                  icon="mdi-source-branch"
+                  class="mr-1"
+                />
+                <span style="color: #4fc3f7">Trace alternative</span>
+                : {{ formatDistance(infoSummary.alternative.distanceM) }}
+                <template v-if="infoSummary.alternative.dplusM !== null">
+                  | D+ : {{ formatElevation(infoSummary.alternative.dplusM) }}
+                </template>
+                <template v-else> | D+ —</template>
+              </span>
+            </div>
             </template>
           </template>
 
@@ -607,12 +626,14 @@
  * et actif**, ou **absent** — plus d'état grisé désactivé. Les deux exceptions
  * sont des explications au clic, pas des boutons inertes.
  *
- * L'icône mdi-map-marker-path (seconde rangée) matérialise l'entrée dans la vue
+ * L'icône d'accès Audit (seconde rangée) matérialise l'entrée dans la vue
  * `/audit` pour toute trace propre (`needsAudit` faux ; sinon l'icône figure déjà
  * sur la première rangée, via le bouton Éditer) : **verte** quand un audit est
  * archivé (`hasAuditArchive`) — consultation des anomalies et de leurs
  * corrections —, **bleue** sans archive — modification de la source (déports,
- * portion), sans anomalie à restituer. Visible au survol uniquement.
+ * portion), sans anomalie à restituer. Avec une trace alternative publiée, elle
+ * prend l'icône mdi-source-branch (mêmes couleurs et navigation). Visible au
+ * survol uniquement.
  *
  * L'icône mdi-repeat (seconde rangée) matérialise la barrière des passages
  * multiples : **blanche** et accompagnée du message bleu « Aucun passage
@@ -865,20 +886,35 @@ const pencilTitle = computed(() => {
 const hasAuditArchive = computed(() => !!props.trace.audit_archived)
 
 /**
- * Couleur de l'icône `mdi-map-marker-path` de la seconde rangée :
- * **verte** quand un audit est archivé (consultation), **bleue** quand la trace
- * est propre sans archive (modification de la source).
+ * `true` quand un GPX alternatif est publié pour cette trace : l'entrée Audit
+ * prend l'icône `mdi-source-branch` (branche dérivée) et le volet Info expose
+ * sa synthèse.
+ */
+const hasAlternative = computed(() => !!props.trace.alternative?.published_at)
+
+/**
+ * Couleur de l'icône d'accès Audit de la seconde rangée : **verte** quand un
+ * audit est archivé (consultation), **bleue** quand la trace est propre sans
+ * archive (modification de la source).
  */
 const auditSourceColor = computed(() =>
   hasAuditArchive.value ? 'green' : 'blue',
 )
 
-/** Info-bulle de l'icône : consulter les anomalies, ou modifier la source. */
-const auditSourceTitle = computed(() =>
-  hasAuditArchive.value
+/**
+ * Info-bulle de l'icône : consulter les anomalies, modifier la source, ou
+ * gérer la trace alternative selon l'état de la trace.
+ */
+const auditSourceTitle = computed(() => {
+  if (hasAlternative.value) {
+    return hasAuditArchive.value
+      ? 'Voir les anomalies et la trace alternative'
+      : 'Modifier la source et la trace alternative'
+  }
+  return hasAuditArchive.value
     ? 'Voir les anomalies de la source'
-    : 'Modifier la source',
-)
+    : 'Modifier la source'
+})
 
 // --- Icône Passages multiples (seconde rangée) ---
 
