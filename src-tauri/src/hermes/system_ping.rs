@@ -50,9 +50,15 @@ pub(crate) fn host_from_base_url(base_url: &str) -> Option<String> {
 
 #[cfg(target_os = "windows")]
 fn build_command(host: &str) -> Command {
+    /// `CREATE_NO_WINDOW` : l'exe release est en sous-système `windows`, sans
+    /// console parente ; sans ce flag, Windows ouvre une console éphémère pour
+    /// chaque `ping.exe` (fenêtre noire clignotante).
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let mut command = Command::new("ping");
     command.arg(if host.contains(':') { "-6" } else { "-4" });
     command.args(["-n", "1", "-w", "2000", host]);
+    command.creation_flags(CREATE_NO_WINDOW);
     command
 }
 

@@ -99,6 +99,11 @@ fn build_command(binary: &Path, args: &[&str]) -> Command {
     if is_bundle_cli(binary) {
         command.env("TAILSCALE_BE_CLI", "1");
     }
+    // L'exe release est en sous-système `windows`, sans console parente :
+    // sans `CREATE_NO_WINDOW`, chaque `tailscale.exe` ouvre une console
+    // éphémère. Les sorties sont déjà redirigées vers des pipes.
+    #[cfg(target_os = "windows")]
+    command.creation_flags(0x0800_0000);
     command
 }
 
