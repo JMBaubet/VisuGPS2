@@ -40,7 +40,6 @@
           :edits-count="auditStore.edits.length"
           :busy="auditStore.alternativeBusy"
           @create="emit('alternative-create')"
-          @exit="emit('alternative-exit')"
         />
 
         <v-list v-if="!auditStore.alternativeMode && findings.length > 0"  nav>

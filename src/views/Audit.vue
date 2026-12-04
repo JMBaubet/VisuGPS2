@@ -81,10 +81,16 @@ const dialogApplyOpen = ref(false)
 const dialogUnlockOpen = ref(false)
 const dialogCompleteOpen = ref(false)
 const dialogAlternativeDeleteOpen = ref(false)
+/** Modifications de l'alternative non publiées : avertit avant de quitter. */
+const dialogAlternativeUnpublishedOpen = ref(false)
 /** Nature de la sortie confirmée par le dialogue (`apply` ou `revert`). */
 const exitMode = ref<'apply' | 'revert'>('apply')
 /** `true` une fois la sortie décidée : le garde de route ne rejoue pas. */
 const leaving = ref(false)
+/** Destination d'une sortie suspendue par l'avertissement des modifications. */
+let pendingLeaveTarget: string | null = null
+/** L'utilisateur a accepté de quitter sans publier : le garde ne réavertit pas. */
+let alternativeLeaveConfirmed = false
 /** Taux de segments verrouillés dans l'édition 3D de la trace (0..1). */
 const editionRatio = ref(0)
 /** `true` une fois la session chargée : les propositions de sauvegarde armées. */
@@ -303,8 +309,42 @@ async function revertAndLeave(): Promise<boolean> {
  * pour annoncer la perte des keyframes (cas 2/4) ou confirmer l'invalidation
  * des analyses (cas 3).
  */
-onBeforeRouteLeave(async () => {
+/**
+ * Quitte la vue malgré des modifications alternatives non publiées : l'état est
+ * persisté par la sortie, mais le GPX et ses analyses restent à la dernière
+ * publication.
+ */
+function confirmAlternativeLeave(): void {
+  dialogAlternativeUnpublishedOpen.value = false
+  alternativeLeaveConfirmed = true
+  const target = pendingLeaveTarget
+  pendingLeaveTarget = null
+  if (target) void router.push(target)
+  else void router.back()
+}
+
+/** Reste dans la vue : l'avertissement ne s'applique pas. */
+function cancelAlternativeLeave(): void {
+  dialogAlternativeUnpublishedOpen.value = false
+  pendingLeaveTarget = null
+  alternativeLeaveConfirmed = false
+}
+
+onBeforeRouteLeave(async (to) => {
   if (leaving.value) return true
+
+  // La carte de l'alternative affiche « Modifications non publiées » : prévenir
+  // avant de quitter la vue. L'état est conservé, mais le GPX et les analyses
+  // resteraient ceux de la dernière publication.
+  if (
+    auditStore.alternativeMode &&
+    auditStore.alternativeNeedsPublish &&
+    !alternativeLeaveConfirmed
+  ) {
+    pendingLeaveTarget = to.fullPath
+    dialogAlternativeUnpublishedOpen.value = true
+    return false
+  }
 
   // Le mode alternative est refermé d'abord : son état est persisté, puis
   // l'état principal est restauré avant d'appliquer la logique de sortie.
@@ -665,6 +705,37 @@ function onCompleteApply() {
         @confirm="onAlternativeDeleteConfirmed"
         @cancel="dialogAlternativeDeleteOpen = false"
       />
+
+      <!-- Quitter la vue avec des modifications alternatives non publiées. -->
+      <v-dialog
+        v-model="dialogAlternativeUnpublishedOpen"
+        max-width="460"
+        persistent
+      >
+        <v-card>
+          <v-card-title>
+            Modifications de la trace alternative non publiées
+          </v-card-title>
+          <v-card-text>
+            Les modifications sont enregistrées, mais le GPX alternatif et ses
+            analyses datent de la dernière publication. Quitter la vue sans
+            recréer le GPX ?
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn variant="text" @click="cancelAlternativeLeave">
+              Rester
+            </v-btn>
+            <v-btn
+              color="warning"
+              variant="tonal"
+              @click="confirmAlternativeLeave"
+            >
+              Quitter sans publier
+            </v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
 
       <AuditAlertDialog
         v-model="auditStore.alertOpen"

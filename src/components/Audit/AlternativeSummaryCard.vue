@@ -7,7 +7,7 @@
       <v-card-title class="alternative-card__title">
         Trace alternative
       </v-card-title>
-      <v-card-subtitle class="alternative-card__subtitle">
+      <v-card-subtitle v-if="stateLabel" class="alternative-card__subtitle">
         {{ stateLabel }}
       </v-card-subtitle>
     </v-card-item>
@@ -27,30 +27,33 @@
       <p v-if="editsCount === 0" class="alternative-card__hint">
         Aucune modification : l'alternative est identique à la source.
       </p>
-      <p v-else-if="needsPublish" class="alternative-card__hint alternative-card__hint--warning">
-        Modifications non publiées.
-      </p>
-      <p v-else-if="publishedAt" class="alternative-card__hint alternative-card__hint--success">
-        GPX publié le {{ formatDateTime(publishedAt) }}.
-      </p>
       <p class="alternative-card__hint">
         Elle reste liée à la trace principale et sera supprimée avec elle.
       </p>
     </v-card-text>
 
     <v-card-actions>
-      <v-btn
-        size="small"
-        variant="text"
-        prepend-icon="mdi-arrow-left"
-        @click="emit('exit')"
+      <!-- État de publication, à gauche du bouton : modifications à publier
+           en rouge, date de publication en vert sur deux lignes. -->
+      <div
+        v-if="needsPublish"
+        class="alternative-card__status alternative-card__status--warning"
       >
-        Quitter
-      </v-btn>
+        Modifications non publiées
+      </div>
+      <div
+        v-else-if="publishedAt"
+        class="alternative-card__status alternative-card__status--success"
+      >
+        <span>GPX publié le :</span>
+        <span>{{ formatDateTime(publishedAt) }}</span>
+      </div>
       <v-spacer />
+      <!-- Vert dès que des modifications restent à publier : c'est l'action
+           attendue avant de quitter la vue. -->
       <v-btn
         size="small"
-        color="info"
+        :color="needsPublish ? 'success' : 'info'"
         variant="tonal"
         prepend-icon="mdi-file-export"
         :disabled="editsCount === 0 || busy"
@@ -82,16 +85,17 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   create: []
-  exit: []
 }>()
 
 const distanceLabel = computed(() => formatDistance(props.distanceM))
 const dplusLabel = computed(() => formatElevation(props.dplusM))
 
+/**
+ * Sous-titre d'état. Vide dès qu'un état de publication est affiché dans les
+ * actions (date de publication ou modifications non publiées).
+ */
 const stateLabel = computed(() => {
-  if (props.publishedAt) {
-    return props.needsPublish ? 'Modifications non publiées' : 'GPX à jour'
-  }
+  if (props.needsPublish || props.publishedAt) return ''
   return props.editsCount > 0 ? 'Non publiée' : 'Aucune modification'
 })
 </script>
@@ -145,13 +149,21 @@ const stateLabel = computed(() => {
   opacity: 0.7;
 }
 
-.alternative-card__hint--warning {
-  color: #ffc107;
-  opacity: 1;
+/* État de publication, aligné avec le bouton : date sur deux lignes en vert,
+   ou mention des modifications à publier en rouge. */
+.alternative-card__status {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
-.alternative-card__hint--success {
+.alternative-card__status--warning {
+  color: #f44336;
+}
+
+.alternative-card__status--success {
   color: #4caf50;
-  opacity: 1;
 }
 </style>
