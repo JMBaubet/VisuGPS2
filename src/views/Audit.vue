@@ -98,10 +98,6 @@ const traceName = computed(() => trace.value?.name ?? 'Trace')
 
 /** Une alternative existe sur disque (état de travail ou GPX publié). */
 const hasAlternative = computed(() => trace.value?.alternative != null)
-/** Le bouton bas de colonne est visible dès qu'une alternative existe. */
-const alternativeExists = computed(
-  () => hasAlternative.value || auditStore.alternativeMode,
-)
 
 /** Anomalies traitées (corrigées ou marquées faux positif). */
 const treatedCount = computed(() => auditStore.correctedCount + auditStore.fpCount)
@@ -408,19 +404,6 @@ async function onRemoveEdit(editId: string) {
   }
 }
 
-/** Annule la dernière édition de trace appliquée. */
-async function onUndoEdit() {
-  if (await handleLastAlternativeEdit()) return
-  try {
-    await auditStore.undoEdit()
-    ui.showSuccess('Dernière modification annulée.')
-  } catch (error) {
-    const message =
-      typeof error === 'string' ? error : 'Annulation impossible.'
-    auditStore.showAlert('Annulation impossible', message)
-  }
-}
-
 // ─── Trace alternative ───────────────────────────────────────────────
 
 /** Entre dans le mode d'édition de la trace alternative. */
@@ -446,15 +429,6 @@ async function closeAlternativeAndRefresh() {
       exitErrorMessage(error),
     )
   }
-}
-
-/** Bouton bas de colonne : entre ou sort du mode alternative. */
-async function onAlternativeToggle() {
-  if (auditStore.alternativeMode) {
-    await closeAlternativeAndRefresh()
-    return
-  }
-  await onAlternativeEnter()
 }
 
 async function onAlternativeExit() {
@@ -608,14 +582,12 @@ function onCompleteApply() {
       <AuditFindingsPanel
         :findings="auditStore.findings"
         :selected-id="auditStore.selectedFindingId"
-        :alternative-exists="alternativeExists"
+        :alternative-allowed="trace?.audit_status === 'clean'"
         @select="onFindingSelected"
         @edit="onEditRequested"
-        @undo-edit="onUndoEdit"
         @remove-edit="onRemoveEdit"
         @unlock="dialogUnlockOpen = true"
         @alternative-enter="onAlternativeEnter"
-        @alternative-toggle="onAlternativeToggle"
         @alternative-create="onAlternativeCreate"
         @alternative-exit="onAlternativeExit"
       />

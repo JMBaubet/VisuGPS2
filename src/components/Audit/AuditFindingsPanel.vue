@@ -1,6 +1,35 @@
 <template>
   <v-navigation-drawer permanent width="360" class="py-1">
     <div class="audit-findings">
+      <!-- Source éditée : la principale, ou la trace alternative dérivée.
+           L'onglet remplace l'ancien bouton « Créer une trace alternative ».
+           Il n'a de sens que sur une trace principale propre. -->
+      <v-tabs
+        v-if="alternativeAllowed"
+        :model-value="auditStore.alternativeMode ? 'alternative' : 'main'"
+        density="compact"
+        color="info"
+        class="audit-findings__source-tabs"
+        show-arrows="false"
+        @update:model-value="onSourceChange"
+      >
+        <v-tab
+          value="main"
+          prepend-icon="mdi-map-marker-path"
+          :disabled="sourceSwitchDisabled"
+        >
+          Principale
+        </v-tab>
+        <v-tab
+          value="alternative"
+          prepend-icon="mdi-source-branch"
+          :disabled="sourceSwitchDisabled"
+        >
+          Alternative
+        </v-tab>
+      </v-tabs>
+      <v-divider v-if="alternativeAllowed" />
+
       <div class="audit-findings-list">
         <AlternativeSummaryCard
           v-if="auditStore.alternativeMode"
@@ -242,67 +271,7 @@
           >
             Modifier une portion
           </v-btn>
-
-          <!-- Mode principal : la création ou l'ouverture de l'alternative
-               remplace l'annulation de la dernière modification (les cartes
-               de modification gardent leur corbeille). -->
-          <v-btn
-            v-if="!auditStore.alternativeMode"
-            block
-            size="small"
-            color="info"
-            variant="tonal"
-            prepend-icon="mdi-source-branch"
-            :disabled="alternativeEntryDisabled"
-            @click="emit('alternative-enter')"
-          >
-            {{ alternativeLabel }}
-          </v-btn>
-
-          <!-- Mode alternative : annulation de la dernière édition de
-               l'alternative. -->
-          <v-btn
-            v-if="auditStore.alternativeMode && auditStore.edits.length > 0"
-            block
-            size="small"
-            variant="text"
-            prepend-icon="mdi-undo"
-            :disabled="undoDisabled"
-            @click="emit('undo-edit')"
-          >
-            Annuler la dernière modification
-          </v-btn>
         </template>
-
-        <!-- La consultation verrouillée n'interdit pas l'alternative : elle ne
-             touche pas au GPX principal. -->
-        <v-btn
-          v-if="locked"
-          block
-          size="small"
-          color="info"
-          variant="tonal"
-          prepend-icon="mdi-source-branch"
-          :disabled="alternativeEntryDisabled"
-          @click="emit('alternative-enter')"
-        >
-          {{ alternativeLabel }}
-        </v-btn>
-
-        <!-- Bouton bas de colonne : la trace alternative s'affiche en bleu
-             ciel tant qu'il est enfoncé. -->
-        <v-btn
-          v-if="alternativeExists || auditStore.alternativeMode"
-          block
-          size="small"
-          :color="auditStore.alternativeMode ? 'info' : undefined"
-          :active="auditStore.alternativeMode"
-          :variant="auditStore.alternativeMode ? 'flat' : 'tonal'"
-          prepend-icon="mdi-source-branch"
-          @click="emit('alternative-toggle')"
-        >
-          Voir la trace alternative
-        </v-btn>
       </div>
     </div>
   </v-navigation-drawer>
@@ -335,27 +304,23 @@ import AlternativeSummaryCard from './AlternativeSummaryCard.vue'
 
 const auditStore = useAuditStore()
 
-const props = defineProps<{
+defineProps<{
   findings: Finding[]
   selectedId: string | null
-  /** Une alternative existe (état ou GPX publié). */
-  alternativeExists: boolean
+  /** La trace principale est propre : l'onglet source est proposé. */
+  alternativeAllowed: boolean
 }>()
 
 const emit = defineEmits<{
   select: [findingId: string]
   /** Ouverture de l'éditeur de trace (déport du départ ou de l'arrivée). */
   edit: [mode: EditorMode]
-  /** Annulation de la dernière édition appliquée. */
-  'undo-edit': []
   /** Suppression d'une édition appliquée. */
   'remove-edit': [editId: string]
   /** Demande de levée du verrou de consultation (audit déjà appliqué). */
   unlock: []
   /** Entrée dans le mode d'édition de la trace alternative. */
   'alternative-enter': []
-  /** Bascule d'affichage / d'édition de la trace alternative. */
-  'alternative-toggle': []
   /** Publication du GPX alternatif. */
   'alternative-create': []
   /** Sortie du mode trace alternative. */
@@ -495,20 +460,20 @@ const editDisabled = computed(
     auditStore.alternativeBusy,
 )
 
-/** L'annulation d'édition suit les mêmes restrictions que l'éditeur. */
-const undoDisabled = editDisabled
-
-/** L'entrée dans l'alternative est refusée pendant une saisie ou une publication. */
-const alternativeEntryDisabled = computed(
+/** La bascule de source est refusée pendant une saisie ou une publication. */
+const sourceSwitchDisabled = computed(
   () => auditStore.editorMode !== null || auditStore.alternativeBusy,
 )
 
-/** Libellé du bouton d'entrée : créer ou modifier. */
-const alternativeLabel = computed(() =>
-  props.alternativeExists || auditStore.alternativeMode
-    ? 'Modifier la trace alternative'
-    : 'Créer une trace alternative',
-)
+/** Bascule de source : entre ou sort du mode alternative. */
+function onSourceChange(value: unknown): void {
+  const target = value === 'alternative' ? 'alternative' : 'main'
+  if (target === 'alternative') {
+    if (!auditStore.alternativeMode) emit('alternative-enter')
+    return
+  }
+  if (auditStore.alternativeMode) emit('alternative-exit')
+}
 
 /** Un déport du départ / de l'arrivée existe déjà : pas de doublon. */
 const hasStartEdit = computed(() =>
@@ -648,6 +613,11 @@ function kindColor(f: Finding): string {
   flex: 1 1 0;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* Onglets de source : fixes en tête, au-dessus de la liste défilante. */
+.audit-findings__source-tabs {
+  flex: 0 0 auto;
 }
 
 /* Pied de panneau fixe : les boutons de l'éditeur restent visibles sous la
