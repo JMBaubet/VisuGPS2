@@ -19,8 +19,8 @@ use crate::gpx_audit::types::{
     FindingKind, FindingPart, FindingStatus, PartRole, RoutePoint,
 };
 use crate::import_gpx::{
-    get_geojson_path, get_trace_gpx_path, get_traces_path, load_registry, save_registry, Point3D,
-    TraceMetadata, TraceStats,
+    get_geojson_path, get_trace_gpx_path, get_traces_path, load_registry, save_registry,
+    AlternativeMeta, Point3D, TraceMetadata, TraceStats,
 };
 use crate::settings::get_toml_value_by_path;
 
@@ -528,6 +528,54 @@ fn test_validate_updates_audit_status() {
 }
 
 #[test]
+fn test_validate_removes_alternative() {
+    let trace_id = "t-validate-alt";
+    let (mode_dir, _, _) = setup_mode_with_trace("validate_alt", trace_id, "scenario_17_1");
+
+    // Une alternative publiée existe : le GPX réécrit la rend obsolète.
+    let alt_dir = crate::import_gpx::alternative_dir(&mode_dir, trace_id);
+    fs::create_dir_all(&alt_dir).expect("dossier alternatif de test");
+    fs::write(alt_dir.join("alternative.gpx"), "<gpx/>").expect("GPX alternatif de test");
+    fs::write(alt_dir.join("alternative.json"), "{}").expect("état alternatif de test");
+    let mut seeded = load_registry(&get_traces_path(&mode_dir));
+    seeded[0].alternative = Some(AlternativeMeta {
+        distance_m: 1234.0,
+        published_at: Some("2026-01-01T00:00:00Z".to_string()),
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+        ..Default::default()
+    });
+    save_registry(&get_traces_path(&mode_dir), &seeded).expect("écriture du registre");
+
+    let points = make_trace_points(20);
+    let mut findings = vec![make_finding("ar-1", FindingKind::Ar, 5, 10)];
+    findings[0].status = FindingStatus::Fp;
+
+    let updated = validate_impl(
+        &mode_dir,
+        trace_id,
+        &points,
+        &findings,
+        "VérificationGPX",
+        default_multiride_params(),
+    )
+        .expect("la validation doit aboutir");
+    assert!(
+        updated.alternative.is_none(),
+        "la validation doit retirer la méta alternative"
+    );
+    assert!(
+        !alt_dir.exists(),
+        "le dossier de la trace alternative doit être supprimé"
+    );
+
+    let registry = load_registry(&get_traces_path(&mode_dir));
+    assert!(
+        registry[0].alternative.is_none(),
+        "le registre relu ne doit plus porter d'alternative"
+    );
+}
+
+#[test]
 fn test_validate_rejects_unknown_trace() {
     let mode_dir = test_dir("validate_unknown");
     fs::create_dir_all(&mode_dir).expect("création du dossier temporaire");
@@ -828,6 +876,35 @@ fn test_revert_sets_needs_review_and_invalidates_analyses() {
     assert!(
         crate::gpx_audit::archive::archive_path(&mode_dir, trace_id).exists(),
         "l'archive reste la base de la reprise"
+    );
+}
+
+#[test]
+fn test_revert_removes_alternative() {
+    let trace_id = "t-revert-alt";
+    let (mode_dir, _, _) = setup_mode_with_trace("revert_alt", trace_id, "scenario_17_1");
+
+    let alt_dir = crate::import_gpx::alternative_dir(&mode_dir, trace_id);
+    fs::create_dir_all(&alt_dir).expect("dossier alternatif de test");
+    fs::write(alt_dir.join("alternative.gpx"), "<gpx/>").expect("GPX alternatif de test");
+    let mut seeded = load_registry(&get_traces_path(&mode_dir));
+    seeded[0].audit_status = "clean".to_string();
+    seeded[0].alternative = Some(AlternativeMeta {
+        distance_m: 1234.0,
+        published_at: Some("2026-01-01T00:00:00Z".to_string()),
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+        ..Default::default()
+    });
+    save_registry(&get_traces_path(&mode_dir), &seeded).expect("écriture du registre");
+
+    let updated = revert_impl(&mode_dir, trace_id).expect("le retour à auditer doit aboutir");
+    assert!(
+        updated.alternative.is_none(),
+        "le retour à auditer doit retirer la méta alternative"
+    );
+    assert!(
+        !alt_dir.exists(),
+        "le dossier de la trace alternative doit être supprimé"
     );
 }
 

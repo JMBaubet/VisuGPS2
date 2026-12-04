@@ -572,6 +572,15 @@ pub fn validate_impl(
     // Le GPX réécrit invalide aussi la détection des tunnels : le fichier est
     // supprimé et le statut reposé ; la file frontend relancera la détection.
     crate::gpx_tunnels::file::remove_file(mode_dir, trace_id);
+    // La trace alternative dérive du GPX appliqué : la réécriture la rend
+    // obsolète. Son dossier (GPX, analyses, keyframes) est supprimé — best-effort,
+    // l'audit reste la priorité — et sa méta retirée du registre.
+    if let Err(error) = crate::gpx_alternative::state::remove_all(mode_dir, trace_id) {
+        eprintln!(
+            "[alternative] suppression après audit impossible trace={}: {}",
+            trace_id, error
+        );
+    }
 
     // 9. Registre : statut d'audit, stats et hash — sous le verrou du registre,
     //    car une autre commande peut écrire pendant que l'audit s'applique (la
@@ -605,6 +614,8 @@ pub fn validate_impl(
         // La géométrie a changé : la détection des tunnels est à rejouer.
         entry.tunnels_status = None;
         entry.tunnels_count = None;
+        // La trace alternative a été supprimée (étape 8quater).
+        entry.alternative = None;
         Ok(entry.clone())
     })?;
 
@@ -786,6 +797,15 @@ pub fn revert_impl(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, Str
     crate::gpx_communes::file::remove_file(mode_dir, trace_id);
     crate::gpx_altimetrie::file::remove_file(mode_dir, trace_id);
     crate::gpx_tunnels::file::remove_file(mode_dir, trace_id);
+    // L'alternative n'existe que d'une trace principale propre : la trace
+    // repasse à auditer, son dossier (GPX, analyses, keyframes) est supprimé —
+    // best-effort — et sa méta retirée.
+    if let Err(error) = crate::gpx_alternative::state::remove_all(mode_dir, trace_id) {
+        eprintln!(
+            "[alternative] suppression après retour d'audit impossible trace={}: {}",
+            trace_id, error
+        );
+    }
 
     let updated = update_registry(&traces_path, |registry| {
         let entry = registry
@@ -800,6 +820,7 @@ pub fn revert_impl(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, Str
         entry.altimetrie_dplus_m = None;
         entry.tunnels_status = None;
         entry.tunnels_count = None;
+        entry.alternative = None;
         Ok(entry.clone())
     })?;
     println!("[audit] trace repassée à auditer trace={}", trace_id);
