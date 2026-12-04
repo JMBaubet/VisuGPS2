@@ -6,8 +6,9 @@
 use crate::gpx_audit::types::{AuditPoint, TraceEdit};
 
 use super::export;
+use super::shared;
 use super::state;
-use super::types::{AlternativeStateView, AlternativeWriteResult};
+use super::types::{AlternativeStateView, AlternativeWriteResult, SharedElements};
 
 /// Ouvre le mode alternative d'une trace : relit l'état, ou construit la base
 /// depuis le GPX principal. Aucune écriture.
@@ -91,4 +92,15 @@ pub async fn alternative_write_gpx(
     );
 
     Ok(result)
+}
+
+/// Montées et groupes de tunnels de l'alternative identiques à ceux de la
+/// principale (extrémités à 1 m près, en coordonnées).
+#[tauri::command]
+pub async fn alternative_shared_elements(
+    app: tauri::AppHandle,
+    trace_id: String,
+) -> Result<SharedElements, String> {
+    let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
+    shared::shared_elements(&mode_dir, &trace_id)
 }

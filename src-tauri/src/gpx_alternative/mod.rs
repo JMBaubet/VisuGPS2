@@ -7,6 +7,7 @@
 
 pub mod commands;
 mod export;
+mod shared;
 pub(crate) mod state;
 pub mod types;
 

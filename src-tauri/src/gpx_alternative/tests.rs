@@ -5,15 +5,18 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
+use crate::gpx_altimetrie::types::AltimetrieClimb;
 use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::types::{AuditPoint, EditKind, EditUndo, TraceEdit};
+use crate::gpx_tunnels::types::Tunnel;
 use crate::import_gpx::{
-    get_traces_path, load_registry, save_registry, update_registry, variant_dir,
+    alternative_dir, get_traces_path, load_registry, save_registry, update_registry, variant_dir,
     variant_geojson_path, variant_gpx_path, variant_keyframes_path, Point3D, TraceMetadata,
     TraceStats,
 };
 
 use super::export;
+use super::shared;
 use super::state;
 use super::types::{AlternativeState, STATE_VERSION};
 
@@ -537,4 +540,170 @@ fn variant_paths_resolve_the_main_and_the_alternative() {
         alt_dir.join("keyframes_169.json")
     );
     assert!(variant_gpx_path(&mode, "id-1", Some("autre")).is_err());
+}
+
+fn climb(id: u32, start_km: f64, end_km: f64) -> AltimetrieClimb {
+    AltimetrieClimb {
+        id,
+        index: 0,
+        start_km,
+        end_km,
+        start_progress: 0.0,
+        end_progress: 0.0,
+        d_plus_m: 0.0,
+        avg_slope_pct: 0.0,
+        alt_start_m: 0.0,
+        alt_end_m: 0.0,
+        merged_count: 0,
+        fallback: false,
+        valide: false,
+        is_merged: false,
+        is_separated: false,
+        group_id: None,
+        merged_parts: None,
+    }
+}
+
+fn tunnel(id: &str, start_km: f64, end_km: f64, group: Option<&str>) -> Tunnel {
+    Tunnel {
+        id: id.to_string(),
+        way_id: None,
+        way_ids: Vec::new(),
+        name: None,
+        highway: None,
+        tunnel_type: None,
+        start_km,
+        end_km,
+        length_m: (end_km - start_km) * 1000.0,
+        detection_method: "manual".to_string(),
+        max_distance_m: None,
+        max_angle_diff_deg: None,
+        group_id: group.map(str::to_string),
+        valide: false,
+    }
+}
+
+/// Quatre points alignés vers l'est (~78,6 m par pas à 45° de latitude).
+fn points(offset_lon: f64) -> Vec<AuditPoint> {
+    (0..4)
+        .map(|index| AuditPoint {
+            id: index,
+            lat: 45.0,
+            lon: 2.0 + offset_lon + index as f64 * 0.001,
+            ele: Some(100.0),
+        })
+        .collect()
+}
+
+#[test]
+fn point_at_km_interpolates_and_clamps_to_the_trace() {
+    let points = points(0.0);
+    let distances = shared::cumulative_2d(&points);
+
+    assert_eq!(
+        shared::point_at_km(&points, &distances, 0.0),
+        Some((45.0, 2.0))
+    );
+    let second = shared::point_at_km(&points, &distances, distances[1] / 1000.0)
+        .expect("point au deuxième sommet");
+    assert!((second.0 - 45.0).abs() < 1e-12);
+    assert!((second.1 - 2.001).abs() < 1e-12);
+    let last = shared::point_at_km(&points, &distances, 999.0).expect("borne au-delà");
+    assert!((last.1 - 2.003).abs() < 1e-12);
+}
+
+#[test]
+fn endpoints_match_is_strict_to_one_meter() {
+    let start = (45.0, 2.0);
+    let end = (45.0, 2.001);
+    assert!(shared::endpoints_match(start, end, start, end));
+
+    let near = (45.0, 2.000_01);
+    let near_end = (45.0, 2.001_01);
+    assert!(
+        shared::endpoints_match(start, end, near, near_end),
+        "0,79 m d'écart : partagé"
+    );
+
+    let far = (45.0, 2.000_02);
+    let far_end = (45.0, 2.001_02);
+    assert!(
+        !shared::endpoints_match(start, end, far, far_end),
+        "1,57 m d'écart : non partagé"
+    );
+}
+
+#[test]
+fn shared_climb_ids_matches_identical_endpoints_only() {
+    let main_points = points(0.0);
+    let alt_points = points(0.0);
+    let distances = shared::cumulative_2d(&main_points);
+    let main_climbs = vec![climb(1, 0.0, distances[2] / 1000.0)];
+    let alt_climbs = vec![climb(10, 0.0, distances[2] / 1000.0)];
+
+    assert_eq!(
+        shared::shared_climb_ids(&alt_climbs, &main_climbs, &alt_points, &main_points),
+        vec![10]
+    );
+
+    let shifted_points = points(0.000_2);
+    let shifted_distances = shared::cumulative_2d(&shifted_points);
+    let shifted = vec![climb(11, 0.0, shifted_distances[2] / 1000.0)];
+    assert!(shared::shared_climb_ids(
+        &shifted,
+        &main_climbs,
+        &shifted_points,
+        &main_points
+    )
+    .is_empty());
+}
+
+#[test]
+fn shared_tunnel_group_keys_matches_identical_envelopes_only() {
+    let main_points = points(0.0);
+    let alt_points = points(0.0);
+    let distances = shared::cumulative_2d(&main_points);
+    let main_tunnels = vec![
+        tunnel("t1", 0.0, distances[1] / 1000.0, None),
+        tunnel("g1", distances[1] / 1000.0, distances[2] / 1000.0, Some("G")),
+        tunnel("g2", distances[2] / 1000.0, distances[3] / 1000.0, Some("G")),
+    ];
+    let alt_tunnels = main_tunnels.clone();
+
+    let mut keys = shared::shared_tunnel_group_keys(
+        &alt_tunnels,
+        &main_tunnels,
+        &alt_points,
+        &main_points,
+    );
+    keys.sort();
+    assert_eq!(keys, vec!["G".to_string(), "t1".to_string()]);
+
+    let shifted_points = points(0.000_2);
+    let shifted_distances = shared::cumulative_2d(&shifted_points);
+    let shifted = vec![tunnel("t1", 0.0, shifted_distances[1] / 1000.0, None)];
+    assert!(shared::shared_tunnel_group_keys(
+        &shifted,
+        &main_tunnels,
+        &shifted_points,
+        &main_points
+    )
+    .is_empty());
+}
+
+#[test]
+fn shared_elements_returns_empty_without_analyses() {
+    let mode = test_mode_dir("shared_empty");
+    seed(&mode, "clean");
+    let alt_dir = alternative_dir(&mode, "id-1");
+    std::fs::create_dir_all(&alt_dir).expect("dossier alternatif");
+    std::fs::copy(
+        mode.join("traces").join("id-1").join("trace.gpx"),
+        alt_dir.join("alternative.gpx"),
+    )
+    .expect("GPX alternatif");
+
+    let shared = shared::shared_elements(&mode, "id-1").expect("calcul");
+    assert!(shared.climb_ids.is_empty());
+    assert!(shared.tunnel_group_keys.is_empty());
 }

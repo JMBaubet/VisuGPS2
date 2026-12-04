@@ -77,3 +77,19 @@ pub struct AlternativeWriteResult {
     /// Toujours `false` après une publication réussie.
     pub needs_publish: bool,
 }
+
+/// Éléments de l'alternative **identiques** à ceux de la trace principale.
+///
+/// L'identité est stricte : les deux extrémités coïncident à **1 m près**, en
+/// coordonnées résolues sur les traces (jamais en kilomètres, qu'un déport en
+/// amont décale). Ces éléments ne sont pas validables depuis l'alternative —
+/// leur validation est héritée de la principale.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedElements {
+    /// Identifiants des montées alternatives partagées.
+    pub climb_ids: Vec<u32>,
+    /// Clés des groupes de tunnels alternatifs partagés (`groupId`, ou `id`
+    /// pour un tunnel isolé).
+    pub tunnel_group_keys: Vec<String>,
+}
