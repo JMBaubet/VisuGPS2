@@ -1,6 +1,25 @@
 <template>
   <v-navigation-drawer permanent width="360" class="mrl-panel">
     <div class="mrl-panel-body">
+      <!-- Source analysée : principale ou trace alternative publiée. -->
+      <v-tabs
+        v-if="alternativePublished"
+        :model-value="variant"
+        density="compact"
+        color="info"
+        class="mrl-panel__source-tabs"
+        show-arrows="false"
+        @update:model-value="onSourceChange"
+      >
+        <v-tab value="main" prepend-icon="mdi-map-marker-path">
+          Principale
+        </v-tab>
+        <v-tab value="alternative" prepend-icon="mdi-source-branch">
+          Alternative
+        </v-tab>
+      </v-tabs>
+      <v-divider v-if="alternativePublished" />
+
       <div class="mrl-panel-list">
         <v-list v-if="segmentNumbers.length > 0" nav class="py-0">
           <v-list-item
@@ -124,6 +143,7 @@
  * publie dans le store : la carte s'y synchronise et cadre l'étendue du segment.
  */
 import type { MultirideParams, MultiridePassage } from '../../stores/multiride'
+import type { TraceVariant } from '../../stores/traces'
 import type { ProfilePoint, ProfileRange } from '../../utils/altitudeProfile'
 import ProfileSparkline from '../ProfileSparkline.vue'
 import MultirideSynthesis from './MultirideSynthesis.vue'
@@ -131,6 +151,10 @@ import { sensColor, sensLabel, sensLabelColor } from './multirideMapLayers'
 import { formatKm } from './multirideFormat'
 
 const props = defineProps<{
+  /** Source analysée (principale ou alternative). */
+  variant: TraceVariant
+  /** Une trace alternative publiée existe : l'onglet source est proposé. */
+  alternativePublished: boolean
   /** Emprunts détectés, tous segments confondus, triés. */
   passages: MultiridePassage[]
   /** Numéros des segments détectés, dans l'ordre. */
@@ -151,7 +175,15 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   select: [segment: number]
+  'update:variant': [variant: TraceVariant]
 }>()
+
+/** Relaie le choix de source : la vue pilote le rechargement. */
+function onSourceChange(value: unknown): void {
+  const next: TraceVariant = value === 'alternative' ? 'alternative' : 'main'
+  if (next === props.variant) return
+  emit('update:variant', next)
+}
 
 /** Emprunts d'un segment, triés par numéro d'emprunt. */
 function segmentPassages(segment: number): MultiridePassage[] {
@@ -228,6 +260,11 @@ function profileRanges(segment: number): ProfileRange[] {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* Onglets de source : fixés en tête, au-dessus de la liste défilante. */
+.mrl-panel__source-tabs {
+  flex: 0 0 auto;
 }
 
 .mrl-segment {

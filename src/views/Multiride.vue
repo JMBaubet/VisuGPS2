@@ -3,18 +3,17 @@
     <v-layout>
       <MultirideToolbar
         :trace-name="traceName"
-        :variant="variant"
-        :alternative-published="alternativePublished"
         :status="multirideStore.status"
         :loading="multirideStore.loading"
         :validated-at="archive?.updatedAt ?? null"
         :adjustments-locked="multirideStore.hasAdjustments"
         @back="onBackClicked"
         @open-settings="appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen"
-        @update:variant="onVariantChange"
       />
 
       <MultirideSegmentsPanel
+        :variant="variant"
+        :alternative-published="alternativePublished"
         :passages="multirideStore.passages"
         :segment-numbers="multirideStore.segmentNumbers"
         :selected-segment="multirideStore.selectedSegment"
@@ -24,6 +23,7 @@
         :analysis-duration-ms="multirideStore.analysisDurationMs"
         :params="archive?.params ?? null"
         @select="onSelectSegment"
+        @update:variant="onVariantChange"
       />
 
       <!-- Zone centrale : la carte de restitution. Elle n'est montée qu'une fois
