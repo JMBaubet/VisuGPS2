@@ -351,9 +351,12 @@ fn rewrite_rejects_an_index_beyond_the_trace() {
 
 // ─── Écriture du fichier et dérivés ───────────────────────────────────
 
-use crate::gpx_tunnels::elevation::write_gpx_elevations;
+use crate::gpx_tunnels::elevation::{
+    write_gpx_elevations, write_gpx_elevations_variant,
+};
 use crate::import_gpx::{
-    get_trace_gpx_path, get_traces_path, load_registry, save_registry,
+    alternative_dir, get_trace_gpx_path, get_traces_path, load_registry, save_registry,
+    AlternativeMeta,
 };
 
 #[test]
@@ -395,6 +398,58 @@ fn write_gpx_elevations_refreshes_stats_and_hash() {
         "D+ recalculé depuis les nouvelles altitudes : {}",
         entry.stats.positive_elevation_m
     );
+
+    super::cleanup(&mode_dir);
+}
+
+#[test]
+fn write_gpx_elevations_variant_updates_only_the_alternative_meta() {
+    let mode_dir = super::temp_mode_dir();
+    let trace_id = "trace-alt-elevation";
+    let alt_dir = alternative_dir(&mode_dir, trace_id);
+    std::fs::create_dir_all(&alt_dir).unwrap();
+    let alt_gpx = alt_dir.join("alternative.gpx");
+    std::fs::write(&alt_gpx, GPX).unwrap();
+
+    let mut trace = super::trace_metadata(trace_id);
+    trace.alternative = Some(AlternativeMeta {
+        gpx_hash: Some("sha256:alt-original".to_string()),
+        ..Default::default()
+    });
+    save_registry(&get_traces_path(&mode_dir), &[trace]).unwrap();
+
+    let mut updates = BTreeMap::new();
+    updates.insert(1, Some(200.0));
+    assert!(write_gpx_elevations_variant(
+        &mode_dir,
+        trace_id,
+        &alt_gpx,
+        &updates,
+        Some("alternative"),
+    )
+    .unwrap());
+
+    let written = std::fs::read_to_string(&alt_gpx).unwrap();
+    assert!(written.contains("<ele>200.00</ele>"));
+
+    let entry = load_registry(&get_traces_path(&mode_dir))
+        .into_iter()
+        .find(|trace| trace.id == trace_id)
+        .expect("trace au registre");
+    assert_eq!(entry.hash, "sha256:test", "empreinte principale intacte");
+    assert!(
+        entry.stats.positive_elevation_m.abs() < 1e-9,
+        "stats principales intactes"
+    );
+
+    let meta = entry.alternative.as_ref().expect("méta alternative");
+    assert!(meta.gpx_hash.is_some());
+    assert_ne!(
+        meta.gpx_hash.as_deref(),
+        Some("sha256:alt-original"),
+        "empreinte alternative recalculée"
+    );
+    assert!(meta.distance_m > 0.0, "distance alternative recalculée");
 
     super::cleanup(&mode_dir);
 }

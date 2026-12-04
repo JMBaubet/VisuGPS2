@@ -26,7 +26,9 @@ use std::path::Path;
 
 use crate::gpx_audit::pipeline::write_atomic;
 use crate::gpx_audit::types::AuditPoint;
-use crate::import_gpx::{compute_file_hash, compute_stats, get_traces_path, update_registry};
+use crate::import_gpx::{
+    compute_file_hash, compute_stats, get_traces_path, update_registry, validate_variant,
+};
 
 use super::geometry;
 use super::types::{Tunnel, TunnelElevationBackup};
@@ -596,6 +598,19 @@ pub fn write_gpx_elevations(
     gpx_path: &Path,
     updates: &BTreeMap<usize, Option<f64>>,
 ) -> Result<bool, String> {
+    write_gpx_elevations_variant(mode_dir, trace_id, gpx_path, updates, None)
+}
+
+/// Variante d'écriture : la principale met à jour ses stats et son empreinte
+/// dans le registre, l'alternative sa méta (`gpxHash`, distance).
+pub fn write_gpx_elevations_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    gpx_path: &Path,
+    updates: &BTreeMap<usize, Option<f64>>,
+    variant: Option<&str>,
+) -> Result<bool, String> {
+    validate_variant(variant)?;
     if updates.is_empty() {
         return Ok(false);
     }
@@ -617,8 +632,19 @@ pub fn write_gpx_elevations(
 
     update_registry(&get_traces_path(mode_dir), |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
-            entry.stats = stats;
-            entry.hash = hash;
+            match variant {
+                None => {
+                    entry.stats = stats;
+                    entry.hash = hash;
+                }
+                Some(_) => {
+                    let meta = entry
+                        .alternative
+                        .get_or_insert_with(Default::default);
+                    meta.gpx_hash = Some(hash);
+                    meta.distance_m = stats.distance_m;
+                }
+            }
         }
         Ok(())
     })?;

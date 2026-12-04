@@ -74,6 +74,10 @@ pub struct AlternativeMeta {
     /// Distance 3D du GPX alternatif publié (m).
     #[serde(default)]
     pub distance_m: f64,
+    /// Empreinte SHA256 du GPX alternatif publié (témoin des réécritures :
+    /// publication et lissage d'altitude).
+    #[serde(default)]
+    pub gpx_hash: Option<String>,
     /// D+ lissé de l'analyse altimétrique alternative (m), `None` tant que
     /// l'analyse n'existe pas.
     #[serde(default)]
@@ -389,6 +393,51 @@ pub(crate) fn variant_geojson_path(
     variant: Option<&str>,
 ) -> Result<PathBuf, String> {
     Ok(variant_dir(mode_dir, trace_id, variant)?.join("trace.geojson"))
+}
+
+/// Empreinte du GPX d'une source de trace.
+///
+/// La principale lit le hash du registre (témoin des réécritures) ;
+/// l'alternative lit celui de sa méta, ou le calcule sur le fichier publié s'il
+/// manque.
+pub(crate) fn variant_gpx_hash(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<String, String> {
+    validate_variant(variant)?;
+    match variant {
+        None => {
+            let registry = load_registry(&get_traces_path(mode_dir));
+            registry
+                .iter()
+                .find(|t| t.id == trace_id)
+                .map(|t| t.hash.clone())
+                .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))
+        }
+        Some(_) => {
+            let registry = load_registry(&get_traces_path(mode_dir));
+            let entry = registry
+                .iter()
+                .find(|t| t.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
+            if let Some(hash) = entry
+                .alternative
+                .as_ref()
+                .and_then(|meta| meta.gpx_hash.clone())
+            {
+                return Ok(hash);
+            }
+            let path = variant_gpx_path(mode_dir, trace_id, variant)?;
+            if !path.exists() {
+                return Err(format!(
+                    "GPX alternatif introuvable pour la trace (id={}, fichier={:?})",
+                    trace_id, path
+                ));
+            }
+            compute_file_hash(&path)
+        }
+    }
 }
 
 /// Chemin du fichier keyframes d'une source de trace, pour un ratio donné.
@@ -1537,6 +1586,37 @@ pub(crate) fn load_trace_coordinates(
         let registry = load_registry(&get_traces_path(mode_dir));
         rebuild_geometry_from_gpx(mode_dir, &registry, trace_id)?
     };
+    coordinates_of(&geometry)
+}
+
+/// Coordonnées `[lon, lat]` de la source demandée (principale ou alternative).
+pub(crate) fn load_trace_coordinates_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<Vec<[f64; 2]>, String> {
+    validate_variant(variant)?;
+    if variant.is_none() {
+        return load_trace_coordinates(mode_dir, trace_id);
+    }
+
+    let geojson_path = variant_geojson_path(mode_dir, trace_id, variant)?;
+    let geometry = if geojson_path.exists() {
+        let content = std::fs::read_to_string(&geojson_path)
+            .map_err(|e| format!("Lecture de la géométrie de trace : {}", e))?;
+        serde_json::from_str::<serde_json::Value>(&content)
+            .map_err(|e| format!("Géométrie de trace illisible : {}", e))?
+    } else {
+        let registry = load_registry(&get_traces_path(mode_dir));
+        let trace = registry
+            .iter()
+            .find(|t| t.id == trace_id)
+            .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
+        let gpx_path = variant_gpx_path(mode_dir, trace_id, variant)?;
+        let name = format!("{} (alternative)", trace.name);
+        rebuild_geometry_from_path(trace_id, &gpx_path, &geojson_path, &name)?
+    };
+
     coordinates_of(&geometry)
 }
 

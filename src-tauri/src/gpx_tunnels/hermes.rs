@@ -21,7 +21,7 @@ use crate::gpx_audit::export::iso_now;
 use crate::hermes::types::{
     HermesTunnel, HermesTunnelParams, HermesTunnelsDetectRequest, HermesTunnelsDetectResponse,
 };
-use crate::import_gpx::{get_traces_path, update_registry};
+use crate::import_gpx::{get_traces_path, update_registry, validate_variant};
 
 use super::file;
 use super::types::{
@@ -191,9 +191,33 @@ pub fn commit_hermes_detection(
     reference_hash: Option<&str>,
     params: &TunnelParams,
 ) -> Result<TunnelDetection, String> {
-    let tunnels = tunnels_from_hermes(&response.tunnels);
+    commit_hermes_detection_variant(
+        mode_dir,
+        trace_id,
+        response,
+        outside_coverage,
+        reference_hash,
+        params,
+        None,
+    )
+}
 
-    if outside_coverage && tunnels.is_empty() && file::file_path(mode_dir, trace_id).exists() {
+/// Variante du commit : la principale met à jour `tunnelsStatus`/`tunnelsCount`,
+/// l'alternative sa méta `AlternativeMeta`.
+pub fn commit_hermes_detection_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    response: &HermesTunnelsDetectResponse,
+    outside_coverage: bool,
+    reference_hash: Option<&str>,
+    params: &TunnelParams,
+    variant: Option<&str>,
+) -> Result<TunnelDetection, String> {
+    validate_variant(variant)?;
+    let tunnels = tunnels_from_hermes(&response.tunnels);
+    let path = file::file_path_variant(mode_dir, trace_id, variant);
+
+    if outside_coverage && tunnels.is_empty() && path.exists() {
         return Err(format!(
             "Trace hors de la couverture du dataset « {} » : le fichier de tunnels existant est conservé. Sélectionnez un dataset qui couvre la trace, puis relancez la détection.",
             response.dataset_id
@@ -232,20 +256,46 @@ pub fn commit_hermes_detection(
         elevation_backups: Vec::new(),
     };
 
-    let path = file::file_path(mode_dir, trace_id);
     let abandoned = update_registry(&get_traces_path(mode_dir), |registry| {
         let entry = registry
             .iter_mut()
             .find(|trace| trace.id == trace_id)
             .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
 
-        if reference_hash != Some(entry.hash.as_str()) {
+        // Garde d'empreinte : la principale lit son hash de registre,
+        // l'alternative celui de sa méta. Une alternative sans témoin reste
+        // permissive (fichier écrit avant l'introduction du champ).
+        let hash_matches = {
+            match variant {
+                None => reference_hash == Some(entry.hash.as_str()),
+                Some(_) => match entry
+                    .alternative
+                    .as_ref()
+                    .and_then(|meta| meta.gpx_hash.as_deref())
+                {
+                    Some(current) => reference_hash == Some(current),
+                    None => true,
+                },
+            }
+        };
+        if !hash_matches {
             return Ok(true);
         }
 
         file::save_file(&path, &file)?;
-        entry.tunnels_status = Some(status.to_string());
-        entry.tunnels_count = Some(count);
+        match variant {
+            None => {
+                entry.tunnels_status = Some(status.to_string());
+                entry.tunnels_count = Some(count);
+            }
+            Some(_) => {
+                let meta = entry
+                    .alternative
+                    .get_or_insert_with(Default::default);
+                meta.tunnels_status = Some(status.to_string());
+                meta.tunnels_count = Some(count);
+            }
+        }
         Ok(false)
     })?;
 

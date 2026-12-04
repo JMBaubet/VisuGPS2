@@ -4,14 +4,15 @@
 
 use crate::gpx_tunnels::file;
 use crate::gpx_tunnels::hermes::{
-    build_detection_request, commit_hermes_detection, tunnels_from_hermes,
+    build_detection_request, commit_hermes_detection, commit_hermes_detection_variant,
+    tunnels_from_hermes,
 };
 use crate::gpx_tunnels::types::{
     group_count, TunnelParams, STATUS_OUTSIDE_COVERAGE, STATUS_SUCCESS,
     STATUS_WAITING_VALIDATE,
 };
 use crate::hermes::types::{HermesTunnel, HermesTunnelsDetectResponse};
-use crate::import_gpx::{get_traces_path, load_registry, save_registry};
+use crate::import_gpx::{get_traces_path, load_registry, save_registry, AlternativeMeta};
 
 use super::{cleanup, sample_file, temp_mode_dir, trace_metadata, trace_metadata_with_hash};
 
@@ -36,8 +37,7 @@ fn served(
     }
 }
 
-fn response(dataset_id: &str, tunnels: Vec<HermesTunnel>) -> HermesTunnelsDetectResponse {
-    HermesTunnelsDetectResponse {
+fn response(dataset_id: &str, tunnels: Vec<HermesTunnel>) -> HermesTunnelsDetectResponse {    HermesTunnelsDetectResponse {
         version: 1,
         trace_id: "trace-a".to_string(),
         dataset_id: dataset_id.to_string(),
@@ -367,6 +367,51 @@ fn commit_abandons_the_detection_when_the_trace_was_rewritten() {
     );
     let (status, _) = registry_status(&mode_dir, "trace-a");
     assert_eq!(status, None);
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn commit_variant_writes_the_alternative_file_and_meta() {
+    let mode_dir = temp_mode_dir();
+    let mut trace = trace_metadata("trace-alt");
+    trace.alternative = Some(AlternativeMeta {
+        gpx_hash: Some("sha256:alt".to_string()),
+        ..Default::default()
+    });
+    save_registry(&get_traces_path(&mode_dir), &[trace]).expect("écriture du registre");
+
+    let result = commit_hermes_detection_variant(
+        &mode_dir,
+        "trace-alt",
+        &response("ds-alt", vec![served("a", 1.0, 1.1, None, &["123"])]),
+        false,
+        Some("sha256:alt"),
+        &TunnelParams::default(),
+        Some("alternative"),
+    )
+    .expect("commit alternatif");
+
+    assert_eq!(result.status, STATUS_WAITING_VALIDATE);
+    let stored = file::load_file(
+        &file::file_path_variant(&mode_dir, "trace-alt", Some("alternative")),
+        "trace-alt",
+    )
+    .expect("fichier alternatif écrit");
+    assert_eq!(stored.tunnels.len(), 1);
+
+    let entry = load_registry(&get_traces_path(&mode_dir))
+        .into_iter()
+        .find(|trace| trace.id == "trace-alt")
+        .expect("trace au registre");
+    assert_eq!(entry.tunnels_status, None, "statut principal intact");
+    assert_eq!(entry.tunnels_count, None, "compteur principal intact");
+    let meta = entry.alternative.as_ref().expect("méta alternative");
+    assert_eq!(
+        meta.tunnels_status.as_deref(),
+        Some(STATUS_WAITING_VALIDATE)
+    );
+    assert_eq!(meta.tunnels_count, Some(1));
 
     cleanup(&mode_dir);
 }

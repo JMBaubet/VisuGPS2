@@ -10,18 +10,32 @@
 use std::path::{Path, PathBuf};
 
 use crate::gpx_audit::pipeline::write_atomic;
+use crate::import_gpx::alternative_dir;
 
 use super::types::{TunnelFile, FILE_VERSION};
 
 /// Nom du fichier, dans le dossier de la trace.
 pub const FILE_NAME: &str = "tunnels.json";
 
-/// Chemin du fichier d'une trace : `{mode}/traces/{trace_id}/tunnels.json`.
+/// Chemin du fichier d'une source : `traces/{trace_id}/tunnels.json` pour la
+/// principale, `traces/{trace_id}/alternative/tunnels.json` pour l'alternative.
+pub fn file_path_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> PathBuf {
+    match variant {
+        Some("alternative") => alternative_dir(mode_dir, trace_id).join(FILE_NAME),
+        _ => mode_dir
+            .join("traces")
+            .join(trace_id)
+            .join(FILE_NAME),
+    }
+}
+
+/// Chemin du fichier d'une trace principale.
 pub fn file_path(mode_dir: &Path, trace_id: &str) -> PathBuf {
-    mode_dir
-        .join("traces")
-        .join(trace_id)
-        .join(FILE_NAME)
+    file_path_variant(mode_dir, trace_id, None)
 }
 
 /// Écrit le fichier des tunnels (écriture atomique). Le dossier de la trace est

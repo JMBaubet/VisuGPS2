@@ -18,8 +18,8 @@ use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::pipeline::{load_gpx_points, write_atomic};
 use crate::gpx_audit::types::{AuditPoint, TraceEdit};
 use crate::import_gpx::{
-    get_traces_path, haversine, load_registry, update_registry, AlternativeMeta, TraceMetadata,
-    ALTERNATIVE_GPX_NAME,
+    compute_file_hash, get_traces_path, haversine, load_registry, update_registry, AlternativeMeta,
+    TraceMetadata, ALTERNATIVE_GPX_NAME,
 };
 
 use super::types::{AlternativeState, AlternativeStateView, STATE_VERSION};
@@ -387,6 +387,11 @@ pub(crate) fn reconcile(mode_dir: &Path) {
                         .unwrap_or_else(iso_now);
                     trace.alternative = Some(AlternativeMeta {
                         distance_m,
+                        gpx_hash: if gpx_exists {
+                            compute_file_hash(&alt_gpx_path(mode_dir, &trace.id)).ok()
+                        } else {
+                            None
+                        },
                         published_at,
                         updated_at,
                         ..Default::default()
@@ -400,6 +405,10 @@ pub(crate) fn reconcile(mode_dir: &Path) {
                                     .as_ref()
                                     .and_then(|state| state.published_at.clone())
                                     .or_else(|| Some(iso_now()));
+                            }
+                            if meta.gpx_hash.is_none() {
+                                meta.gpx_hash =
+                                    compute_file_hash(&alt_gpx_path(mode_dir, &trace.id)).ok();
                             }
                             if meta.distance_m <= 0.0 {
                                 if let Some(state) = &state {

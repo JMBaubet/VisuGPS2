@@ -262,7 +262,7 @@ géométrie a changé) et la méta est mise à jour : `distanceM` (stats du GPX)
 backup `.orig` n'est posé : l'alternative est un artefact dérivé.
 
 **Méta du registre** (`TraceMetadata.alternative`, absente tant que
-l'alternative n'existe pas) : `distanceM`, `dplusM`, `publishedAt`,
+l'alternative n'existe pas) : `distanceM`, `gpxHash`, `dplusM`, `publishedAt`,
 `updatedAt`, `altimetrieValidated`, `altimetrieClimbCount`, `tunnelsStatus`,
 `tunnelsCount`, `communesStatus`, `multirideStatus` et `multirideComplete`.
 Elle permet à la carte du circuit et aux vues d'afficher l'état sans lire de
@@ -276,6 +276,12 @@ quatre commandes `altimetrie_*` et les commandes keyframes acceptent
 `altimetrieValidated`, `altimetrieClimbCount` et `dplusM`, sans toucher aux
 champs de la principale. Les keyframes alternatifs vivent dans
 `alternative/keyframes_169.json` / `keyframes_43.json`.
+
+`alternative/tunnels.json` suit la même règle : `tunnels_save` en variante
+applique le lissage au **GPX alternatif**, met à jour `gpxHash` et la distance
+de la méta, puis régénère l'altimétrie alternative. Les keyframes alternatifs
+sont **conservés** (les coordonnées ne changent pas), comme pour une validation
+de tunnels sur la principale.
 
 
 

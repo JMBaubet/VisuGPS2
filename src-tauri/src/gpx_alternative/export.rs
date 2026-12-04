@@ -20,8 +20,9 @@ use crate::gpx_audit::export::{iso_now, xml_escape};
 use crate::gpx_audit::pipeline::{read_source_context, write_atomic};
 use crate::gpx_audit::types::AuditPoint;
 use crate::import_gpx::{
-    alternative_dir, build_geojson_feature, compute_stats, extract_line_coordinates,
-    get_trace_gpx_path, get_traces_path, update_registry, AlternativeMeta,
+    alternative_dir, build_geojson_feature, compute_file_hash, compute_stats,
+    extract_line_coordinates, get_trace_gpx_path, get_traces_path, update_registry,
+    AlternativeMeta,
 };
 
 use super::state;
@@ -108,6 +109,7 @@ pub(crate) fn publish(
         .map_err(|e| format!("Sérialisation du GeoJSON alternatif : {}", e))?;
     let geojson_path = alternative_dir(mode_dir, trace_id).join("trace.geojson");
     write_atomic(&geojson_path, geojson.as_bytes())?;
+    let gpx_hash = compute_file_hash(&gpx_path)?;
 
     let published_at = iso_now();
     let published_state_hash = state::state_hash(&current.points, &current.edits)?;
@@ -126,6 +128,7 @@ pub(crate) fn publish(
             .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
         let meta = entry.alternative.get_or_insert_with(AlternativeMeta::default);
         meta.distance_m = distance_m;
+        meta.gpx_hash = Some(gpx_hash.clone());
         meta.dplus_m = None;
         meta.published_at = Some(published_at.clone());
         meta.updated_at = published_state.updated_at.clone();

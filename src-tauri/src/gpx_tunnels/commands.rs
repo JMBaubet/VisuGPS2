@@ -29,15 +29,18 @@ use crate::gpx_communes::commands::{outside_coverage, serving_dataset};
 use crate::hermes::client::HermesClient;
 use crate::hermes::types::{coded, codes, HermesTunnelsDetectResponse};
 use crate::import_gpx::{
-    get_mode_dir, get_trace_gpx_path, get_traces_path, load_registry, load_trace_coordinates,
-    trace_hash, update_registry,
+    get_mode_dir, get_trace_gpx_path, get_traces_path, load_registry,
+    load_trace_coordinates_variant, update_registry, validate_variant, variant_gpx_hash,
+    variant_gpx_path,
 };
 
 use super::download;
 use super::elevation::{self, TraceAxis};
 use super::file;
 use super::geometry;
-use super::hermes::{build_detection_request, commit_hermes_detection};
+use super::hermes::{
+    build_detection_request, commit_hermes_detection, commit_hermes_detection_variant,
+};
 use super::params::read_config;
 use super::pbf;
 use super::pipeline;
@@ -65,19 +68,52 @@ const HERMES_DETECT_TIMEOUT: Duration = Duration::from_secs(150);
 fn resolve_trace(
     mode_dir: &Path,
     trace_id: &str,
+    variant: Option<&str>,
 ) -> Result<(String, PathBuf, String), String> {
-    let traces_path = get_traces_path(mode_dir);
-    let registry = load_registry(&traces_path);
-    let trace = registry
-        .iter()
-        .find(|trace| trace.id == trace_id)
-        .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
-    let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &trace.filename);
-    Ok((trace.filename.clone(), gpx_path, trace.hash.clone()))
+    validate_variant(variant)?;
+    match variant {
+        None => {
+            let traces_path = get_traces_path(mode_dir);
+            let registry = load_registry(&traces_path);
+            let trace = registry
+                .iter()
+                .find(|trace| trace.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+            let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &trace.filename);
+            Ok((trace.filename.clone(), gpx_path, trace.hash.clone()))
+        }
+        Some(_) => {
+            let traces_path = get_traces_path(mode_dir);
+            let registry = load_registry(&traces_path);
+            if !registry.iter().any(|trace| trace.id == trace_id) {
+                return Err(format!("Trace introuvable : {}.", trace_id));
+            }
+            let gpx_path = variant_gpx_path(mode_dir, trace_id, variant)?;
+            if !gpx_path.exists() {
+                return Err(format!(
+                    "GPX alternatif introuvable pour la trace (id={}).",
+                    trace_id
+                ));
+            }
+            let hash = variant_gpx_hash(mode_dir, trace_id, variant)?;
+            Ok(("alternative.gpx".to_string(), gpx_path, hash))
+        }
+    }
 }
 
-fn load_tunnel_file(mode_dir: &Path, trace_id: &str) -> Option<TunnelFile> {
-    file::load_file(&file::file_path(mode_dir, trace_id), trace_id)
+fn load_tunnel_file(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Option<TunnelFile> {
+    validate_variant(variant).ok()?;
+    match variant {
+        None => file::load_file(&file::file_path(mode_dir, trace_id), trace_id),
+        Some(_) => file::load_file(
+            &file::file_path_variant(mode_dir, trace_id, variant),
+            trace_id,
+        ),
+    }
 }
 
 /// Rétablit les altitudes d'origine d'un lissage appliqué, avant une opération
@@ -93,14 +129,15 @@ async fn discard_elevation_smoothing(
     app: &tauri::AppHandle,
     mode_dir: &Path,
     trace_id: &str,
+    variant: Option<&str>,
 ) -> bool {
-    let Some(existing) = load_tunnel_file(mode_dir, trace_id) else {
+    let Some(existing) = load_tunnel_file(mode_dir, trace_id, variant) else {
         return false;
     };
     if existing.elevation_backups.is_empty() {
         return false;
     }
-    let Ok((filename, gpx_path, _)) = resolve_trace(mode_dir, trace_id) else {
+    let Ok((filename, gpx_path, _)) = resolve_trace(mode_dir, trace_id, variant) else {
         return false;
     };
     let axis = match load_gpx_points(&gpx_path) {
@@ -124,12 +161,21 @@ async fn discard_elevation_smoothing(
         }
     };
 
-    let changed = match elevation::write_gpx_elevations(
-        mode_dir,
-        trace_id,
-        &gpx_path,
-        &outcome.updates,
-    ) {
+    let changed = match match variant {
+        None => elevation::write_gpx_elevations(
+            mode_dir,
+            trace_id,
+            &gpx_path,
+            &outcome.updates,
+        ),
+        Some(_) => elevation::write_gpx_elevations_variant(
+            mode_dir,
+            trace_id,
+            &gpx_path,
+            &outcome.updates,
+            variant,
+        ),
+    } {
         Ok(changed) => changed,
         Err(error) => {
             eprintln!(
@@ -146,7 +192,10 @@ async fn discard_elevation_smoothing(
     for tunnel in &mut cleared.tunnels {
         tunnel.valide = false;
     }
-    if let Err(error) = file::save_file(&file::file_path(mode_dir, trace_id), &cleared) {
+    if let Err(error) = file::save_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        &cleared,
+    ) {
         eprintln!(
             "[tunnels] {} : réécriture de tunnels.json impossible : {}",
             trace_id, error
@@ -156,12 +205,13 @@ async fn discard_elevation_smoothing(
     if changed {
         let altimetrie_params =
             crate::gpx_altimetrie::commands::read_params(app).await;
-        crate::gpx_altimetrie::commands::generate_status(
+        crate::gpx_altimetrie::commands::generate_status_variant(
             mode_dir,
             trace_id,
             &gpx_path,
             &filename,
             altimetrie_params,
+            variant,
         );
         println!(
             "[tunnels] {} : lissage d'altitude rétabli avant la détection.",
@@ -229,14 +279,29 @@ fn emit_progress(
 fn set_tunnel_state(
     mode_dir: &Path,
     trace_id: &str,
+    variant: Option<&str>,
     status: &str,
     count: Option<u32>,
 ) {
+    if validate_variant(variant).is_err() {
+        return;
+    }
     let traces_path = get_traces_path(mode_dir);
     let result = update_registry(&traces_path, |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
-            entry.tunnels_status = Some(status.to_string());
-            entry.tunnels_count = count;
+            match variant {
+                None => {
+                    entry.tunnels_status = Some(status.to_string());
+                    entry.tunnels_count = count;
+                }
+                Some(_) => {
+                    let meta = entry
+                        .alternative
+                        .get_or_insert_with(Default::default);
+                    meta.tunnels_status = Some(status.to_string());
+                    meta.tunnels_count = count;
+                }
+            }
         }
         Ok(())
     });
@@ -252,7 +317,7 @@ fn fail(
     message: String,
 ) -> String {
     eprintln!("[tunnels] {} : {}", status, message);
-    set_tunnel_state(mode_dir, trace_id, status, None);
+    set_tunnel_state(mode_dir, trace_id, None, status, None);
     message
 }
 
@@ -267,7 +332,7 @@ pub fn backfill_state(mode_dir: &Path) {
         if entry.tunnels_status.is_some() {
             continue;
         }
-        let Some(file) = load_tunnel_file(mode_dir, &entry.id) else {
+        let Some(file) = load_tunnel_file(mode_dir, &entry.id, None) else {
             continue;
         };
         let status = if file.tunnels.is_empty() {
@@ -451,6 +516,7 @@ async fn detect_core(
     set_tunnel_state(
         mode_dir,
         trace_id,
+        None,
         status,
         Some(group_count(&file.tunnels)),
     );
@@ -469,9 +535,12 @@ async fn detect_core(
 pub async fn tunnels_load(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<Option<TunnelFile>, String> {
     let mode_dir = get_mode_dir(&app)?;
-    Ok(load_tunnel_file(&mode_dir, &trace_id))
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    Ok(load_tunnel_file(&mode_dir, &trace_id, variant))
 }
 
 /// Décrit les ressources OSM nécessaires à la détection de la trace.
@@ -481,7 +550,7 @@ pub async fn tunnels_requirements(
     trace_id: String,
 ) -> Result<TunnelRequirements, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let (_, gpx_path, _) = resolve_trace(&mode_dir, &trace_id)?;
+    let (_, gpx_path, _) = resolve_trace(&mode_dir, &trace_id, None)?;
     let (_, support) = read_config(&app).await;
     let points = pipeline::load_points(&gpx_path)?;
     let folder = support.pbf_directory.as_deref().map(PathBuf::from);
@@ -549,8 +618,8 @@ pub async fn tunnels_prepare(
     let mode_dir = get_mode_dir(&app)?;
     // Une détection remplace la description : le lissage d'altitude est défait
     // avant, comme les fusions et les tunnels manuels.
-    discard_elevation_smoothing(&app, &mode_dir, &trace_id).await;
-    let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id)?;
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id, None).await;
+    let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id, None)?;
     let (params, support) = read_config(&app).await;
     let Some(folder) = support.pbf_directory.as_deref().map(PathBuf::from) else {
         return Err(fail(
@@ -695,8 +764,8 @@ pub async fn tunnels_detect(
     let mode_dir = get_mode_dir(&app)?;
     // Une détection remplace la description : le lissage d'altitude est défait
     // avant, comme les fusions et les tunnels manuels.
-    discard_elevation_smoothing(&app, &mode_dir, &trace_id).await;
-    let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id)?;
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id, None).await;
+    let (_, gpx_path, expected_hash) = resolve_trace(&mode_dir, &trace_id, None)?;
     let (params, support) = read_config(&app).await;
     let Some(folder) = support.pbf_directory.as_deref().map(PathBuf::from) else {
         return Err(fail(
@@ -795,8 +864,11 @@ pub async fn tunnels_detect(
 pub async fn tunnels_detect_hermes(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<TunnelDetection, String> {
     let mode_dir = get_mode_dir(&app)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
     let (params, support) = read_config(&app).await;
     if !support.actif {
         return Err(
@@ -806,10 +878,10 @@ pub async fn tunnels_detect_hermes(
 
     // Une détection remplace la description : le lissage d'altitude est défait
     // avant, comme les fusions et les tunnels manuels.
-    discard_elevation_smoothing(&app, &mode_dir, &trace_id).await;
+    discard_elevation_smoothing(&app, &mode_dir, &trace_id, variant).await;
 
-    let points = load_trace_coordinates(&mode_dir, &trace_id)?;
-    let reference_hash = trace_hash(&mode_dir, &trace_id);
+    let points = load_trace_coordinates_variant(&mode_dir, &trace_id, variant)?;
+    let reference_hash = Some(variant_gpx_hash(&mode_dir, &trace_id, variant)?);
 
     let config = crate::hermes::config::read_config(&app).await;
     let client = HermesClient::new(&config)?;
@@ -849,14 +921,25 @@ pub async fn tunnels_detect_hermes(
         );
     }
 
-    commit_hermes_detection(
-        &mode_dir,
-        &trace_id,
-        &response,
-        outside,
-        reference_hash.as_deref(),
-        &params,
-    )
+    match variant {
+        None => commit_hermes_detection(
+            &mode_dir,
+            &trace_id,
+            &response,
+            outside,
+            reference_hash.as_deref(),
+            &params,
+        ),
+        Some(_) => commit_hermes_detection_variant(
+            &mode_dir,
+            &trace_id,
+            &response,
+            outside,
+            reference_hash.as_deref(),
+            &params,
+            variant,
+        ),
+    }
 }
 
 /// Sauvegarde les tunnels édités et vaut validation opérateur.
@@ -870,9 +953,12 @@ pub async fn tunnels_save(
     app: tauri::AppHandle,
     trace_id: String,
     tunnels: Vec<Tunnel>,
+    variant: Option<String>,
 ) -> Result<TunnelFile, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let (filename, gpx_path, _) = resolve_trace(&mode_dir, &trace_id)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let (filename, gpx_path, _) = resolve_trace(&mode_dir, &trace_id, variant)?;
     let (params, _) = read_config(&app).await;
 
     let points = pipeline::load_points(&gpx_path)?;
@@ -883,7 +969,7 @@ pub async fn tunnels_save(
         / 1000.0;
     let tunnels = normalize_tunnels(tunnels, total_km)?;
 
-    let existing = load_tunnel_file(&mode_dir, &trace_id);
+    let existing = load_tunnel_file(&mode_dir, &trace_id, variant);
     let detected_at = existing
         .as_ref()
         .and_then(|file| file.detected_at.clone());
@@ -926,10 +1012,25 @@ pub async fn tunnels_save(
         elevation_backups: outcome.backups,
     };
 
-    let wrote_gpx =
-        elevation::write_gpx_elevations(&mode_dir, &trace_id, &gpx_path, &outcome.updates)?;
+    let wrote_gpx = match variant {
+        None => elevation::write_gpx_elevations(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &outcome.updates,
+        )?,
+        Some(_) => elevation::write_gpx_elevations_variant(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &outcome.updates,
+            variant,
+        )?,
+    };
 
-    if let Err(error) = file::save_file(&file::file_path(&mode_dir, &trace_id), &file) {
+    if let Err(error) =
+        file::save_file(&file::file_path_variant(&mode_dir, &trace_id, variant), &file)
+    {
         // Rollback : le GPX ne doit pas conserver un lissage que le fichier ne
         // décrit plus.
         if wrote_gpx {
@@ -938,9 +1039,22 @@ pub async fn tunnels_save(
                 .keys()
                 .map(|index| (*index, axis.points[*index].ele))
                 .collect();
-            if let Err(rollback) =
-                elevation::write_gpx_elevations(&mode_dir, &trace_id, &gpx_path, &reverse)
-            {
+            let rollback = match variant {
+                None => elevation::write_gpx_elevations(
+                    &mode_dir,
+                    &trace_id,
+                    &gpx_path,
+                    &reverse,
+                ),
+                Some(_) => elevation::write_gpx_elevations_variant(
+                    &mode_dir,
+                    &trace_id,
+                    &gpx_path,
+                    &reverse,
+                    variant,
+                ),
+            };
+            if let Err(rollback) = rollback {
                 eprintln!(
                     "[tunnels] {} : rétablissement du GPX après échec impossible : {}",
                     trace_id, rollback
@@ -953,6 +1067,7 @@ pub async fn tunnels_save(
     set_tunnel_state(
         &mode_dir,
         &trace_id,
+        variant,
         STATUS_SUCCESS,
         Some(group_count(&file.tunnels)),
     );
@@ -962,12 +1077,13 @@ pub async fn tunnels_save(
         // montées sont une nouvelle proposition, la validation est reposée.
         let altimetrie_params =
             crate::gpx_altimetrie::commands::read_params(&app).await;
-        crate::gpx_altimetrie::commands::generate_status(
+        crate::gpx_altimetrie::commands::generate_status_variant(
             &mode_dir,
             &trace_id,
             &gpx_path,
             &filename,
             altimetrie_params,
+            variant,
         );
     }
 
