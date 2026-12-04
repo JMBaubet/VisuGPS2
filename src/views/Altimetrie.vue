@@ -4,8 +4,6 @@
       <AltimetrieToolbar
         :mode="activeTab"
         :trace-name="traceName"
-        :variant="variant"
-        :alternative-published="alternativePublished"
         :dirty="toolbarDirty"
         :saving="toolbarSaving"
         :validated="toolbarValidated"
@@ -19,11 +17,12 @@
         @save="onSaveClicked"
         @recalculate="onRecalculateClicked"
         @open-settings="toggleSettings"
-        @update:variant="onVariantChange"
       />
 
       <AltimetrieClimbsPanel
         :active-tab="activeTab"
+        :variant="variant"
+        :alternative-published="alternativePublished"
         :climbs="altimetrieStore.climbs"
         :profile="profile"
         :alt-min="altBounds.min"
@@ -45,6 +44,7 @@
         :shared-climb-ids="sharedClimbIds"
         :shared-tunnel-keys="sharedTunnelKeys"
         @update:active-tab="onTabChange"
+        @update:variant="onVariantChange"
         @select="onSelectClimb"
         @delete="onDeleteClimb"
         @split="onSplitClimb"

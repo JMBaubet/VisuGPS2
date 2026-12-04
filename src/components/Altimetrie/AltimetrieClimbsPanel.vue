@@ -1,6 +1,27 @@
 <template>
   <v-navigation-drawer permanent width="360" class="alt-panel">
     <div class="alt-panel__body">
+      <!-- Source analysée : principale ou trace alternative publiée. Deux
+           onglets au-dessus des onglets de domaine, pour ne pas mélanger la
+           source et le type d'élément examiné. -->
+      <v-tabs
+        v-if="alternativePublished"
+        :model-value="variant"
+        density="compact"
+        color="info"
+        class="alt-panel__source-tabs"
+        show-arrows="false"
+        @update:model-value="onSourceChange"
+      >
+        <v-tab value="main" prepend-icon="mdi-map-marker-path">
+          Principale
+        </v-tab>
+        <v-tab value="alternative" prepend-icon="mdi-source-branch">
+          Alternative
+        </v-tab>
+      </v-tabs>
+      <v-divider v-if="alternativePublished" />
+
       <v-tabs
         v-model="tab"
         density="compact"
@@ -180,9 +201,14 @@ import AltimetrieClimbCard from './AltimetrieClimbCard.vue'
 import AltimetrieTunnelCard from './AltimetrieTunnelCard.vue'
 import type { AltimetrieClimb, AltimetrieProfilePoint } from '../../stores/altimetrie'
 import type { TunnelGroup } from '../../stores/tunnels'
+import type { TraceVariant } from '../../stores/traces'
 
 const props = defineProps<{
   activeTab: 'climbs' | 'tunnels'
+  /** Source analysée (principale ou alternative). */
+  variant: TraceVariant
+  /** Une trace alternative publiée existe : l'onglet source est proposé. */
+  alternativePublished: boolean
   climbs: AltimetrieClimb[]
   profile: AltimetrieProfilePoint[]
   altMin: number
@@ -218,6 +244,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:activeTab': [tab: 'climbs' | 'tunnels']
+  'update:variant': [variant: TraceVariant]
   select: [id: number]
   delete: [id: number]
   split: [id: number]
@@ -253,6 +280,13 @@ function tunnelGroupKey(group: TunnelGroup): string {
 /** Le groupe est identique à celui de la trace principale. */
 function isTunnelShared(group: TunnelGroup): boolean {
   return props.sharedTunnelKeys.includes(tunnelGroupKey(group))
+}
+
+/** Relaie le choix de source : la vue pilote le rechargement. */
+function onSourceChange(value: unknown): void {
+  const next: TraceVariant = value === 'alternative' ? 'alternative' : 'main'
+  if (next === props.variant) return
+  emit('update:variant', next)
 }
 
 /** Écart en mètres avec le groupe précédent, ou `null` pour le premier. */
@@ -333,6 +367,11 @@ watch(
 }
 
 .alt-panel__tabs {
+  flex: 0 0 auto;
+}
+
+/* Onglets de source : même rang que les onglets de domaine, au-dessus. */
+.alt-panel__source-tabs {
   flex: 0 0 auto;
 }
 

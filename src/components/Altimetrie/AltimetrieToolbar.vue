@@ -28,13 +28,6 @@
     </v-app-bar-title>
 
     <template #append>
-      <!-- Source analysée : principale ou trace alternative publiée. -->
-      <TraceSourceToggle
-        v-if="alternativePublished"
-        :variant="variant"
-        @update:variant="onVariantUpdate"
-      />
-
       <!-- Avancement de l'examen par élément : validés sur le total. La
            validation globale (bouton) reste une décision distincte. -->
       <v-chip
@@ -114,18 +107,12 @@
  */
 import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
-import type { TraceVariant } from '../../stores/traces'
 import type { AltimetrieStatus } from '../../utils/altimetrieDiagnostics'
-import TraceSourceToggle from '../map/TraceSourceToggle.vue'
 
 const props = defineProps<{
   /** Onglet actif : adapte l'icône, le titre et le libellé des actions. */
   mode: 'climbs' | 'tunnels'
   traceName: string
-  /** Source analysée (principale ou alternative). */
-  variant: TraceVariant
-  /** Une trace alternative publiée existe : le sélecteur est proposé. */
-  alternativePublished: boolean
   /** Des modifications de montées restent à enregistrer. */
   dirty: boolean
   /** Une sauvegarde est en cours. */
@@ -151,15 +138,9 @@ const emit = defineEmits<{
   save: []
   recalculate: []
   'open-settings': []
-  'update:variant': [variant: TraceVariant]
 }>()
 
 const appStore = useAppStore()
-
-/** Relaie le choix de source au parent, qui pilote le rechargement. */
-function onVariantUpdate(variant: TraceVariant): void {
-  emit('update:variant', variant)
-}
 
 /**
  * « Valider » n'existe que tant qu'aucune sauvegarde n'a eu lieu **et**
