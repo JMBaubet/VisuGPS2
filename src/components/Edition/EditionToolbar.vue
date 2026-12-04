@@ -86,8 +86,11 @@ const tracesStore = useTracesStore()
 /** Nom de la trace éditée, lu depuis le store des traces. */
 const traceName = computed(() => {
   const id = editionStore.selectedTraceId
-  if (!id) return 'Édition caméra'
-  return tracesStore.traces.find(t => t.id === id)?.name ?? 'Édition caméra'
+  const base =
+    tracesStore.traces.find(t => t.id === id)?.name ?? 'Édition caméra'
+  return editionStore.selectedVariant === 'alternative'
+    ? `${base} · alternative`
+    : base
 })
 
 // --- Bouton ViewPort : ratio (icône) + avancement du verrouillage (couleur) ---

@@ -20,6 +20,12 @@ import { defineStore } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { VIEWPORTS_BY_ASPECT, type ViewportAspect } from '../algorithms/keyframeGenerator'
 import type { KeyframeSet } from '../algorithms/keyframeGenerator'
+import type { TraceVariant } from './traces'
+
+/** Argument `variant` des commandes : absent pour la trace principale. */
+function variantArgs(variant: TraceVariant): { variant?: TraceVariant } {
+  return variant === 'alternative' ? { variant: 'alternative' } : {}
+}
 
 /** Déduit le ratio d'écran d'un jeu keyframes à partir de son viewport. */
 function aspectOfSet(set: KeyframeSet): ViewportAspect {
@@ -39,11 +45,13 @@ export const useKeyframesStore = defineStore('keyframes', () => {
   async function loadKeyframes(
     traceId: string,
     viewportAspect: ViewportAspect,
+    variant: TraceVariant = 'main',
   ): Promise<KeyframeSet | null> {
     try {
       const result = await invoke<KeyframeSet | null>('get_keyframes', {
         traceId,
         viewportAspect,
+        ...variantArgs(variant),
       })
 
       if (result === null || result === undefined) return null
@@ -70,11 +78,15 @@ export const useKeyframesStore = defineStore('keyframes', () => {
    * du jeu. Le frontend envoie le KeyframeSet complet ; Rust le sérialise en
    * JSON et l'écrit avec une écriture atomique (tmp + rename).
    */
-  async function saveKeyframes(set: KeyframeSet): Promise<void> {
+  async function saveKeyframes(
+    set: KeyframeSet,
+    variant: TraceVariant = 'main',
+  ): Promise<void> {
     await invoke('save_keyframes', {
       traceId: set.trace_id,
       viewportAspect: aspectOfSet(set),
       keyframesJson: set, // sérialisé automatiquement par Tauri
+      ...variantArgs(variant),
     })
   }
 
@@ -82,8 +94,16 @@ export const useKeyframesStore = defineStore('keyframes', () => {
    * Supprime le fichier keyframes d'une trace pour un ratio donné sur disque.
    * Tolérant si le fichier n'existe pas.
    */
-  async function clearKeyframes(traceId: string, viewportAspect: ViewportAspect): Promise<void> {
-    await invoke('delete_keyframes', { traceId, viewportAspect })
+  async function clearKeyframes(
+    traceId: string,
+    viewportAspect: ViewportAspect,
+    variant: TraceVariant = 'main',
+  ): Promise<void> {
+    await invoke('delete_keyframes', {
+      traceId,
+      viewportAspect,
+      ...variantArgs(variant),
+    })
   }
 
   return {

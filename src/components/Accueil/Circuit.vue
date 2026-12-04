@@ -39,7 +39,38 @@
           audit restant), même sans survol ; masquée uniquement si verte et
           non survolée ; visible au survol quelle que soit la couleur.
         -->
+        <!-- Avec une trace alternative publiée, Éditer ouvre un menu : la
+             source éditée est choisie explicitement. La couleur du bouton
+             reste celle de la progression de la trace principale. -->
+        <v-menu v-if="hasAlternative && !needsAudit" location="bottom end">
+          <template #activator="{ props: menuProps }">
+            <v-btn
+              v-bind="menuProps"
+              class="action-btn"
+              :class="{ 'action-btn--hidden': !(isEditionIncomplete || isHovering) }"
+              icon="mdi-pencil"
+              :color="editColor"
+              variant="text"
+              density="comfortable"
+              size="small"
+              :title="pencilTitle"
+            />
+          </template>
+          <v-list density="compact">
+            <v-list-item
+              prepend-icon="mdi-map-marker-path"
+              title="Éditer la trace principale"
+              @click="editerCircuit"
+            />
+            <v-list-item
+              prepend-icon="mdi-source-branch"
+              title="Éditer la trace alternative"
+              @click="editerAlternative"
+            />
+          </v-list>
+        </v-menu>
         <v-btn
+          v-else
           class="action-btn"
           :class="{ 'action-btn--hidden': !(isEditionIncomplete || isHovering) }"
           :icon="needsAudit ? 'mdi-map-marker-path' : 'mdi-pencil'"
@@ -1382,6 +1413,27 @@ function editerCircuit() {
     return
   }
   editionStore.selectTrace(props.trace.id)
+  router.push({ name: 'editionCamera' })
+}
+
+/**
+ * Ouvre l'édition caméra de la **trace alternative** publiée.
+ *
+ * La barrière Multiride de l'alternative s'applique : un statut `pending`
+ * redirige vers la vue des passages multiples, source alternative. Aucune
+ * barrière d'audit ni d'altimétrie (l'alternative dérive d'une trace propre).
+ */
+function editerAlternative() {
+  const alternative = props.trace.alternative
+  if (!alternative?.published_at) return
+  if (alternative.multiride_status === 'pending') {
+    router.push({
+      name: 'multiride',
+      query: { traceId: props.trace.id, variant: 'alternative' },
+    })
+    return
+  }
+  editionStore.selectTrace(props.trace.id, 'alternative')
   router.push({ name: 'editionCamera' })
 }
 

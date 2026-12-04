@@ -11,6 +11,7 @@
 
 import { useKeyframesStore } from '../stores/keyframes'
 import type { ViewportAspect } from '../algorithms/keyframeGenerator'
+import type { TraceVariant } from '../stores/traces'
 
 /** Ratios persistés de l'édition caméra, dans l'ordre de lecture. */
 export const EDITION_ASPECTS: ViewportAspect[] = ['16:9', '4:3']
@@ -25,11 +26,12 @@ export const EDITION_ASPECTS: ViewportAspect[] = ['16:9', '4:3']
 export async function loadEditionRatio(
   traceId: string,
   aspects: ViewportAspect[] = EDITION_ASPECTS,
+  variant: TraceVariant = 'main',
 ): Promise<number> {
   const keyframesStore = useKeyframesStore()
   let max = 0
   for (const aspect of aspects) {
-    const set = await keyframesStore.loadKeyframes(traceId, aspect)
+    const set = await keyframesStore.loadKeyframes(traceId, aspect, variant)
     if (!set || set.keyframes.length < 2) continue
     const locked = set.keyframes.filter((keyframe) => keyframe.locked).length
     const ratio = locked / (set.keyframes.length - 1)

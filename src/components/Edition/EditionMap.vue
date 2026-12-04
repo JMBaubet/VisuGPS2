@@ -467,7 +467,10 @@ async function loadSelectedTrace() {
 
   let feature: GeoJSON.Feature
   try {
-    feature = await tracesStore.getTraceGeometry(traceId)
+    feature = await tracesStore.getTraceGeometry(
+      traceId,
+      editionStore.selectedVariant,
+    )
   } catch (error) {
     console.error(`Géométrie introuvable pour la trace ${traceId} :`, error)
     return
@@ -485,7 +488,10 @@ async function loadSelectedTrace() {
   // disponible dans les TraceurPoint.
   loadedTracePoints = null
   try {
-    loadedTracePoints = await tracesStore.getTracePoints(traceId)
+    loadedTracePoints = await tracesStore.getTracePoints(
+      traceId,
+      editionStore.selectedVariant,
+    )
   } catch (e) {
     console.warn(`[EditionMap] Chargement des points riches échoué :`, e)
   }
@@ -555,7 +561,10 @@ async function generateKeyframesFor(aspect: ViewportAspect): Promise<KeyframeSet
 
   // Sauvegarder pour les entrées futures (best-effort, ne bloque pas).
   try {
-    await keyframesStore.saveKeyframes(generated)
+    await keyframesStore.saveKeyframes(
+      generated,
+      editionStore.selectedVariant,
+    )
   } catch (e) {
     console.warn(`[EditionMap] Sauvegarde des keyframes échouée :`, e)
   }
@@ -579,7 +588,11 @@ async function ensureAspectKeyframes(
   if (!map || !traceId || !loadedFeature) return null
 
   if (!opts.force) {
-    const existing = await keyframesStore.loadKeyframes(traceId, aspect)
+    const existing = await keyframesStore.loadKeyframes(
+      traceId,
+      aspect,
+      editionStore.selectedVariant,
+    )
     if (existing) {
       // Fichier existant : on l'utilise tel quel, on ne le régénère jamais.
       // (Seule une génération effectuée pendant la session sans le relief est

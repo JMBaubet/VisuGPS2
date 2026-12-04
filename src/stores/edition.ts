@@ -37,6 +37,7 @@ import {
 import { bearing, bearingDelta, haversineMeters } from '../utils/geo'
 import { useKeyframesStore } from './keyframes'
 import { useSettingsStore } from './settings'
+import type { TraceVariant } from './traces'
 import { isValidHexAlpha } from '../utils/materialColors'
 
 /** Vitesse par défaut : 4000 ms/km (spec §7). Exposé pour l'affichage UI. */
@@ -67,6 +68,14 @@ export const useEditionStore = defineStore('edition', () => {
    * navigation vers la route `editionCamera`.
    */
   const selectedTraceId = ref<string | null>(null)
+
+  /**
+   * Source éditée : trace principale ou trace alternative publiée.
+   *
+   * L'alternative a ses propres fichiers de keyframes
+   * (`alternative/keyframes_169.json` / `_43.json`) et sa propre progression.
+   */
+  const selectedVariant = ref<TraceVariant>('main')
 
   /**
    * Visibilité du cadre ViewPort (overlay CSS pur).
@@ -392,8 +401,9 @@ export const useEditionStore = defineStore('edition', () => {
    *     ViewPort est alors neutre jusqu'au chargement de la trace.
    * Les verrous persistés des segments ne sont pas touchés.
    */
-  function selectTrace(traceId: string) {
+  function selectTrace(traceId: string, variant: TraceVariant = 'main') {
     selectedTraceId.value = traceId
+    selectedVariant.value = variant
     validationMode.value = false
     validationClicks.clear()
     previousSegmentFromDistance = null
@@ -403,6 +413,7 @@ export const useEditionStore = defineStore('edition', () => {
 
   function clearSelection() {
     selectedTraceId.value = null
+    selectedVariant.value = 'main'
   }
 
   function toggleViewportFrame() {
@@ -473,9 +484,11 @@ export const useEditionStore = defineStore('edition', () => {
     if (!set) return
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
-      void useKeyframesStore().saveKeyframes(set).catch(() => {
-        // Échec best-effort : silencieux (la sauvegarde initiale l'est aussi).
-      })
+      void useKeyframesStore()
+        .saveKeyframes(set, selectedVariant.value)
+        .catch(() => {
+          // Échec best-effort : silencieux (la sauvegarde initiale l'est aussi).
+        })
     }, 300)
   }
 
@@ -513,9 +526,11 @@ export const useEditionStore = defineStore('edition', () => {
   function saveKeyframes() {
     const set = keyframeSet.value
     if (!set) return
-    void useKeyframesStore().saveKeyframes(set).catch(() => {
-      // Échec best-effort : silencieux.
-    })
+    void useKeyframesStore()
+      .saveKeyframes(set, selectedVariant.value)
+      .catch(() => {
+        // Échec best-effort : silencieux.
+      })
   }
 
   /**
@@ -942,6 +957,7 @@ export const useEditionStore = defineStore('edition', () => {
   return {
     // État : sélection / cadre
     selectedTraceId,
+    selectedVariant,
     showViewportFrame,
     editionViewReady,
     viewportAspect,

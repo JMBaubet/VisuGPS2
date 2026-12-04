@@ -20,6 +20,7 @@ import { useAppStore } from '../stores/app'
 import { useSettingsStore } from '../stores/settings'
 import { useTracesStore } from '../stores/traces'
 import { useEditionStore } from '../stores/edition'
+import { useUiStore } from '../stores/ui'
 import EditionMap from '../components/Edition/EditionMap.vue'
 import EditionToolbar from '../components/Edition/EditionToolbar.vue'
 import ViewportFrame from '../components/Edition/ViewportFrame.vue'
@@ -34,6 +35,7 @@ const appStore = useAppStore()
 const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
 const editionStore = useEditionStore()
+const ui = useUiStore()
 
 onMounted(async () => {
   // Garde-fou : pas de trace sélectionnée → retour à l'accueil.
@@ -52,17 +54,41 @@ onMounted(async () => {
   // non appliqué) n'est pas candidate à l'édition caméra — on redirige vers la
   // vue d'audit, qui reçoit la trace par la query de la route.
   const trace = tracesStore.traces.find(t => t.id === editionStore.selectedTraceId)
-  if (trace && trace.audit_status !== 'clean') {
-    router.replace({ name: 'audit', query: { traceId: trace.id } })
-    return
-  }
+  const variant = editionStore.selectedVariant
 
-  // Garde-fou « passages multiples » : une trace dont les portions répétées ne
-  // sont pas validées reste fermée à l'édition caméra — redirection vers la vue
-  // qui lève la barrière. La détection suit l'audit et précède l'édition.
-  if (trace && trace.multiride_status === 'pending') {
-    router.replace({ name: 'multiride', query: { traceId: trace.id } })
-    return
+  if (variant === 'alternative') {
+    // L'alternative n'a pas de barrière d'audit ni d'altimétrie : elle dérive
+    // d'une trace propre. La trace principale doit rester « clean » (défense :
+    // la réécriture du GPX principal détruit l'alternative).
+    if (!trace || trace.audit_status !== 'clean' || !trace.alternative?.published_at) {
+      ui.showWarning(
+        'Trace alternative indisponible : revenez à la carte du circuit.',
+      )
+      editionStore.clearSelection()
+      router.replace({ name: 'accueil' })
+      return
+    }
+    // La barrière Multiride s'applique à l'alternative comme à la principale.
+    if (trace.alternative.multiride_status === 'pending') {
+      router.replace({
+        name: 'multiride',
+        query: { traceId: trace.id, variant: 'alternative' },
+      })
+      return
+    }
+  } else {
+    if (trace && trace.audit_status !== 'clean') {
+      router.replace({ name: 'audit', query: { traceId: trace.id } })
+      return
+    }
+
+    // Garde-fou « passages multiples » : une trace dont les portions répétées ne
+    // sont pas validées reste fermée à l'édition caméra — redirection vers la vue
+    // qui lève la barrière. La détection suit l'audit et précède l'édition.
+    if (trace && trace.multiride_status === 'pending') {
+      router.replace({ name: 'multiride', query: { traceId: trace.id } })
+      return
+    }
   }
 
   // (Le seeding initial des paramètres d'édition est assuré par EditionMap
