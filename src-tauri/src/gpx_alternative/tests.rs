@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::types::{AuditPoint, EditKind, EditUndo, TraceEdit};
 use crate::import_gpx::{
-    get_traces_path, load_registry, save_registry, update_registry, Point3D, TraceMetadata,
+    get_traces_path, load_registry, save_registry, update_registry, variant_dir,
+    variant_geojson_path, variant_gpx_path, variant_keyframes_path, Point3D, TraceMetadata,
     TraceStats,
 };
 
@@ -498,4 +499,42 @@ fn reconcile_clears_published_at_when_the_gpx_is_missing() {
             .published_at,
         None
     );
+}
+
+#[test]
+fn variant_paths_resolve_the_main_and_the_alternative() {
+    let mode = test_mode_dir("variant_paths");
+    seed(&mode, "clean");
+    let alt_dir = crate::import_gpx::alternative_dir(&mode, "id-1");
+    std::fs::create_dir_all(&alt_dir).expect("dossier alternatif");
+    std::fs::write(alt_dir.join("alternative.gpx"), GPX).expect("GPX alternatif");
+
+    assert_eq!(
+        variant_dir(&mode, "id-1", None).expect("principale"),
+        mode.join("traces").join("id-1")
+    );
+    assert_eq!(
+        variant_dir(&mode, "id-1", Some("alternative")).expect("alternative"),
+        alt_dir
+    );
+    assert!(variant_dir(&mode, "id-1", Some("autre")).is_err());
+
+    assert_eq!(
+        variant_gpx_path(&mode, "id-1", None).expect("GPX principal"),
+        mode.join("traces").join("id-1").join("trace.gpx")
+    );
+    assert_eq!(
+        variant_gpx_path(&mode, "id-1", Some("alternative")).expect("GPX alternatif"),
+        alt_dir.join("alternative.gpx")
+    );
+    assert_eq!(
+        variant_geojson_path(&mode, "id-1", Some("alternative")).expect("GeoJSON alternatif"),
+        alt_dir.join("trace.geojson")
+    );
+    assert_eq!(
+        variant_keyframes_path(&mode, "id-1", "16:9", Some("alternative"))
+            .expect("keyframes alternatifs"),
+        alt_dir.join("keyframes_169.json")
+    );
+    assert!(variant_gpx_path(&mode, "id-1", Some("autre")).is_err());
 }

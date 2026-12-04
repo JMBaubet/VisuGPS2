@@ -10,18 +10,32 @@
 use std::path::{Path, PathBuf};
 
 use crate::gpx_audit::pipeline::write_atomic;
+use crate::import_gpx::alternative_dir;
 
 use super::types::{AltimetrieFile, FILE_VERSION};
 
 /// Nom du fichier, dans le dossier de la trace.
 pub const FILE_NAME: &str = "altimetrie.json";
 
-/// Chemin du fichier d'une trace : `{mode}/traces/{trace_id}/altimetrie.json`.
+/// Chemin du fichier d'une trace : `{mode}/traces/{trace_id}/altimetrie.json`,
+/// ou `{mode}/traces/{trace_id}/alternative/altimetrie.json` pour la variante.
+pub fn file_path_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> PathBuf {
+    match variant {
+        Some("alternative") => alternative_dir(mode_dir, trace_id).join(FILE_NAME),
+        _ => mode_dir
+            .join("traces")
+            .join(trace_id)
+            .join(FILE_NAME),
+    }
+}
+
+/// Chemin du fichier d'une trace principale.
 pub fn file_path(mode_dir: &Path, trace_id: &str) -> PathBuf {
-    mode_dir
-        .join("traces")
-        .join(trace_id)
-        .join(FILE_NAME)
+    file_path_variant(mode_dir, trace_id, None)
 }
 
 /// Écrit le fichier d'analyse (écriture atomique). Le dossier de la trace est
@@ -57,8 +71,8 @@ pub fn load_file(path: &Path, trace_id: &str) -> Option<AltimetrieFile> {
 /// Supprime le fichier d'analyse d'une trace. Tolérant si le fichier est
 /// absent ; une autre erreur est loggée sans être propagée (la suppression est
 /// une invalidation best-effort avant régénération).
-pub fn remove_file(mode_dir: &Path, trace_id: &str) {
-    let path = file_path(mode_dir, trace_id);
+pub fn remove_file_variant(mode_dir: &Path, trace_id: &str, variant: Option<&str>) {
+    let path = file_path_variant(mode_dir, trace_id, variant);
     if let Err(error) = std::fs::remove_file(&path) {
         if error.kind() != std::io::ErrorKind::NotFound {
             eprintln!(
@@ -68,4 +82,9 @@ pub fn remove_file(mode_dir: &Path, trace_id: &str) {
             );
         }
     }
+}
+
+/// Supprime le fichier d'analyse de la trace principale.
+pub fn remove_file(mode_dir: &Path, trace_id: &str) {
+    remove_file_variant(mode_dir, trace_id, None);
 }

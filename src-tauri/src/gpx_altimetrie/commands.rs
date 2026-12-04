@@ -21,6 +21,7 @@ use std::time::Instant;
 use crate::gpx_audit::export::iso_now;
 use crate::import_gpx::{
     get_mode_dir, get_trace_gpx_path, get_traces_path, load_registry, update_registry,
+    validate_variant, variant_gpx_path,
 };
 
 use super::file;
@@ -30,16 +31,40 @@ use super::types::{AltimetrieClimbEdit, AltimetrieFile, AltimetrieParams, Altime
 
 // ─── Résolution de la trace et lecture du GPX ────────────────────────
 
-/// Retrouve le nom du GPX et son chemin depuis le registre.
-fn resolve_trace(mode_dir: &Path, trace_id: &str) -> Result<(String, PathBuf), String> {
-    let traces_path = get_traces_path(mode_dir);
-    let registry = load_registry(&traces_path);
-    let trace = registry
-        .iter()
-        .find(|trace| trace.id == trace_id)
-        .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
-    let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &trace.filename);
-    Ok((trace.filename.clone(), gpx_path))
+/// Retrouve le nom du GPX et son chemin, dans la source demandée.
+fn resolve_trace(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<(String, PathBuf), String> {
+    validate_variant(variant)?;
+    match variant {
+        None => {
+            let traces_path = get_traces_path(mode_dir);
+            let registry = load_registry(&traces_path);
+            let trace = registry
+                .iter()
+                .find(|trace| trace.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+            let gpx_path = get_trace_gpx_path(mode_dir, trace_id, &trace.filename);
+            Ok((trace.filename.clone(), gpx_path))
+        }
+        Some(_) => {
+            let traces_path = get_traces_path(mode_dir);
+            let registry = load_registry(&traces_path);
+            if !registry.iter().any(|trace| trace.id == trace_id) {
+                return Err(format!("Trace introuvable : {}.", trace_id));
+            }
+            let gpx_path = variant_gpx_path(mode_dir, trace_id, variant)?;
+            if !gpx_path.exists() {
+                return Err(format!(
+                    "GPX alternatif introuvable pour la trace (id={}).",
+                    trace_id
+                ));
+            }
+            Ok(("alternative.gpx".to_string(), gpx_path))
+        }
+    }
 }
 
 /// Lit les points GPX porteurs d'une altitude, dans l'ordre du fichier.
@@ -130,15 +155,47 @@ fn set_validation_state(
     })
 }
 
+/// Variante de `set_validation_state` : la principale met à jour ses champs
+/// historiques, l'alternative sa méta `AlternativeMeta`.
+fn set_validation_state_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+    validated: bool,
+    climb_count: Option<u32>,
+    dplus_m: Option<f64>,
+) -> Result<(), String> {
+    validate_variant(variant)?;
+    match variant {
+        None => set_validation_state(mode_dir, trace_id, validated, climb_count, dplus_m),
+        Some(_) => update_registry(&get_traces_path(mode_dir), |registry| {
+            let entry = registry
+                .iter_mut()
+                .find(|trace| trace.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable : {}.", trace_id))?;
+            let meta = entry
+                .alternative
+                .get_or_insert_with(crate::import_gpx::AlternativeMeta::default);
+            meta.altimetrie_validated = validated;
+            if let Some(count) = climb_count {
+                meta.altimetrie_climb_count = Some(count);
+            }
+            meta.dplus_m = dplus_m;
+            Ok(())
+        }),
+    }
+}
+
 /// Repose la validation et met à jour le nombre de montées et le D+ lissé après
-/// une régénération, en **best-effort**.
+/// une régénération, en **best-effort**, pour la variante demandée.
 ///
 /// L'analyse produite n'a pas été relue par l'opérateur. Tolérant à une trace
 /// absente du registre (import en cours) et à un registre absent ; une erreur
 /// d'écriture est loggée sans faire échouer la génération.
-fn clear_validated(
+fn clear_validated_variant(
     mode_dir: &Path,
     trace_id: &str,
+    variant: Option<&str>,
     climb_count: usize,
     dplus_m: f64,
 ) {
@@ -146,9 +203,10 @@ fn clear_validated(
     if !traces_path.exists() {
         return;
     }
-    if let Err(error) = set_validation_state(
+    if let Err(error) = set_validation_state_variant(
         mode_dir,
         trace_id,
+        variant,
         false,
         Some(climb_count as u32),
         Some(dplus_m),
@@ -160,20 +218,36 @@ fn clear_validated(
     }
 }
 
-/// Efface du registre toute trace de l'analyse (validation, montées, D+ lissé).
+/// Efface du registre toute trace de l'analyse (validation, montées, D+ lissé)
+/// pour la variante demandée.
 ///
 /// Appelé avant une régénération : si elle échoue, le fichier n'existe plus et
 /// la carte ne doit ni annoncer une analyse validée ni afficher un D+ périmé.
-fn clear_analysis_state(mode_dir: &Path, trace_id: &str) {
+fn clear_analysis_state_variant(mode_dir: &Path, trace_id: &str, variant: Option<&str>) {
+    if validate_variant(variant).is_err() {
+        return;
+    }
     let traces_path = get_traces_path(mode_dir);
     if !traces_path.exists() {
         return;
     }
     if let Err(error) = update_registry(&traces_path, |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
-            entry.altimetrie_validated = false;
-            entry.altimetrie_climb_count = None;
-            entry.altimetrie_dplus_m = None;
+            match variant {
+                None => {
+                    entry.altimetrie_validated = false;
+                    entry.altimetrie_climb_count = None;
+                    entry.altimetrie_dplus_m = None;
+                }
+                Some(_) => {
+                    let meta = entry
+                        .alternative
+                        .get_or_insert_with(crate::import_gpx::AlternativeMeta::default);
+                    meta.altimetrie_validated = false;
+                    meta.altimetrie_climb_count = None;
+                    meta.dplus_m = None;
+                }
+            }
         }
         Ok(())
     }) {
@@ -293,11 +367,34 @@ pub fn detect_impl(
     params: &AltimetrieParams,
     updated_at: &str,
 ) -> Result<AltimetrieFile, String> {
+    detect_impl_variant(
+        mode_dir,
+        trace_id,
+        gpx_path,
+        source,
+        params,
+        updated_at,
+        None,
+    )
+}
+
+/// Détecte l'altimétrie pour la variante demandée, écrit le fichier et retourne
+/// son contenu.
+pub fn detect_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    gpx_path: &Path,
+    source: &str,
+    params: &AltimetrieParams,
+    updated_at: &str,
+    variant: Option<&str>,
+) -> Result<AltimetrieFile, String> {
+    validate_variant(variant)?;
     let points = read_raw_points(gpx_path)?;
     let file = pipeline::detect(&points, params, trace_id, source, updated_at)?;
-    file::save_file(&file::file_path(mode_dir, trace_id), &file)?;
+    file::save_file(&file::file_path_variant(mode_dir, trace_id, variant), &file)?;
     let dplus = positive_gain(&file.profile);
-    clear_validated(mode_dir, trace_id, file.climbs.len(), dplus);
+    clear_validated_variant(mode_dir, trace_id, variant, file.climbs.len(), dplus);
     // Trace exploitable : paramètres effectifs et résultat, pour expliquer un
     // écart constaté entre deux analyses (valeurs hors bornes, surcharges…).
     println!(
@@ -324,10 +421,37 @@ pub fn rebuild_impl(
     climbs: &[AltimetrieClimbEdit],
     persist: bool,
 ) -> Result<AltimetrieFile, String> {
+    rebuild_impl_variant(
+        mode_dir,
+        trace_id,
+        gpx_path,
+        source,
+        params,
+        updated_at,
+        climbs,
+        persist,
+        None,
+    )
+}
+
+/// Reconstruit le fichier de la variante demandée avec des montées éditées,
+/// sans ou avec écriture.
+pub fn rebuild_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    gpx_path: &Path,
+    source: &str,
+    params: &AltimetrieParams,
+    updated_at: &str,
+    climbs: &[AltimetrieClimbEdit],
+    persist: bool,
+    variant: Option<&str>,
+) -> Result<AltimetrieFile, String> {
+    validate_variant(variant)?;
     let points = read_raw_points(gpx_path)?;
     let file = pipeline::build_file(&points, params, trace_id, source, updated_at, climbs)?;
     if persist {
-        file::save_file(&file::file_path(mode_dir, trace_id), &file)?;
+        file::save_file(&file::file_path_variant(mode_dir, trace_id, variant), &file)?;
     }
     Ok(file)
 }
@@ -347,7 +471,31 @@ pub fn save_impl(
     updated_at: &str,
     climbs: &[AltimetrieClimbEdit],
 ) -> Result<AltimetrieFile, String> {
-    let file = rebuild_impl(
+    save_impl_variant(
+        mode_dir,
+        trace_id,
+        gpx_path,
+        source,
+        params,
+        updated_at,
+        climbs,
+        None,
+    )
+}
+
+/// Reconstruit l'analyse de la variante demandée, l'écrit et **valide** le
+/// résultat dans la méta correspondante.
+pub fn save_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    gpx_path: &Path,
+    source: &str,
+    params: &AltimetrieParams,
+    updated_at: &str,
+    climbs: &[AltimetrieClimbEdit],
+    variant: Option<&str>,
+) -> Result<AltimetrieFile, String> {
+    let file = rebuild_impl_variant(
         mode_dir,
         trace_id,
         gpx_path,
@@ -356,10 +504,12 @@ pub fn save_impl(
         updated_at,
         climbs,
         true,
+        variant,
     )?;
-    set_validation_state(
+    set_validation_state_variant(
         mode_dir,
         trace_id,
+        variant,
         true,
         Some(file.climbs.len() as u32),
         Some(positive_gain(&file.profile)),
@@ -381,13 +531,37 @@ pub fn generate_status(
     source: &str,
     params: AltimetrieParams,
 ) -> bool {
-    file::remove_file(mode_dir, trace_id);
+    generate_status_variant(mode_dir, trace_id, gpx_path, source, params, None)
+}
+
+/// Génération automatique pour la variante demandée (principale ou
+/// alternative). Best-effort, comme `generate_status`.
+pub fn generate_status_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    gpx_path: &Path,
+    source: &str,
+    params: AltimetrieParams,
+    variant: Option<&str>,
+) -> bool {
+    if validate_variant(variant).is_err() {
+        return false;
+    }
+    file::remove_file_variant(mode_dir, trace_id, variant);
     // L'ancienne analyse n'existe plus : le registre ne doit ni annoncer une
     // validation ni afficher un D+ lissé périmé si la régénération échoue.
-    clear_analysis_state(mode_dir, trace_id);
+    clear_analysis_state_variant(mode_dir, trace_id, variant);
 
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        detect_impl(mode_dir, trace_id, gpx_path, source, &params, &iso_now())
+        detect_impl_variant(
+            mode_dir,
+            trace_id,
+            gpx_path,
+            source,
+            &params,
+            &iso_now(),
+            variant,
+        )
     }));
 
     match outcome {
@@ -428,10 +602,13 @@ pub fn generate_status(
 pub async fn altimetrie_load(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<Option<AltimetrieFile>, String> {
     let mode_dir = get_mode_dir(&app)?;
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
     Ok(file::load_file(
-        &file::file_path(&mode_dir, &trace_id),
+        &file::file_path_variant(&mode_dir, &trace_id, variant),
         &trace_id,
     ))
 }
@@ -445,18 +622,31 @@ pub async fn altimetrie_detect(
     app: tauri::AppHandle,
     trace_id: String,
     params: AltimetrieParams,
+    variant: Option<String>,
 ) -> Result<AltimetrieFile, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id)?;
+    let variant = variant.as_deref();
+    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id, variant)?;
     let started = Instant::now();
-    let file = detect_impl(
-        &mode_dir,
-        &trace_id,
-        &gpx_path,
-        &source,
-        &params,
-        &iso_now(),
-    )?;
+    let file = match variant {
+        None => detect_impl(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &source,
+            &params,
+            &iso_now(),
+        )?,
+        Some(_) => detect_impl_variant(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &source,
+            &params,
+            &iso_now(),
+            variant,
+        )?,
+    };
 
     println!(
         "[altimetrie] detect trace={} points={} montées={} segments={} durée={}ms",
@@ -478,27 +668,45 @@ pub async fn altimetrie_preview(
     app: tauri::AppHandle,
     trace_id: String,
     climbs: Vec<AltimetrieClimbEdit>,
+    variant: Option<String>,
 ) -> Result<AltimetrieFile, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let existing = file::load_file(&file::file_path(&mode_dir, &trace_id), &trace_id)
-        .ok_or_else(|| {
-            format!(
-                "Altimétrie absente pour la trace {} : relancez la détection.",
-                trace_id
-            )
-        })?;
-    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id)?;
-
-    let file = rebuild_impl(
-        &mode_dir,
+    let variant = variant.as_deref();
+    let existing = file::load_file(
+        &file::file_path_variant(&mode_dir, &trace_id, variant),
         &trace_id,
-        &gpx_path,
-        &source,
-        &existing.params,
-        &existing.updated_at,
-        &climbs,
-        false,
-    )?;
+    )
+    .ok_or_else(|| {
+        format!(
+            "Altimétrie absente pour la trace {} : relancez la détection.",
+            trace_id
+        )
+    })?;
+    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id, variant)?;
+
+    let file = match variant {
+        None => rebuild_impl(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &source,
+            &existing.params,
+            &existing.updated_at,
+            &climbs,
+            false,
+        )?,
+        Some(_) => rebuild_impl_variant(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &source,
+            &existing.params,
+            &existing.updated_at,
+            &climbs,
+            false,
+            variant,
+        )?,
+    };
 
     println!(
         "[altimetrie] preview trace={} montées={} (non persistée)",
@@ -514,27 +722,44 @@ pub async fn altimetrie_save(
     app: tauri::AppHandle,
     trace_id: String,
     climbs: Vec<AltimetrieClimbEdit>,
+    variant: Option<String>,
 ) -> Result<AltimetrieFile, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let existing = file::load_file(&file::file_path(&mode_dir, &trace_id), &trace_id)
-        .ok_or_else(|| {
-            format!(
-                "Altimétrie absente pour la trace {} : relancez la détection.",
-                trace_id
-            )
-        })?;
-    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id)?;
+    let variant = variant.as_deref();
+    let existing = file::load_file(
+        &file::file_path_variant(&mode_dir, &trace_id, variant),
+        &trace_id,
+    )
+    .ok_or_else(|| {
+        format!(
+            "Altimétrie absente pour la trace {} : relancez la détection.",
+            trace_id
+        )
+    })?;
+    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id, variant)?;
     let started = Instant::now();
 
-    let file = save_impl(
-        &mode_dir,
-        &trace_id,
-        &gpx_path,
-        &source,
-        &existing.params,
-        &iso_now(),
-        &climbs,
-    )?;
+    let file = match variant {
+        None => save_impl(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &source,
+            &existing.params,
+            &iso_now(),
+            &climbs,
+        )?,
+        Some(_) => save_impl_variant(
+            &mode_dir,
+            &trace_id,
+            &gpx_path,
+            &source,
+            &existing.params,
+            &iso_now(),
+            &climbs,
+            variant,
+        )?,
+    };
 
     println!(
         "[altimetrie] save trace={} montées={} durée={}ms",

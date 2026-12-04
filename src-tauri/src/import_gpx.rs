@@ -334,6 +334,73 @@ pub(crate) fn alternative_dir(mode_dir: &Path, trace_id: &str) -> PathBuf {
         .join(ALTERNATIVE_DIR_NAME)
 }
 
+/// Valide une variante de source : `None` (principale) ou `"alternative"`.
+///
+/// Toute autre valeur est une erreur : une variante inconnue ne doit jamais
+/// retomber silencieusement sur la trace principale.
+pub(crate) fn validate_variant(variant: Option<&str>) -> Result<(), String> {
+    match variant {
+        None | Some("alternative") => Ok(()),
+        Some(other) => Err(format!("Variante de trace inconnue : « {} ».", other)),
+    }
+}
+
+/// Dossier d'une source de trace : la principale (`traces/{id}/`) ou son
+/// alternative (`traces/{id}/alternative/`).
+pub(crate) fn variant_dir(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<PathBuf, String> {
+    validate_variant(variant)?;
+    match variant {
+        None => Ok(mode_dir.join("traces").join(trace_id)),
+        Some(_) => Ok(alternative_dir(mode_dir, trace_id)),
+    }
+}
+
+/// Chemin du GPX d'une source de trace.
+///
+/// La principale garde le nom d'origine stocké au registre ; l'alternative est
+/// le fichier fixe `alternative.gpx` de son sous-dossier.
+pub(crate) fn variant_gpx_path(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<PathBuf, String> {
+    validate_variant(variant)?;
+    match variant {
+        None => {
+            let registry = load_registry(&get_traces_path(mode_dir));
+            let trace = registry
+                .iter()
+                .find(|t| t.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
+            Ok(get_trace_gpx_path(mode_dir, trace_id, &trace.filename))
+        }
+        Some(_) => Ok(alternative_dir(mode_dir, trace_id).join(ALTERNATIVE_GPX_NAME)),
+    }
+}
+
+/// Chemin du GeoJSON d'une source de trace.
+pub(crate) fn variant_geojson_path(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+) -> Result<PathBuf, String> {
+    Ok(variant_dir(mode_dir, trace_id, variant)?.join("trace.geojson"))
+}
+
+/// Chemin du fichier keyframes d'une source de trace, pour un ratio donné.
+pub(crate) fn variant_keyframes_path(
+    mode_dir: &Path,
+    trace_id: &str,
+    viewport_aspect: &str,
+    variant: Option<&str>,
+) -> Result<PathBuf, String> {
+    Ok(variant_dir(mode_dir, trace_id, variant)?.join(keyframes_file_name(viewport_aspect)))
+}
+
 /// Chemin du fichier GPX d'une trace (nom d'origine sanitizé dans son dossier).
 pub(crate) fn get_trace_gpx_path(mode_dir: &Path, trace_id: &str, filename: &str) -> PathBuf {
     mode_dir.join("traces").join(trace_id).join(filename)
@@ -361,16 +428,6 @@ fn keyframes_file_name(viewport_aspect: &str) -> String {
         "4:3" => "keyframes_43.json".to_string(),
         _ => "keyframes.json".to_string(),
     }
-}
-
-/// Retourne le chemin du fichier keyframes d'une trace, d'après son UUID et le
-/// ratio d'écran (`16:9` ou `4:3`) — un fichier distinct par ratio, dans le
-/// dossier de la trace.
-fn get_keyframes_path(mode_dir: &Path, trace_id: &str, viewport_aspect: &str) -> PathBuf {
-    mode_dir
-        .join("traces")
-        .join(trace_id)
-        .join(keyframes_file_name(viewport_aspect))
 }
 
 // ---------------------------------------------------------------------------
@@ -1416,6 +1473,24 @@ pub(crate) fn rebuild_geometry_from_gpx(
         .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
 
     let gpx_file = get_trace_gpx_path(mode_dir, trace_id, &trace.filename);
+    rebuild_geometry_from_path(
+        trace_id,
+        &gpx_file,
+        &get_geojson_path(mode_dir, trace_id),
+        &trace.name,
+    )
+}
+
+/// Régénère une géométrie GeoJSON depuis un GPX et un chemin de sortie donnés.
+///
+/// Point commun de la trace principale et de son alternative : la source et la
+/// destination sont résolues par l'appelant, le nom de la Feature aussi.
+fn rebuild_geometry_from_path(
+    trace_id: &str,
+    gpx_file: &Path,
+    geojson_path: &Path,
+    name: &str,
+) -> Result<serde_json::Value, String> {
     if !gpx_file.exists() {
         return Err(format!(
             "Fichier GPX source introuvable pour la trace (id={}, fichier={:?})",
@@ -1423,22 +1498,20 @@ pub(crate) fn rebuild_geometry_from_gpx(
         ));
     }
 
-    let file = std::fs::File::open(&gpx_file)
+    let file = std::fs::File::open(gpx_file)
         .map_err(|e| format!("Ouverture du fichier GPX : {}", e))?;
     let reader = BufReader::new(file);
     let gpx = gpx::read(reader).map_err(|e| format!("Fichier GPX invalide : {}", e))?;
 
     let coords = extract_line_coordinates(&gpx)?;
-    let feature = build_geojson_feature(coords, trace_id, &trace.name);
+    let feature = build_geojson_feature(coords, trace_id, name);
 
-    // Écriture atomique du fichier `traces/{trace_id}/trace.geojson`.
-    let geojson_path = get_geojson_path(mode_dir, trace_id);
     let geojson_tmp = geojson_path.with_extension("geojson.tmp");
     let geojson_content = serde_json::to_string_pretty(&feature)
         .map_err(|e| format!("Sérialisation GeoJSON : {}", e))?;
     std::fs::write(&geojson_tmp, geojson_content)
         .map_err(|e| format!("Écriture du fichier GeoJSON temporaire : {}", e))?;
-    std::fs::rename(&geojson_tmp, &geojson_path)
+    std::fs::rename(&geojson_tmp, geojson_path)
         .map_err(|e| format!("Renommage du fichier GeoJSON : {}", e))?;
 
     Ok(feature)
@@ -1509,9 +1582,12 @@ pub(crate) fn trace_hash(mode_dir: &Path, trace_id: &str) -> Option<String> {
 pub async fn get_trace_geometry(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<TraceGeometry, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let geojson_path = get_geojson_path(&mode_dir, &trace_id);
+    let variant_ref = variant.as_deref();
+    validate_variant(variant_ref)?;
+    let geojson_path = variant_geojson_path(&mode_dir, &trace_id, variant_ref)?;
 
     // Cas normal : le fichier GeoJSON existe déjà, on le lit.
     if geojson_path.exists() {
@@ -1525,10 +1601,22 @@ pub async fn get_trace_geometry(
         });
     }
 
-    // Cas de migration : le fichier manque, on le régénère depuis le GPX.
+    // Cas de migration : le fichier manque, on le régénère depuis le GPX de la
+    // source demandée.
     let traces_path = get_traces_path(&mode_dir);
     let registry = load_registry(&traces_path);
-    let geometry = rebuild_geometry_from_gpx(&mode_dir, &registry, &trace_id)?;
+    let geometry = match variant_ref {
+        None => rebuild_geometry_from_gpx(&mode_dir, &registry, &trace_id)?,
+        Some(_) => {
+            let trace = registry
+                .iter()
+                .find(|t| t.id == trace_id)
+                .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
+            let gpx_file = variant_gpx_path(&mode_dir, &trace_id, variant_ref)?;
+            let name = format!("{} (alternative)", trace.name);
+            rebuild_geometry_from_path(&trace_id, &gpx_file, &geojson_path, &name)?
+        }
+    };
 
     Ok(TraceGeometry {
         id: trace_id,
@@ -1549,19 +1637,15 @@ pub async fn get_trace_geometry(
 pub async fn get_trace_points(
     app: tauri::AppHandle,
     trace_id: String,
+    variant: Option<String>,
 ) -> Result<TracePoints, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let traces_path = get_traces_path(&mode_dir);
-    let registry = load_registry(&traces_path);
+    let variant_ref = variant.as_deref();
+    validate_variant(variant_ref)?;
 
-    // Trouver le nom de fichier GPX de la trace.
-    let trace = registry
-        .iter()
-        .find(|t| t.id == trace_id)
-        .ok_or_else(|| format!("Trace introuvable (id={})", trace_id))?;
-
-    // Re-parser le GPX original (dans le dossier de la trace).
-    let gpx_file = get_trace_gpx_path(&mode_dir, &trace_id, &trace.filename);
+    // Le GPX de la source demandée : nom d'origine pour la principale, fichier
+    // fixe dans le sous-dossier pour l'alternative.
+    let gpx_file = variant_gpx_path(&mode_dir, &trace_id, variant_ref)?;
     if !gpx_file.exists() {
         return Err(format!(
             "Fichier GPX source introuvable pour la trace (id={}, fichier={:?})",
@@ -1597,10 +1681,32 @@ pub async fn save_keyframes(
     trace_id: String,
     viewport_aspect: String,
     keyframes_json: serde_json::Value,
+    variant: Option<String>,
 ) -> Result<(), String> {
     let mode_dir = get_mode_dir(&app)?;
-    get_trace_dir(&mode_dir, &trace_id)?; // crée le dossier de la trace
-    let path = get_keyframes_path(&mode_dir, &trace_id, &viewport_aspect);
+    let variant_ref = variant.as_deref();
+    validate_variant(variant_ref)?;
+    if variant_ref.is_some() {
+        // Les keyframes d'une alternative n'ont de sens qu'une fois son GPX
+        // publié : le dossier et la trace existent alors.
+        let gpx_path = variant_gpx_path(&mode_dir, &trace_id, variant_ref)?;
+        if !gpx_path.exists() {
+            return Err(format!(
+                "GPX alternatif introuvable pour la trace (id={}).",
+                trace_id
+            ));
+        }
+    }
+    let path = variant_keyframes_path(&mode_dir, &trace_id, &viewport_aspect, variant_ref)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            format!(
+                "Création du dossier des keyframes ({}): {}",
+                parent.display(),
+                e
+            )
+        })?;
+    }
 
     let tmp_path = path.with_extension("json.tmp");
     let content = serde_json::to_string_pretty(&keyframes_json)
@@ -1622,9 +1728,12 @@ pub async fn get_keyframes(
     app: tauri::AppHandle,
     trace_id: String,
     viewport_aspect: String,
+    variant: Option<String>,
 ) -> Result<Option<serde_json::Value>, String> {
     let mode_dir = get_mode_dir(&app)?;
-    let path = get_keyframes_path(&mode_dir, &trace_id, &viewport_aspect);
+    let variant_ref = variant.as_deref();
+    validate_variant(variant_ref)?;
+    let path = variant_keyframes_path(&mode_dir, &trace_id, &viewport_aspect, variant_ref)?;
 
     if !path.exists() {
         return Ok(None);
@@ -1645,9 +1754,12 @@ pub async fn delete_keyframes(
     app: tauri::AppHandle,
     trace_id: String,
     viewport_aspect: String,
+    variant: Option<String>,
 ) -> Result<(), String> {
     let mode_dir = get_mode_dir(&app)?;
-    let path = get_keyframes_path(&mode_dir, &trace_id, &viewport_aspect);
+    let variant_ref = variant.as_deref();
+    validate_variant(variant_ref)?;
+    let path = variant_keyframes_path(&mode_dir, &trace_id, &viewport_aspect, variant_ref)?;
 
     if path.exists() {
         std::fs::remove_file(&path)

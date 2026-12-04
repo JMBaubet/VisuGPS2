@@ -43,12 +43,40 @@ pub async fn alternative_delete(
 }
 
 /// Publie le GPX alternatif depuis l'état persisté et invalide les analyses et
-/// keyframes alternatifs.
+/// keyframes alternatifs. L'altimétrie alternative est régénérée en best-effort.
 #[tauri::command]
 pub async fn alternative_write_gpx(
     app: tauri::AppHandle,
     trace_id: String,
 ) -> Result<AlternativeWriteResult, String> {
     let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
-    export::publish(&mode_dir, &trace_id)
+    let mut result = export::publish(&mode_dir, &trace_id)?;
+
+    // Altimétrie alternative : même chaîne best-effort qu'après une validation
+    // d'audit. Elle renseigne le D+ lissé et le nombre de montées de la méta.
+    let params = crate::gpx_altimetrie::commands::read_params(&app).await;
+    let gpx_path =
+        crate::import_gpx::variant_gpx_path(&mode_dir, &trace_id, Some("alternative"))?;
+    crate::gpx_altimetrie::commands::generate_status_variant(
+        &mode_dir,
+        &trace_id,
+        &gpx_path,
+        "alternative.gpx",
+        params,
+        Some("alternative"),
+    );
+
+    let altimetrie_path = crate::gpx_altimetrie::file::file_path_variant(
+        &mode_dir,
+        &trace_id,
+        Some("alternative"),
+    );
+    if let Some(file) =
+        crate::gpx_altimetrie::file::load_file(&altimetrie_path, &trace_id)
+    {
+        result.dplus_m =
+            Some(crate::gpx_altimetrie::commands::positive_gain(&file.profile));
+    }
+
+    Ok(result)
 }

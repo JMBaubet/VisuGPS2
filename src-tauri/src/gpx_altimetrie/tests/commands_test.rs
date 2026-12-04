@@ -6,13 +6,15 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::gpx_altimetrie::commands::{
-    backfill_climb_count, backfill_dplus, detect_impl, generate_status, positive_gain,
-    read_raw_points, rebuild_impl, save_impl,
+    backfill_climb_count, backfill_dplus, detect_impl, detect_impl_variant, generate_status,
+    generate_status_variant, positive_gain, read_raw_points, rebuild_impl, save_impl,
+    save_impl_variant,
 };
 use crate::gpx_altimetrie::file;
 use crate::gpx_altimetrie::types::{
     AltimetrieClimbEdit, AltimetrieMergedPartEdit, AltimetrieParams,
 };
+use crate::gpx_audit::export::iso_now;
 use crate::import_gpx::{
     get_traces_path, load_registry, save_registry, Point3D, TraceMetadata, TraceStats,
 };
@@ -111,6 +113,17 @@ fn registry_climb_count(mode_dir: &Path) -> Option<u32> {
 
 fn registry_dplus(mode_dir: &Path) -> Option<f64> {
     load_registry(&get_traces_path(mode_dir))[0].altimetrie_dplus_m
+}
+
+/// Prépare une alternative publiée : registre, GPX principal et GPX alternatif.
+fn setup_alternative(mode_dir: &Path, trace_id: &str) -> PathBuf {
+    copy_fixture(mode_dir, trace_id);
+    seed_registry(mode_dir, trace_id, false);
+    let alt_dir = crate::import_gpx::alternative_dir(mode_dir, trace_id);
+    std::fs::create_dir_all(&alt_dir).expect("dossier alternatif");
+    let alt_gpx = alt_dir.join("alternative.gpx");
+    std::fs::copy(fixture_path(), &alt_gpx).expect("copie de la fixture alternative");
+    alt_gpx
 }
 
 #[test]
@@ -655,6 +668,123 @@ fn preview_preserves_the_requested_bounds_between_samples() {
         summit
     );
     assert!(edited.d_plus_m >= 0.0, "les métriques restent calculées");
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn variant_detection_writes_the_alternative_file_and_meta() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-alt-detect";
+    let alt_gpx = setup_alternative(&mode_dir, trace_id);
+
+    let detected = detect_impl_variant(
+        &mode_dir,
+        trace_id,
+        &alt_gpx,
+        "alternative.gpx",
+        &AltimetrieParams::default(),
+        &iso_now(),
+        Some("alternative"),
+    )
+    .expect("détection alternative");
+
+    assert!(
+        file::file_path_variant(&mode_dir, trace_id, Some("alternative")).exists(),
+        "fichier alternatif écrit"
+    );
+    assert!(
+        !file::file_path(&mode_dir, trace_id).exists(),
+        "le fichier principal ne doit pas être créé"
+    );
+
+    let registry = load_registry(&get_traces_path(&mode_dir));
+    let meta = registry[0]
+        .alternative
+        .as_ref()
+        .expect("méta alternative créée");
+    assert!(!meta.altimetrie_validated);
+    assert_eq!(
+        meta.altimetrie_climb_count,
+        Some(detected.climbs.len() as u32)
+    );
+    assert!(meta.dplus_m.is_some());
+    // La principale n'est pas touchée.
+    assert!(!registry[0].altimetrie_validated);
+    assert_eq!(registry[0].altimetrie_climb_count, None);
+    assert_eq!(registry[0].altimetrie_dplus_m, None);
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn variant_save_validates_only_the_alternative_meta() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-alt-save";
+    let alt_gpx = setup_alternative(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+
+    let detected = detect_impl_variant(
+        &mode_dir,
+        trace_id,
+        &alt_gpx,
+        "alternative.gpx",
+        &params,
+        &iso_now(),
+        Some("alternative"),
+    )
+    .expect("détection alternative");
+    let climbs: Vec<AltimetrieClimbEdit> = detected
+        .climbs
+        .iter()
+        .map(|climb| manual_climb(climb.id, climb.start_km, climb.end_km))
+        .collect();
+
+    save_impl_variant(
+        &mode_dir,
+        trace_id,
+        &alt_gpx,
+        "alternative.gpx",
+        &params,
+        &iso_now(),
+        &climbs,
+        Some("alternative"),
+    )
+    .expect("sauvegarde alternative");
+
+    let registry = load_registry(&get_traces_path(&mode_dir));
+    let meta = registry[0]
+        .alternative
+        .as_ref()
+        .expect("méta alternative");
+    assert!(meta.altimetrie_validated);
+    assert_eq!(meta.altimetrie_climb_count, Some(climbs.len() as u32));
+    assert!(!registry[0].altimetrie_validated);
+    assert_eq!(registry[0].altimetrie_climb_count, None);
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn variant_generation_replaces_a_stale_alternative_file() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-alt-generate";
+    let alt_gpx = setup_alternative(&mode_dir, trace_id);
+    let path = file::file_path_variant(&mode_dir, trace_id, Some("alternative"));
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+    std::fs::write(&path, "{}").expect("fichier périmé");
+
+    assert!(generate_status_variant(
+        &mode_dir,
+        trace_id,
+        &alt_gpx,
+        "alternative.gpx",
+        AltimetrieParams::default(),
+        Some("alternative"),
+    ));
+
+    let loaded = file::load_file(&path, trace_id).expect("fichier régénéré");
+    assert!(!loaded.profile.is_empty(), "profil présent");
 
     cleanup(&mode_dir);
 }

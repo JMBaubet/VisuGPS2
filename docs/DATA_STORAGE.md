@@ -268,6 +268,15 @@ l'alternative n'existe pas) : `distanceM`, `dplusM`, `publishedAt`,
 Elle permet à la carte du circuit et aux vues d'afficher l'état sans lire de
 fichier. Le champ est additif et rétrocompatible (`#[serde(default)]`).
 
+**Analyses et keyframes** : `alternative/altimetrie.json` est généré à la
+publication du GPX (best-effort, comme après une validation d'audit) ; les
+quatre commandes `altimetrie_*` et les commandes keyframes acceptent
+`variant: "alternative"`. Le fichier porte le `traceId` de la trace principale
+— le sous-dossier fait foi — et la méta alternative reçoit
+`altimetrieValidated`, `altimetrieClimbCount` et `dplusM`, sans toucher aux
+champs de la principale. Les keyframes alternatifs vivent dans
+`alternative/keyframes_169.json` / `keyframes_43.json`.
+
 
 
 ### `traces/{trace_id}/audit.json` — Archive d'audit

@@ -86,11 +86,13 @@ pub struct ModeInfo {
 | `get_traces` | `async (app) -> Result<Vec<TraceMetadata>, String>` | Liste les traces du mode actif depuis `traces.json`. |
 | `delete_trace` | `async (app, trace_id) -> Result<(), String>` | Supprime le **dossier entier** `traces/{trace_id}/` (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes) + l'entrée du registre (écriture atomique). |
 | `update_trace` | `async (app, trace_id, favorite: Option<bool>, is_displayed: Option<bool>) -> Result<(), String>` | Mise à jour partielle (PATCH) d'une trace. Seuls les champs `Some(...)` sont modifiés. |
-| `get_trace_geometry` | `async (app, trace_id) -> Result<TraceGeometry, String>` | Géométrie GeoJSON d'une trace (lu depuis le cache, ou régénéré depuis le GPX en cas de migration). |
-| `get_trace_points` | `async (app, trace_id) -> Result<TracePoints, String>` | Points d'une trace avec altitude et distance cumulée 3D (re-parse le GPX original à la demande). |
-| `save_keyframes` | `async (app, trace_id, viewport_aspect: String, keyframes_json: Value) -> Result<(), String>` | Sauvegarde un jeu de keyframes dans `keyframes/{trace_id}_{ratio}.json` (`_169` pour `"16:9"`, `_43` pour `"4:3"` ; écriture atomique tmp + rename). |
-| `get_keyframes` | `async (app, trace_id, viewport_aspect: String) -> Result<Option<Value>, String>` | Charge les keyframes persistés d'une trace **pour un ratio donné** (`"16:9"`/`"4:3"`). Retourne `None` si le fichier est absent. |
-| `delete_keyframes` | `async (app, trace_id, viewport_aspect: String) -> Result<(), String>` | Supprime le fichier `keyframes/{trace_id}_{ratio}.json` d'un ratio donné (tolérant si absent). |
+| `get_trace_geometry` | `async (app, trace_id, variant: Option<String>) -> Result<TraceGeometry, String>` | Géométrie GeoJSON de la source demandée (principale ou `"alternative"`), lue depuis le cache ou régénérée depuis son GPX. |
+| `get_trace_points` | `async (app, trace_id, variant: Option<String>) -> Result<TracePoints, String>` | Points de la source demandée avec altitude et distance cumulée 3D (re-parse son GPX à la demande). |
+| `save_keyframes` | `async (app, trace_id, viewport_aspect: String, keyframes_json: Value, variant: Option<String>) -> Result<(), String>` | Sauvegarde un jeu de keyframes dans `keyframes/{trace_id}_{ratio}.json` (`_169` pour `"16:9"`, `_43` pour `"4:3"`) ou dans `alternative/keyframes_{ratio}.json` pour la variante ; écriture atomique tmp + rename. Pour l'alternative, exige un GPX publié. |
+| `get_keyframes` | `async (app, trace_id, viewport_aspect: String, variant: Option<String>) -> Result<Option<Value>, String>` | Charge les keyframes persistés d'une source **pour un ratio donné** (`"16:9"`/`"4:3"`). Retourne `None` si le fichier est absent. |
+| `delete_keyframes` | `async (app, trace_id, viewport_aspect: String, variant: Option<String>) -> Result<(), String>` | Supprime le fichier keyframes d'un ratio donné pour la source demandée (tolérant si absent). |
+
+> **Variante `variant`** : `get_trace_points`, `get_trace_geometry`, `save_keyframes`, `get_keyframes` et `delete_keyframes` acceptent `variant: "alternative"`. Ils lisent alors le GPX, le GeoJSON et les keyframes du sous-dossier `alternative/` de la trace ; sans argument, ils visent la trace principale.
 
 ### Trace alternative (`gpx_alternative/commands.rs`)
 
@@ -559,10 +561,17 @@ pub struct CommuneDetection {
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
-| `altimetrie_load` | `async (app, trace_id: String) -> Result<Option<AltimetrieFile>, String>` | Relit `altimetrie.json`. `null` si le fichier est absent, illisible, d'une version inconnue ou rattaché à une autre trace — la vue relance alors la détection. |
-| `altimetrie_detect` | `async (app, trace_id: String, params: AltimetrieParams) -> Result<AltimetrieFile, String>` | Lit le GPX, exécute le pipeline complet (prétraitement, lissage, segments, détection des montées), réécrit le fichier et **repose `altimetrie_validated` à `false`**. Utilisée à l'ouverture quand le fichier manque et par « Recalculer ». |
-| `altimetrie_preview` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>) -> Result<AltimetrieFile, String>` | Rejoue la reconstruction avec les montées éditées, en reprenant les paramètres et l'horodatage du fichier existant, **sans écrire**. Utilisée à chaque fin de geste (drag, création, split, merge). |
-| `altimetrie_save` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>) -> Result<AltimetrieFile, String>` | Même reconstruction, puis écriture atomique, nouvel `updatedAt` et **pose `altimetrie_validated = true`** : c'est la validation par l'opérateur. Utilisée par « Valider » (première sauvegarde) et « Sauvegarder ». |
+| `altimetrie_load` | `async (app, trace_id: String, variant: Option<String>) -> Result<Option<AltimetrieFile>, String>` | Relit `altimetrie.json` de la source demandée. `null` si le fichier est absent, illisible, d'une version inconnue ou rattaché à une autre trace — la vue relance alors la détection. |
+| `altimetrie_detect` | `async (app, trace_id: String, params: AltimetrieParams, variant: Option<String>) -> Result<AltimetrieFile, String>` | Lit le GPX de la source, exécute le pipeline complet, réécrit son fichier et **repose la validation à `false`** (méta `alternative` pour la variante). Utilisée à l'ouverture quand le fichier manque et par « Recalculer ». |
+| `altimetrie_preview` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>, variant: Option<String>) -> Result<AltimetrieFile, String>` | Rejoue la reconstruction avec les montées éditées, en reprenant les paramètres et l'horodatage du fichier existant, **sans écrire**. Utilisée à chaque fin de geste (drag, création, split, merge). |
+| `altimetrie_save` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>, variant: Option<String>) -> Result<AltimetrieFile, String>` | Même reconstruction, puis écriture atomique, nouvel `updatedAt` et **pose la validation à `true`** : c'est la validation par l'opérateur. Utilisée par « Valider » (première sauvegarde) et « Sauvegarder ». |
+
+> **Variante alternative** : les quatre commandes `altimetrie_*` acceptent
+> `variant: "alternative"`. Elles lisent et écrivent
+> `traces/{trace_id}/alternative/altimetrie.json` et mettent à jour la méta
+> `alternative` du registre — validation, nombre de montées, D+ lissé —, jamais
+> les champs de la trace principale. La génération à la publication utilise la
+> même chaîne (`generate_status_variant`), en best-effort.
 
 **Type `AltimetrieParams`** (miroir TS dans `src/stores/altimetrie.ts`) — les 14 réglages de traitement `Altimetrie.*` :
 ```rust
