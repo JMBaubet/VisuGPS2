@@ -4,6 +4,7 @@ mod gestionMode;
 mod settings;
 mod import_gpx;
 mod gpx_audit;
+mod gpx_alternative;
 mod gpx_multiride;
 mod gpx_communes;
 mod gpx_altimetrie;
@@ -61,6 +62,9 @@ pub fn run() {
             import_gpx::save_keyframes,
             import_gpx::get_keyframes,
             import_gpx::delete_keyframes,
+            gpx_alternative::commands::alternative_open,
+            gpx_alternative::commands::alternative_save_state,
+            gpx_alternative::commands::alternative_delete,
             gpx_audit::commands::audit_run_detection,
             gpx_audit::commands::audit_map_overlay,
             gpx_audit::commands::audit_delete_preview,

@@ -62,6 +62,52 @@ pub struct TraceStats {
     pub duration_s: Option<f64>,
 }
 
+/// État d'une **trace alternative** liée à une trace principale.
+///
+/// L'alternative vit dans `traces/{trace_id}/alternative/` et reste rattachée
+/// à l'entrée du registre de la trace principale : supprimer celle-ci supprime
+/// le dossier, donc l'alternative. La méta ne porte que ce que la carte du
+/// circuit doit connaître sans lire de fichier (distance et D+ publiés, états
+/// des analyses et de la barrière Multiride).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
+pub struct AlternativeMeta {
+    /// Distance 3D du GPX alternatif publié (m).
+    #[serde(default)]
+    pub distance_m: f64,
+    /// D+ lissé de l'analyse altimétrique alternative (m), `None` tant que
+    /// l'analyse n'existe pas.
+    #[serde(default)]
+    pub dplus_m: Option<f64>,
+    /// Date de publication du GPX alternatif ; `None` tant qu'il n'est pas
+    /// généré.
+    #[serde(default)]
+    pub published_at: Option<String>,
+    /// Horodatage de la dernière écriture de l'état alternatif.
+    #[serde(default)]
+    pub updated_at: String,
+    /// L'opérateur a validé l'analyse altimétrique alternative.
+    #[serde(default)]
+    pub altimetrie_validated: bool,
+    /// Nombre de montées de l'analyse altimétrique alternative.
+    #[serde(default)]
+    pub altimetrie_climb_count: Option<u32>,
+    /// Statut de la détection des tunnels alternatifs.
+    #[serde(default)]
+    pub tunnels_status: Option<String>,
+    /// Nombre de tunnels logiques alternatifs.
+    #[serde(default)]
+    pub tunnels_count: Option<u32>,
+    /// Statut de la détection des communes de l'alternative.
+    #[serde(default)]
+    pub communes_status: Option<String>,
+    /// Statut de la détection des passages multiples de l'alternative.
+    #[serde(default)]
+    pub multiride_status: Option<String>,
+    /// Tous les segments alternatifs ont reçu un verdict.
+    #[serde(default)]
+    pub multiride_complete: Option<bool>,
+}
+
 /// Métadonnées complètes d'une trace importée.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct TraceMetadata {
@@ -194,6 +240,14 @@ pub struct TraceMetadata {
     /// l'infobulle de l'icône combinée.
     #[serde(default)]
     pub tunnels_count: Option<u32>,
+    /// Trace alternative dérivée de celle-ci, dans son sous-dossier
+    /// `alternative/`. Absent = aucune alternative (ni état, ni GPX publié).
+    ///
+    /// La trace alternative n'a **pas** d'entrée de registre propre : elle est
+    /// un artefact de la trace principale, ce qui rend la suppression en
+    /// cascade implicite (supprimer le dossier supprime l'alternative).
+    #[serde(default)]
+    pub alternative: Option<AlternativeMeta>,
 }
 
 impl TraceMetadata {
@@ -260,6 +314,24 @@ pub(crate) fn get_trace_dir(mode_dir: &Path, trace_id: &str) -> Result<PathBuf, 
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Impossible de créer le dossier de la trace : {}", e))?;
     Ok(dir)
+}
+
+/// Nom du sous-dossier de la **trace alternative** dans le dossier de la trace
+/// principale.
+pub(crate) const ALTERNATIVE_DIR_NAME: &str = "alternative";
+
+/// Nom du GPX publié de la trace alternative, dans son sous-dossier.
+pub(crate) const ALTERNATIVE_GPX_NAME: &str = "alternative.gpx";
+
+/// Dossier de la trace alternative : `{mode}/traces/{trace_id}/alternative/`.
+///
+/// Le dossier n'est **pas** créé ici : les commandes de sauvegarde créent leur
+/// parent au besoin, et la lecture tolère son absence.
+pub(crate) fn alternative_dir(mode_dir: &Path, trace_id: &str) -> PathBuf {
+    mode_dir
+        .join("traces")
+        .join(trace_id)
+        .join(ALTERNATIVE_DIR_NAME)
 }
 
 /// Chemin du fichier GPX d'une trace (nom d'origine sanitizé dans son dossier).
@@ -1186,6 +1258,7 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        alternative: None,
     };
 
     // 9. Ajouter au registre et sauvegarder — registre relu sous le verrou :
@@ -1229,6 +1302,10 @@ pub async fn get_traces(app: tauri::AppHandle) -> Result<Vec<TraceMetadata>, Str
     // Et pour l'état des tunnels : une analyse `tunnels.json` antérieure au
     // champ doit apparaître à valider sans relire le fichier sur chaque carte.
     crate::gpx_tunnels::commands::backfill_state(&mode_dir);
+    // Enfin, la trace alternative : une méta absente alors que son sous-dossier
+    // existe est reconstruite, et une méta orpheline (dossier disparu) est
+    // retirée. Idempotent et sans effet quand tout est cohérent.
+    crate::gpx_alternative::state::reconcile(&mode_dir);
     Ok(load_registry(&traces_path))
 }
 
@@ -1630,6 +1707,7 @@ mod tests {
             altimetrie_dplus_m: None,
             tunnels_status: None,
             tunnels_count: None,
+            alternative: None,
         }
     }
 

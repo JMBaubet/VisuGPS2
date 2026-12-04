@@ -204,6 +204,7 @@ fn make_registry_entry(trace_id: &str, filename: &str) -> TraceMetadata {
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        alternative: None,
     }
 }
 

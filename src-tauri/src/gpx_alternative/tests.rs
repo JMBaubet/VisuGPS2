@@ -1,0 +1,273 @@
+//! Tests du socle de la trace alternative : chemins, état, mesures,
+//! publication de l'état dans le registre, suppression et réconciliation.
+
+use std::path::{Path, PathBuf};
+
+use crate::gpx_audit::export::iso_now;
+use crate::gpx_audit::types::{AuditPoint, EditKind, EditUndo, TraceEdit};
+use crate::import_gpx::{
+    get_traces_path, load_registry, save_registry, update_registry, Point3D, TraceMetadata,
+    TraceStats,
+};
+
+use super::state;
+use super::types::{AlternativeState, STATE_VERSION};
+
+const GPX: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>Trace alternative de test</name>
+    <trkseg>
+      <trkpt lat="43.0000" lon="7.0000"><ele>10.0</ele></trkpt>
+      <trkpt lat="43.0010" lon="7.0010"><ele>20.0</ele></trkpt>
+      <trkpt lat="43.0020" lon="7.0020"><ele>15.0</ele></trkpt>
+    </trkseg>
+  </trk>
+</gpx>"#;
+
+fn test_mode_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("vg2_alt_{}_{}", name, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dossier de test");
+    dir
+}
+
+fn trace_metadata(id: &str, filename: &str, audit_status: &str) -> TraceMetadata {
+    TraceMetadata {
+        id: id.to_string(),
+        name: "Test trace".to_string(),
+        source: "gpx".to_string(),
+        source_url: None,
+        activity_type: None,
+        filename: filename.to_string(),
+        import_date: "2026-01-01T00:00:00Z".to_string(),
+        stats: TraceStats {
+            start_point: Point3D { lat: 43.0, lon: 7.0, alt: Some(10.0) },
+            end_point: Point3D { lat: 43.002, lon: 7.002, alt: Some(15.0) },
+            distance_m: 274.0,
+            positive_elevation_m: 10.0,
+            negative_elevation_m: 5.0,
+            alt_min_m: Some(10.0),
+            alt_max_m: Some(20.0),
+            points_count: 3,
+            duration_s: None,
+        },
+        hash: "sha256:test".to_string(),
+        favorite: false,
+        is_displayed: false,
+        audit_status: audit_status.to_string(),
+        audit_archived: false,
+        multiride_status: None,
+        multiride_complete: None,
+        communes_completed: false,
+        communes_status: None,
+        altimetrie_validated: false,
+        altimetrie_climb_count: None,
+        altimetrie_dplus_m: None,
+        tunnels_status: None,
+        tunnels_count: None,
+        alternative: None,
+    }
+}
+
+/// Crée un mode avec une trace enregistrée et son GPX.
+fn seed(mode: &Path, audit_status: &str) {
+    let trace_dir = mode.join("traces").join("id-1");
+    std::fs::create_dir_all(&trace_dir).expect("dossier de trace");
+    std::fs::write(trace_dir.join("trace.gpx"), GPX).expect("GPX de test");
+    save_registry(
+        &get_traces_path(mode),
+        &[trace_metadata("id-1", "trace.gpx", audit_status)],
+    )
+    .expect("registre de test");
+}
+
+fn sample_edit() -> TraceEdit {
+    TraceEdit {
+        id: "edit-1".to_string(),
+        kind: EditKind::Portion,
+        segments: Vec::new(),
+        inserted_ids: Vec::new(),
+        anchor_before_id: None,
+        anchor_after_id: None,
+        undo: EditUndo {
+            orig_pts: Vec::new(),
+            first_no: 1,
+            absorbed_fp: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn measure_uses_3d_distance_and_positive_gain() {
+    let points = vec![
+        AuditPoint { id: 0, lat: 43.0, lon: 7.0, ele: Some(10.0) },
+        AuditPoint { id: 1, lat: 43.0, lon: 7.001, ele: Some(20.0) },
+    ];
+    let (distance_m, dplus_m) = state::measure(&points);
+    assert!(distance_m > 70.0, "distance 3D attendue, obtenue {distance_m}");
+    assert!((dplus_m - 10.0).abs() < 1e-6);
+}
+
+#[test]
+fn state_hash_is_stable_and_sensitive_to_edits() {
+    let points = vec![AuditPoint { id: 0, lat: 43.0, lon: 7.0, ele: None }];
+    let first = state::state_hash(&points, &[]).expect("empreinte");
+    let second = state::state_hash(&points, &[]).expect("empreinte");
+    assert_eq!(first, second);
+
+    let with_edit = state::state_hash(&points, &[sample_edit()]).expect("empreinte");
+    assert_ne!(first, with_edit);
+}
+
+#[test]
+fn open_builds_a_base_from_the_main_gpx() {
+    let mode = test_mode_dir("open_base");
+    seed(&mode, "clean");
+
+    let view = state::open(&mode, "id-1").expect("ouverture");
+    assert_eq!(view.points.len(), 3);
+    assert!(view.edits.is_empty());
+    assert!(view.distance_m > 100.0);
+    assert_eq!(view.published_at, None);
+    assert!(!view.needs_publish);
+    assert!(!state::state_path(&mode, "id-1").exists(), "aucune écriture à l'ouverture");
+}
+
+#[test]
+fn open_refuses_a_trace_that_is_not_clean() {
+    let mode = test_mode_dir("open_needs_review");
+    seed(&mode, "needs_review");
+    assert!(state::open(&mode, "id-1").is_err());
+}
+
+#[test]
+fn save_persists_the_state_and_creates_the_registry_meta() {
+    let mode = test_mode_dir("save_state");
+    seed(&mode, "clean");
+    let base = state::open(&mode, "id-1").expect("ouverture");
+
+    let saved = state::save(&mode, "id-1", base.points.clone(), vec![sample_edit()])
+        .expect("sauvegarde");
+    assert_eq!(saved.edits.len(), 1);
+    assert!(saved.needs_publish);
+    assert_eq!(saved.published_at, None);
+
+    let on_disk = state::load_state(&mode, "id-1").expect("état persisté");
+    assert_eq!(on_disk.edits.len(), 1);
+    assert_eq!(on_disk.trace_id, "id-1");
+
+    let registry = load_registry(&get_traces_path(&mode));
+    let meta = registry[0].alternative.as_ref().expect("méta créée");
+    assert_eq!(meta.published_at, None);
+    assert!(!meta.updated_at.is_empty(), "horodatage posé");
+}
+
+#[test]
+fn removing_the_last_unpublished_edit_erases_the_state_and_meta() {
+    let mode = test_mode_dir("save_empty_unpublished");
+    seed(&mode, "clean");
+    let base = state::open(&mode, "id-1").expect("ouverture");
+    state::save(&mode, "id-1", base.points.clone(), vec![sample_edit()]).expect("sauvegarde");
+
+    let view = state::save(&mode, "id-1", base.points, Vec::new()).expect("dernière suppression");
+    assert!(view.edits.is_empty());
+    assert_eq!(view.published_at, None);
+    assert!(!state::state_path(&mode, "id-1").exists());
+    assert!(load_registry(&get_traces_path(&mode))[0]
+        .alternative
+        .is_none());
+}
+
+#[test]
+fn removing_the_last_edit_of_a_published_alternative_is_refused() {
+    let mode = test_mode_dir("save_empty_published");
+    seed(&mode, "clean");
+    let base = state::open(&mode, "id-1").expect("ouverture");
+
+    let state = AlternativeState {
+        version: STATE_VERSION,
+        trace_id: "id-1".to_string(),
+        base_hash: "sha256:test".to_string(),
+        updated_at: iso_now(),
+        published_at: Some("2026-01-01T00:00:00Z".to_string()),
+        published_state_hash: Some("sha256:published".to_string()),
+        points: base.points.clone(),
+        edits: vec![sample_edit()],
+    };
+    let path = state::state_path(&mode, "id-1");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+    std::fs::write(&path, serde_json::to_string(&state).expect("JSON")).expect("état");
+
+    let error = state::save(&mode, "id-1", base.points, Vec::new()).expect_err("refus attendu");
+    assert!(error.contains("GPX alternatif"), "message obtenu : {error}");
+}
+
+#[test]
+fn load_state_ignores_a_state_attached_to_another_trace() {
+    let mode = test_mode_dir("load_other_trace");
+    let path = state::state_path(&mode, "id-1");
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("dossier");
+    let state = AlternativeState {
+        version: STATE_VERSION,
+        trace_id: "autre".to_string(),
+        base_hash: "sha256:test".to_string(),
+        updated_at: iso_now(),
+        published_at: None,
+        published_state_hash: None,
+        points: Vec::new(),
+        edits: Vec::new(),
+    };
+    std::fs::write(&path, serde_json::to_string(&state).expect("JSON")).expect("état");
+    assert!(state::load_state(&mode, "id-1").is_none());
+}
+
+#[test]
+fn remove_all_deletes_the_folder_and_the_meta() {
+    let mode = test_mode_dir("remove_all");
+    seed(&mode, "clean");
+    let base = state::open(&mode, "id-1").expect("ouverture");
+    state::save(&mode, "id-1", base.points, vec![sample_edit()]).expect("sauvegarde");
+
+    state::remove_all(&mode, "id-1").expect("suppression");
+    assert!(!crate::import_gpx::alternative_dir(&mode, "id-1").exists());
+    assert!(load_registry(&get_traces_path(&mode))[0]
+        .alternative
+        .is_none());
+}
+
+#[test]
+fn reconcile_rebuilds_a_missing_meta() {
+    let mode = test_mode_dir("reconcile_create");
+    seed(&mode, "clean");
+    let base = state::open(&mode, "id-1").expect("ouverture");
+    state::save(&mode, "id-1", base.points, vec![sample_edit()]).expect("sauvegarde");
+    update_registry(&get_traces_path(&mode), |registry| {
+        registry[0].alternative = None;
+        Ok(())
+    })
+    .expect("méta retirée");
+
+    state::reconcile(&mode);
+
+    let registry = load_registry(&get_traces_path(&mode));
+    let meta = registry[0].alternative.as_ref().expect("méta reconstruite");
+    assert_eq!(meta.published_at, None);
+}
+
+#[test]
+fn reconcile_removes_an_orphan_meta() {
+    let mode = test_mode_dir("reconcile_clear");
+    seed(&mode, "clean");
+    update_registry(&get_traces_path(&mode), |registry| {
+        registry[0].alternative = Some(Default::default());
+        Ok(())
+    })
+    .expect("méta posée");
+
+    state::reconcile(&mode);
+
+    assert!(load_registry(&get_traces_path(&mode))[0]
+        .alternative
+        .is_none());
+}

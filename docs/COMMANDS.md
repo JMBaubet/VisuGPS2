@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (101 commandes)
+## Catalogue (104 commandes)
 
 ### Application
 
@@ -91,6 +91,24 @@ pub struct ModeInfo {
 | `save_keyframes` | `async (app, trace_id, viewport_aspect: String, keyframes_json: Value) -> Result<(), String>` | Sauvegarde un jeu de keyframes dans `keyframes/{trace_id}_{ratio}.json` (`_169` pour `"16:9"`, `_43` pour `"4:3"` ; écriture atomique tmp + rename). |
 | `get_keyframes` | `async (app, trace_id, viewport_aspect: String) -> Result<Option<Value>, String>` | Charge les keyframes persistés d'une trace **pour un ratio donné** (`"16:9"`/`"4:3"`). Retourne `None` si le fichier est absent. |
 | `delete_keyframes` | `async (app, trace_id, viewport_aspect: String) -> Result<(), String>` | Supprime le fichier `keyframes/{trace_id}_{ratio}.json` d'un ratio donné (tolérant si absent). |
+
+### Trace alternative (`gpx_alternative/commands.rs`)
+
+> Trace dérivée d'une trace principale `clean`, stockée dans son sous-dossier
+> `traces/{trace_id}/alternative/`. L'état éditable (`alternative.json`) réutilise
+> les types de l'audit (`AuditPoint`, `TraceEdit`) ; les commandes d'édition de
+> l'audit s'y appliquent sans traduction. La méta `alternative` du registre porte
+> la distance et le D+ publiés ainsi que les états des analyses alternatives.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `alternative_open` | `async (app, trace_id: String) -> Result<AlternativeStateView, String>` | Relit l'état alternatif, ou construit la base depuis le GPX principal sur disque (aucune écriture). Refuse une trace principale non `clean`. |
+| `alternative_save_state` | `async (app, trace_id: String, points: Vec<AuditPoint>, edits: Vec<TraceEdit>) -> Result<AlternativeStateView, String>` | Écrit `traces/{trace_id}/alternative/alternative.json` (écriture atomique) et crée/met à jour la méta `alternative` du registre. Refuse d'effacer la dernière modification d'une alternative publiée. |
+| `alternative_delete` | `async (app, trace_id: String) -> Result<(), String>` | Supprime le dossier `alternative/` (état, GPX, analyses, keyframes) et la méta du registre. Tolérant si absent. |
+
+**Type `AlternativeStateView`** : `traceId`, `points`, `edits`, `distanceM`,
+`dplusM` (D+ brut estimé), `publishedAt` (`null` tant que le GPX n'est pas
+publié) et `needsPublish` (l'état diffère du GPX publié).
 
 ### Client hermes (`hermes/commands.rs`)
 
@@ -896,4 +914,4 @@ await invoke('update_trace', {
 
 ---
 
-**Dernière mise à jour** : 2026-11-27
+**Dernière mise à jour** : 2026-12-04

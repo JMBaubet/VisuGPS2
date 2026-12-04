@@ -208,6 +208,59 @@ Le backend traite le JSON de manière transparente (`serde_json::Value`), sans v
 > `traces/{trace_id}/` est supprimé (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes) —
 > la cascade est implicite.
 
+### `traces/{trace_id}/alternative/` — Trace alternative
+
+Trace **dérivée** d'une trace principale `clean`, créée depuis la vue Audit par
+déports et/ou modifications de portion. Elle vit dans un sous-dossier de la
+trace principale : supprimer celle-ci (ou son dossier) supprime l'alternative,
+la cascade est donc implicite.
+
+```
+traces/{trace_id}/alternative/
+├── alternative.json     # état éditable : trace de travail + éditions
+├── alternative.gpx      # GPX publié (généré depuis l'état)
+├── trace.geojson
+├── altimetrie.json | tunnels.json | communes.json | multiride.json
+├── keyframes_169.json
+└── keyframes_43.json
+```
+
+**`alternative.json`** (écriture atomique) :
+
+```json
+{
+  "version": 1,
+  "traceId": "cd9e49cb-40fb-43a6-896e-ef2fdde357de",
+  "baseHash": "sha256:…",
+  "updatedAt": "2026-12-04T10:00:00Z",
+  "publishedAt": "2026-12-04T10:05:00Z",
+  "publishedStateHash": "sha256:…",
+  "points": [ { "id": 1, "lat": 43.0, "lon": 7.0, "ele": 120.0 } ],
+  "edits": [ { "id": "edit-1", "kind": "portion", "segments": [], "insertedIds": [] } ]
+}
+```
+
+- `baseHash` est l'empreinte du GPX principal au moment de la dérivation
+  (traçabilité ; l'invalidation est portée par le cycle de vie).
+- `points` et `edits` reprennent les types de l'archive d'audit : les commandes
+  d'édition (`audit_apply_edit`, `audit_reroute_segment`, `audit_undo_edit`,
+  `audit_remove_edit`) s'appliquent sans traduction.
+- `publishedAt` et `publishedStateHash` permettent de savoir si le GPX publié
+  correspond encore à l'état : `needsPublish` compare l'empreinte courante
+  `points + edits` à `publishedStateHash`.
+- Un état sans aucune modification n'est **pas** conservé : la dernière
+  modification supprimée efface l'état (et la méta), sauf si un GPX est publié,
+  auquel cas sa suppression est demandée à l'opérateur.
+
+**Méta du registre** (`TraceMetadata.alternative`, absente tant que
+l'alternative n'existe pas) : `distanceM`, `dplusM`, `publishedAt`,
+`updatedAt`, `altimetrieValidated`, `altimetrieClimbCount`, `tunnelsStatus`,
+`tunnelsCount`, `communesStatus`, `multirideStatus` et `multirideComplete`.
+Elle permet à la carte du circuit et aux vues d'afficher l'état sans lire de
+fichier. Le champ est additif et rétrocompatible (`#[serde(default)]`).
+
+
+
 ### `traces/{trace_id}/audit.json` — Archive d'audit
 
 État complet du travail d'audit, **créé dès l'import d'une trace non propre** puis écrit

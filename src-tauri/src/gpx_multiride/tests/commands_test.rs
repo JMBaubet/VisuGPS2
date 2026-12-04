@@ -108,6 +108,7 @@ fn make_trace(id: &str, filename: &str) -> TraceMetadata {
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        alternative: None,
     }
 }
 

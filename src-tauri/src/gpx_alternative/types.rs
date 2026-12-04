@@ -1,0 +1,64 @@
+//! Types de la **trace alternative**.
+//!
+//! L'alternative est une trace dérivée d'une trace principale `clean` par les
+//! éditions du mini-éditeur d'audit (déports, portions). Son état éditable est
+//! écrit dans `traces/{trace_id}/alternative/alternative.json` : il réutilise
+//! les types de l'audit (`AuditPoint`, `TraceEdit`) pour que les commandes
+//! d'édition existantes s'appliquent sans traduction.
+
+use serde::{Deserialize, Serialize};
+
+use crate::gpx_audit::types::{AuditPoint, TraceEdit};
+
+/// Version du format d'état alternatif. Un état d'une autre version est ignoré
+/// par `load_state` (la base est reconstruite depuis le GPX principal).
+pub const STATE_VERSION: u32 = 1;
+
+/// État persisté de la trace alternative (`alternative.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlternativeState {
+    /// Version du format (`STATE_VERSION`).
+    pub version: u32,
+    /// Trace principale à laquelle l'alternative est rattachée.
+    pub trace_id: String,
+    /// Empreinte du GPX principal au moment de la dérivation (traçabilité ;
+    /// l'invalidation est portée par le cycle de vie, pas par ce champ).
+    #[serde(default)]
+    pub base_hash: String,
+    /// Horodatage ISO 8601 UTC de la dernière écriture de l'état.
+    pub updated_at: String,
+    /// Date de publication du GPX alternatif ; `None` tant qu'il n'existe pas.
+    #[serde(default)]
+    pub published_at: Option<String>,
+    /// Empreinte `points + edits` au moment de la publication. C'est elle qui
+    /// décide si le GPX publié est encore à jour (`needs_publish`), sans
+    /// dépendre de la précision de l'horloge.
+    #[serde(default)]
+    pub published_state_hash: Option<String>,
+    /// Trace de travail alternative, avec ses identifiants stables.
+    pub points: Vec<AuditPoint>,
+    /// Éditions appliquées à l'alternative, dans l'ordre d'application.
+    #[serde(default)]
+    pub edits: Vec<TraceEdit>,
+}
+
+/// Vue IPC de l'état alternatif, enrichie des mesures affichées par la carte
+/// alternative et de l'état de publication.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlternativeStateView {
+    pub trace_id: String,
+    pub points: Vec<AuditPoint>,
+    pub edits: Vec<TraceEdit>,
+    /// Distance 3D de la trace de travail alternative (m).
+    pub distance_m: f64,
+    /// D+ brut de la trace de travail alternative (m) — estimation affichée
+    /// pendant la construction ; le D+ lissé publié vient de l'altimétrie.
+    pub dplus_m: f64,
+    /// Date de publication du GPX alternatif, `None` tant qu'il n'existe pas.
+    pub published_at: Option<String>,
+    /// `true` quand l'état diffère du GPX publié : le bouton « Recréer le GPX »
+    /// doit être proposé.
+    pub needs_publish: bool,
+}

@@ -96,6 +96,7 @@ fn seed_registry(mode_dir: &Path, trace_id: &str, validated: bool) {
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        alternative: None,
     };
     save_registry(&get_traces_path(mode_dir), &[trace]).expect("écriture du registre");
 }
