@@ -34,6 +34,10 @@
             L'édition 3D en cours (<b>{{ pct }} %</b>) sera perdue : les
             keyframes des deux ratios seront supprimés.
           </p>
+          <p v-if="hasAlternative" class="mt-2 text-warning">
+            La trace alternative et ses analyses (communes, montées, tunnels,
+            multiride) seront supprimées.
+          </p>
         </template>
 
         <template v-else>
@@ -49,6 +53,10 @@
           <p class="mt-2">
             Le travail reste archivé : il sera restitué à la prochaine ouverture
             de la vue.
+          </p>
+          <p v-if="hasAlternative" class="mt-2 text-warning">
+            La trace alternative et ses analyses (communes, montées, tunnels,
+            multiride) seront supprimées.
           </p>
         </template>
       </v-card-text>
@@ -103,6 +111,8 @@ const props = defineProps<{
   pendingCount?: number
   /** Taux de segments verrouillés (0..1), pour l'avertissement 3D. */
   editionRatio?: number
+  /** Une trace alternative sera supprimée par la sortie. */
+  hasAlternative?: boolean
 }>()
 
 const emit = defineEmits<{

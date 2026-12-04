@@ -1092,7 +1092,12 @@ type CommunesState = 'grey' | 'blue' | 'yellow' | 'orange' | 'green' | 'red'
  */
 const communesState = computed<CommunesState>(() => {
   if (needsAudit.value) return 'grey'        // trace non nettoyée : hors sujet
-  if (communesStore.currentTraceId === props.trace.id) return 'blue'
+  if (
+    communesStore.currentTraceId === props.trace.id &&
+    communesStore.currentVariant === 'main'
+  ) {
+    return 'blue'
+  }
   if (communesStore.isPending(props.trace.id)) return 'orange'
   if (props.trace.communes_status === 'partial') return 'yellow'
   if (props.trace.communes_status === 'complete') return 'green'

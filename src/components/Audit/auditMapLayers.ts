@@ -46,6 +46,8 @@ export function emptyFC(): GeoJSON.FeatureCollection {
 export const AUDIT_COLORS = {
   /** Trace de travail — indigo 500 de la charte partagée. */
   trace: MAP_COLORS.trace,
+  /** Trace alternative — bleu ciel, pour la distinguer de la principale. */
+  alternative: '#4FC3F7',
   /** Portion d'anomalie non sélectionnée — teal 500 de la charte partagée. */
   segment: MAP_COLORS.segment,
   warn: '#dd3327',

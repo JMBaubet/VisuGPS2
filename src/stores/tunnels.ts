@@ -35,6 +35,7 @@ import {
 import { useAltimetrieStore } from './altimetrie'
 import { useHermesStore } from './hermes'
 import { useTracesStore } from './traces'
+import type { TraceVariant } from './traces'
 import { useUiStore } from './ui'
 
 // ─── Types (miroir des structs Rust, camelCase) ───────────────────────
@@ -180,6 +181,17 @@ export interface TunnelDetection {
 /** Origine d'un lot : un clic parle, le rattrapage du lancement se tait. */
 type RunReason = 'request' | 'catch-up'
 
+/** Un élément de la file : une source de trace à détecter. */
+interface QueueItem {
+  traceId: string
+  variant: TraceVariant
+}
+
+/** Clé d'une source dans les files et états de session. */
+function jobKey(traceId: string, variant: TraceVariant): string {
+  return variant === 'alternative' ? `${traceId}:alternative` : traceId
+}
+
 // ─── Constantes ───────────────────────────────────────────────────────
 
 const DEFAULT_TUNNEL_PARAMS: TunnelParams = {
@@ -261,8 +273,10 @@ export const useTunnelsStore = defineStore('tunnels', () => {
   const loadError = ref<string | null>(null)
 
   // ─── File d'attente et support ─────────────────────────────────────
-  const queue = ref<string[]>([])
+  const queue = ref<QueueItem[]>([])
   const currentTraceId = ref<string | null>(null)
+  /** Source en cours de détection (principale ou alternative). */
+  const currentVariant = ref<TraceVariant>('main')
   const isRunning = ref(false)
   const progress = ref<TunnelProgress | null>(null)
   const support = ref<TunnelSupportStatus>({ ...DEFAULT_SUPPORT })
@@ -342,21 +356,30 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     )
   }
 
-  function isPending(traceId: string): boolean {
-    return currentTraceId.value === traceId || queue.value.includes(traceId)
+  function isPending(traceId: string, variant: TraceVariant = 'main'): boolean {
+    const key = jobKey(traceId, variant)
+    return (
+      (currentTraceId.value === traceId && currentVariant.value === variant) ||
+      queue.value.some(item => jobKey(item.traceId, item.variant) === key)
+    )
   }
 
-  function isPreparing(traceId: string): boolean {
-    return currentTraceId.value === traceId
+  function isPreparing(traceId: string, variant: TraceVariant = 'main'): boolean {
+    return (
+      currentTraceId.value === traceId && currentVariant.value === variant
+    )
   }
 
   function progressFor(traceId: string): TunnelProgress | null {
     return progress.value?.traceId === traceId ? progress.value : null
   }
 
-  /** Dataset dont la trace est sortie à la dernière détection, ou `null`. */
-  function outsideCoverageDataset(traceId: string): string | null {
-    return outsideCoverage.value[traceId] ?? null
+  /** Dataset dont la source est sortie à la dernière détection, ou `null`. */
+  function outsideCoverageDataset(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): string | null {
+    return outsideCoverage.value[jobKey(traceId, variant)] ?? null
   }
 
   // ─── Chargement et support ─────────────────────────────────────────
@@ -748,15 +771,20 @@ export const useTunnelsStore = defineStore('tunnels', () => {
 
   // ─── File d'attente ────────────────────────────────────────────────
 
-  /** Détecte les tunnels d'une trace via hermes et retient la couverture. */
-  async function detect(traceId: string): Promise<TunnelDetection> {
-    const detection = await invoke<TunnelDetection>('tunnels_detect_hermes', {
-      traceId,
-    })
+  /** Détecte les tunnels d'une source via hermes et retient la couverture. */
+  async function detect(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): Promise<TunnelDetection> {
+    const detection = await invoke<TunnelDetection>(
+      'tunnels_detect_hermes',
+      variant === 'alternative' ? { traceId, variant } : { traceId },
+    )
+    const key = jobKey(traceId, variant)
     if (detection.outsideCoverage) {
-      outsideCoverage.value[traceId] = detection.datasetId
+      outsideCoverage.value[key] = detection.datasetId
     } else {
-      delete outsideCoverage.value[traceId]
+      delete outsideCoverage.value[key]
     }
     return detection
   }
@@ -829,34 +857,46 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       }
 
       while (queue.value.length > 0) {
-        const traceId = queue.value.shift()
-        if (!traceId || failed.has(traceId)) {
-          forced.delete(traceId ?? '')
+        const item = queue.value.shift()
+        if (!item) continue
+        const traceId = item.traceId
+        const key = jobKey(traceId, item.variant)
+        if (failed.has(key)) {
+          forced.delete(key)
           continue
         }
 
         currentTraceId.value = traceId
+        currentVariant.value = item.variant
         progress.value = null
         lastError.value = null
         lastErrorTraceId.value = null
 
         await tracesStore.loadTraces()
         const trace = tracesStore.traces.find(candidate => candidate.id === traceId)
-        const isForced = forced.has(traceId)
-        forced.delete(traceId)
+        const isForced = forced.has(key)
+        forced.delete(key)
 
         if (!trace || trace.audit_status !== 'clean') continue
-        if (!isForced && isTerminalStatus(trace.tunnels_status)) continue
+        if (item.variant === 'alternative' && !trace.alternative) continue
+        const status =
+          item.variant === 'alternative'
+            ? trace.alternative?.tunnels_status
+            : trace.tunnels_status
+        if (!isForced && isTerminalStatus(status)) continue
+        const label =
+          item.variant === 'alternative' ? `${trace.name} (alternative)` : trace.name
 
         try {
-          const result = await detect(traceId)
-          failed.delete(traceId)
+          const result = await detect(traceId, item.variant)
+          failed.delete(key)
           done += 1
-          if (result.outsideCoverage) uncovered.push(trace.name)
+          if (result.outsideCoverage) uncovered.push(label)
+          const isMainView =
+            item.variant === 'main' && viewTraceId.value === traceId
           const hadSmoothing =
-            viewTraceId.value === traceId &&
-            (file.value?.elevationBackups?.length ?? 0) > 0
-          if (viewTraceId.value === traceId) {
+            isMainView && (file.value?.elevationBackups?.length ?? 0) > 0
+          if (isMainView) {
             file.value = result.file
             fileExists.value = true
             validated.value = result.status === 'success'
@@ -881,12 +921,12 @@ export const useTunnelsStore = defineStore('tunnels', () => {
           // Les commandes hermes préfixent leurs erreurs par un code machine :
           // le message utilisateur est nettoyé, le code reste dans la console.
           const parsed = parseHermesError(error)
-          failed.add(traceId)
+          failed.add(key)
           lastError.value = parsed.message
-          lastErrorTraceId.value = traceId
-          failures.push(`${trace.name} (${parsed.message})`)
+          if (item.variant === 'main') lastErrorTraceId.value = traceId
+          failures.push(`${label} (${parsed.message})`)
           console.warn(
-            `[tunnels] Détection impossible pour « ${trace.name} » [${parsed.code}] : ${parsed.message}`,
+            `[tunnels] Détection impossible pour « ${label} » [${parsed.code}] : ${parsed.message}`,
           )
           await tracesStore.loadTraces()
         } finally {
@@ -896,6 +936,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     } finally {
       isRunning.value = false
       currentTraceId.value = null
+      currentVariant.value = 'main'
       progress.value = null
       report(done, failures, uncovered)
     }
@@ -935,12 +976,13 @@ export const useTunnelsStore = defineStore('tunnels', () => {
    * Demande explicite : relance même si le registre indique déjà une analyse.
    * La trace passe en tête de file.
    */
-  function request(traceId: string): void {
-    if (currentTraceId.value === traceId) return
-    failed.delete(traceId)
-    forced.add(traceId)
-    if (queue.value.includes(traceId)) return
-    queue.value.unshift(traceId)
+  function request(traceId: string, variant: TraceVariant = 'main'): void {
+    if (currentTraceId.value === traceId && currentVariant.value === variant) return
+    const key = jobKey(traceId, variant)
+    failed.delete(key)
+    forced.add(key)
+    if (queue.value.some(item => jobKey(item.traceId, item.variant) === key)) return
+    queue.value.unshift({ traceId, variant })
     void runQueue('request')
   }
 
@@ -966,7 +1008,9 @@ export const useTunnelsStore = defineStore('tunnels', () => {
 
     if (pending.length === 0) return
     for (const traceId of pending) {
-      if (!isPending(traceId)) queue.value.push(traceId)
+      if (!isPending(traceId, 'main')) {
+        queue.value.push({ traceId, variant: 'main' })
+      }
     }
     void runQueue('catch-up')
   }
@@ -1005,6 +1049,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     // État de file et support
     queue,
     currentTraceId,
+    currentVariant,
     isRunning,
     progress,
     support,

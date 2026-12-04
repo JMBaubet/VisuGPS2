@@ -47,6 +47,8 @@ import {
 } from '../stores/audit'
 import { useSettingsStore } from '../stores/settings'
 import { useTracesStore } from '../stores/traces'
+import { useCommunesStore } from '../stores/communes'
+import { useTunnelsStore } from '../stores/tunnels'
 import { useUiStore } from '../stores/ui'
 import AuditToolbar from '../components/Audit/AuditToolbar.vue'
 import AuditFindingsPanel from '../components/Audit/AuditFindingsPanel.vue'
@@ -59,6 +61,7 @@ import ConfirmApplyDialog from '../components/Audit/dialogs/ConfirmApplyDialog.v
 import UnlockEditionDialog from '../components/Audit/dialogs/UnlockEditionDialog.vue'
 import SaveProposalDialog from '../components/Audit/dialogs/SaveProposalDialog.vue'
 import AuditAlertDialog from '../components/Audit/dialogs/AuditAlertDialog.vue'
+import AlternativeDeleteDialog from '../components/Audit/dialogs/AlternativeDeleteDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import { loadEditionRatio } from '../utils/editionProgress'
 
@@ -68,6 +71,8 @@ const appStore = useAppStore()
 const auditStore = useAuditStore()
 const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
+const communesStore = useCommunesStore()
+const tunnelsStore = useTunnelsStore()
 const ui = useUiStore()
 
 const loading = ref(false)
@@ -75,6 +80,7 @@ const dialogExitOpen = ref(false)
 const dialogApplyOpen = ref(false)
 const dialogUnlockOpen = ref(false)
 const dialogCompleteOpen = ref(false)
+const dialogAlternativeDeleteOpen = ref(false)
 /** Nature de la sortie confirmée par le dialogue (`apply` ou `revert`). */
 const exitMode = ref<'apply' | 'revert'>('apply')
 /** `true` une fois la sortie décidée : le garde de route ne rejoue pas. */
@@ -85,8 +91,16 @@ const editionRatio = ref(0)
 const sessionReady = ref(false)
 
 const traceId = computed(() => (route.query.traceId as string | null) ?? null)
-const traceName = computed(
-  () => tracesStore.traces.find((t) => t.id === traceId.value)?.name ?? 'Trace',
+const trace = computed(
+  () => tracesStore.traces.find((t) => t.id === traceId.value) ?? null,
+)
+const traceName = computed(() => trace.value?.name ?? 'Trace')
+
+/** Une alternative existe sur disque (état de travail ou GPX publié). */
+const hasAlternative = computed(() => trace.value?.alternative != null)
+/** Le bouton bas de colonne est visible dès qu'une alternative existe. */
+const alternativeExists = computed(
+  () => hasAlternative.value || auditStore.alternativeMode,
 )
 
 /** Anomalies traitées (corrigées ou marquées faux positif). */
@@ -296,6 +310,21 @@ async function revertAndLeave(): Promise<boolean> {
 onBeforeRouteLeave(async () => {
   if (leaving.value) return true
 
+  // Le mode alternative est refermé d'abord : son état est persisté, puis
+  // l'état principal est restauré avant d'appliquer la logique de sortie.
+  if (auditStore.alternativeMode) {
+    try {
+      await auditStore.closeAlternative()
+      await tracesStore.loadTraces()
+    } catch (error) {
+      auditStore.showAlert(
+        'Trace alternative non enregistrée',
+        exitErrorMessage(error),
+      )
+      return false
+    }
+  }
+
   const action = auditStore.exitAction(traceIsClean())
 
   switch (action) {
@@ -321,8 +350,9 @@ onBeforeRouteLeave(async () => {
       return true
 
     case 'apply':
-      // Une édition 3D serait perdue : l'avertissement précède l'écriture.
-      if (editionRatio.value > 0) {
+      // Une édition 3D ou une alternative serait perdue : l'avertissement
+      // précède l'écriture du GPX principal.
+      if (editionRatio.value > 0 || hasAlternative.value) {
         exitMode.value = 'apply'
         dialogExitOpen.value = true
         return false
@@ -367,6 +397,7 @@ function onEditRequested(mode: EditorMode) {
 
 /** Supprime une édition de trace appliquée (déport, portion). */
 async function onRemoveEdit(editId: string) {
+  if (await handleLastAlternativeEdit()) return
   try {
     await auditStore.removeEdit(editId)
     ui.showSuccess('Modification supprimée.')
@@ -379,6 +410,7 @@ async function onRemoveEdit(editId: string) {
 
 /** Annule la dernière édition de trace appliquée. */
 async function onUndoEdit() {
+  if (await handleLastAlternativeEdit()) return
   try {
     await auditStore.undoEdit()
     ui.showSuccess('Dernière modification annulée.')
@@ -386,6 +418,99 @@ async function onUndoEdit() {
     const message =
       typeof error === 'string' ? error : 'Annulation impossible.'
     auditStore.showAlert('Annulation impossible', message)
+  }
+}
+
+// ─── Trace alternative ───────────────────────────────────────────────
+
+/** Entre dans le mode d'édition de la trace alternative. */
+async function onAlternativeEnter() {
+  try {
+    await auditStore.openAlternative()
+  } catch (error) {
+    auditStore.showAlert(
+      'Trace alternative impossible',
+      exitErrorMessage(error),
+    )
+  }
+}
+
+/** Quitte le mode alternative : persiste l'état puis rafraîchit le registre. */
+async function closeAlternativeAndRefresh() {
+  try {
+    await auditStore.closeAlternative()
+    await tracesStore.loadTraces()
+  } catch (error) {
+    auditStore.showAlert(
+      'Trace alternative non enregistrée',
+      exitErrorMessage(error),
+    )
+  }
+}
+
+/** Bouton bas de colonne : entre ou sort du mode alternative. */
+async function onAlternativeToggle() {
+  if (auditStore.alternativeMode) {
+    await closeAlternativeAndRefresh()
+    return
+  }
+  await onAlternativeEnter()
+}
+
+async function onAlternativeExit() {
+  await closeAlternativeAndRefresh()
+}
+
+/**
+ * Publie le GPX alternatif, puis met en file les communes et les tunnels de
+ * l'alternative. L'altimétrie et le multiride sont générés par la commande.
+ */
+async function onAlternativeCreate() {
+  try {
+    await auditStore.createAlternativeGpx()
+    ui.showSuccess('GPX alternatif créé.')
+    if (traceId.value) {
+      communesStore.request(traceId.value, { variant: 'alternative' })
+      tunnelsStore.request(traceId.value, 'alternative')
+    }
+  } catch (error) {
+    auditStore.showAlert('Publication impossible', exitErrorMessage(error))
+  }
+}
+
+/**
+ * Intercepte la suppression de la **dernière** modification de l'alternative.
+ * Publiée, elle demande la suppression du GPX et de ses analyses ; sans GPX,
+ * l'état est effacé et le mode quitté.
+ *
+ * @returns `true` quand la suppression de modification a été prise en charge
+ */
+async function handleLastAlternativeEdit(): Promise<boolean> {
+  if (!auditStore.alternativeMode || auditStore.edits.length !== 1) {
+    return false
+  }
+  if (auditStore.alternativePublishedAt) {
+    dialogAlternativeDeleteOpen.value = true
+    return true
+  }
+  try {
+    await auditStore.deleteAlternative()
+    ui.showInfo(
+      'Trace alternative supprimée : aucune modification ne reste.',
+    )
+  } catch (error) {
+    auditStore.showAlert('Suppression impossible', exitErrorMessage(error))
+  }
+  return true
+}
+
+async function onAlternativeDeleteConfirmed() {
+  dialogAlternativeDeleteOpen.value = false
+  try {
+    await auditStore.deleteAlternative()
+    ui.showInfo('Trace alternative supprimée.')
+  } catch (error) {
+    auditStore.showAlert('Suppression impossible', exitErrorMessage(error))
   }
 }
 
@@ -458,10 +583,10 @@ function onCompleteLater() {
 /** « Appliquer » depuis la proposition de fin d'audit. */
 function onCompleteApply() {
   dialogCompleteOpen.value = false
-  // Une édition 3D existe : sa perte à la réécriture doit être confirmée.
-  // Les audits sans keyframes (cas courant d'une première application)
-  // enchaînent directement.
-  if (editionRatio.value > 0) {
+  // Une édition 3D ou une alternative existe : leur perte à la réécriture doit
+  // être confirmée. Les audits sans keyframes ni alternative enchaînent
+  // directement.
+  if (editionRatio.value > 0 || hasAlternative.value) {
     dialogApplyOpen.value = true
     return
   }
@@ -483,11 +608,16 @@ function onCompleteApply() {
       <AuditFindingsPanel
         :findings="auditStore.findings"
         :selected-id="auditStore.selectedFindingId"
+        :alternative-exists="alternativeExists"
         @select="onFindingSelected"
         @edit="onEditRequested"
         @undo-edit="onUndoEdit"
         @remove-edit="onRemoveEdit"
         @unlock="dialogUnlockOpen = true"
+        @alternative-enter="onAlternativeEnter"
+        @alternative-toggle="onAlternativeToggle"
+        @alternative-create="onAlternativeCreate"
+        @alternative-exit="onAlternativeExit"
       />
 
       <!-- Zone centrale : carte d'audit (rendu des anomalies et étiquettes). -->
@@ -503,7 +633,11 @@ function onCompleteApply() {
           <AuditMap v-else />
 
           <AuditActionPanel
-            v-if="auditStore.selectedFinding && !auditStore.editorMode"
+            v-if="
+              auditStore.selectedFinding &&
+              !auditStore.editorMode &&
+              !auditStore.alternativeMode
+            "
             :finding="auditStore.selectedFinding"
             :readonly="auditStore.isConsultation"
             @close="onActionPanelClosed"
@@ -525,6 +659,7 @@ function onCompleteApply() {
         :mode="exitMode"
         :pending-count="auditStore.pendingCount"
         :edition-ratio="editionRatio"
+        :has-alternative="hasAlternative"
         @confirm="onExitConfirmed"
         @cancel="dialogExitOpen = false"
       />
@@ -532,6 +667,7 @@ function onCompleteApply() {
       <ConfirmApplyDialog
         v-model="dialogApplyOpen"
         :edition-ratio="editionRatio"
+        :has-alternative="hasAlternative"
         @confirm="onApplyConfirmed"
         @cancel="dialogApplyOpen = false"
       />
@@ -546,8 +682,16 @@ function onCompleteApply() {
       <SaveProposalDialog
         v-model="dialogCompleteOpen"
         :treated-count="treatedCount"
+        :has-alternative="hasAlternative"
         @later="onCompleteLater"
         @apply="onCompleteApply"
+      />
+
+      <AlternativeDeleteDialog
+        v-model="dialogAlternativeDeleteOpen"
+        :published="!!auditStore.alternativePublishedAt"
+        @confirm="onAlternativeDeleteConfirmed"
+        @cancel="dialogAlternativeDeleteOpen = false"
       />
 
       <AuditAlertDialog

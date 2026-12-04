@@ -35,7 +35,7 @@ import { useHermesStore } from './hermes'
 // Import croisé avec `traces.ts` : chaque store n'appelle l'autre qu'à
 // l'intérieur de ses actions, jamais au chargement du module.
 import { useTracesStore } from './traces'
-import type { CommunesStatus, TraceMetadata } from './traces'
+import type { CommunesStatus, TraceMetadata, TraceVariant } from './traces'
 import { useUiStore } from './ui'
 
 /**
@@ -79,7 +79,13 @@ export interface CommuneDetection {
 /** Un élément de la file : `force` court-circuite une détection existante. */
 interface QueueItem {
   traceId: string
+  variant: TraceVariant
   force: boolean
+}
+
+/** Clé d'une source dans les files et états de session. */
+function jobKey(traceId: string, variant: TraceVariant): string {
+  return variant === 'alternative' ? `${traceId}:alternative` : traceId
 }
 
 /**
@@ -98,6 +104,8 @@ export const useCommunesStore = defineStore('communes', () => {
   const queue = ref<QueueItem[]>([])
   /** Trace en cours d'analyse, ou `null`. */
   const currentTraceId = ref<string | null>(null)
+  /** Source en cours d'analyse (principale ou alternative). */
+  const currentVariant = ref<TraceVariant>('main')
   /** Vrai tant que la tâche traite la file. */
   const isRunning = ref(false)
   /**
@@ -126,17 +134,21 @@ export const useCommunesStore = defineStore('communes', () => {
     return trace.audit_status === 'clean' && trace.communes_status === 'none'
   }
 
-  /** Un traitement est-il en cours (ou en file) pour ce circuit ? */
-  function isPending(traceId: string): boolean {
+  /** Un traitement est-il en cours (ou en file) pour cette source ? */
+  function isPending(traceId: string, variant: TraceVariant = 'main'): boolean {
+    const key = jobKey(traceId, variant)
     return (
-      currentTraceId.value === traceId ||
-      queue.value.some(item => item.traceId === traceId)
+      (currentTraceId.value === traceId && currentVariant.value === variant) ||
+      queue.value.some(item => jobKey(item.traceId, item.variant) === key)
     )
   }
 
-  /** Dataset dont la trace est sortie, ou `null`. */
-  function outsideCoverageDataset(traceId: string): string | null {
-    return outsideCoverage.value[traceId] ?? null
+  /** Dataset dont la source est sortie, ou `null`. */
+  function outsideCoverageDataset(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): string | null {
+    return outsideCoverage.value[jobKey(traceId, variant)] ?? null
   }
 
   // Actions
@@ -177,15 +189,19 @@ export const useCommunesStore = defineStore('communes', () => {
     return false
   }
 
-  /** Détecte les communes d'une trace via hermes, et retient la couverture. */
-  async function processOne(traceId: string): Promise<CommuneDetection> {
-    const detection = await invoke<CommuneDetection>('communes_detect_hermes', {
-      traceId,
-    })
+  /** Détecte les communes d'une source via hermes, et retient la couverture. */
+  async function processOne(item: QueueItem): Promise<CommuneDetection> {
+    const detection = await invoke<CommuneDetection>(
+      'communes_detect_hermes',
+      item.variant === 'alternative'
+        ? { traceId: item.traceId, variant: 'alternative' }
+        : { traceId: item.traceId },
+    )
+    const key = jobKey(item.traceId, item.variant)
     if (detection.outsideCoverage) {
-      outsideCoverage.value[traceId] = detection.datasetId
+      outsideCoverage.value[key] = detection.datasetId
     } else {
-      delete outsideCoverage.value[traceId]
+      delete outsideCoverage.value[key]
     }
     return detection
   }
@@ -197,9 +213,15 @@ export const useCommunesStore = defineStore('communes', () => {
    * **tableau vide** est un résultat — la trace ne traverse aucune commune
    * connue — et non une absence.
    */
-  async function loadPassages(traceId: string): Promise<CommunePassage[] | null> {
+  async function loadPassages(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): Promise<CommunePassage[] | null> {
     try {
-      return await invoke<CommunePassage[] | null>('communes_load', { traceId })
+      return await invoke<CommunePassage[] | null>(
+        'communes_load',
+        variant === 'alternative' ? { traceId, variant } : { traceId },
+      )
     } catch (error) {
       console.error(`[communes] Description illisible pour ${traceId} :`, error)
       return null
@@ -214,11 +236,22 @@ export const useCommunesStore = defineStore('communes', () => {
    * détecter », reprise au prochain lancement ou immédiatement au clic sur sa
    * carte.
    */
-  async function resetDetection(traceId: string): Promise<void> {
-    await invoke('communes_reset', { traceId })
-    failed.delete(traceId)
-    delete outsideCoverage.value[traceId]
-    useTracesStore().setCommunesStatus(traceId, 'none')
+  async function resetDetection(
+    traceId: string,
+    variant: TraceVariant = 'main',
+  ): Promise<void> {
+    await invoke(
+      'communes_reset',
+      variant === 'alternative' ? { traceId, variant } : { traceId },
+    )
+    const key = jobKey(traceId, variant)
+    failed.delete(key)
+    delete outsideCoverage.value[key]
+    if (variant === 'alternative') {
+      await useTracesStore().loadTraces()
+    } else {
+      useTracesStore().setCommunesStatus(traceId, 'none')
+    }
     ui.showInfo('Détection des communes réinitialisée : le circuit peut être relancé.')
   }
 
@@ -257,40 +290,56 @@ export const useCommunesStore = defineStore('communes', () => {
     try {
       while (queue.value.length > 0) {
         const item = queue.value.shift()
-        if (!item || failed.has(item.traceId)) continue
+        if (!item) continue
+        const key = jobKey(item.traceId, item.variant)
+        if (failed.has(key)) continue
         currentTraceId.value = item.traceId
+        currentVariant.value = item.variant
 
         const trace = (await freshTraces()).find(t => t.id === item.traceId)
         if (!trace || trace.audit_status !== 'clean') continue
-        if (!item.force && trace.communes_status !== 'none') continue
+        if (item.variant === 'alternative' && !trace.alternative) continue
+        const status =
+          item.variant === 'alternative'
+            ? trace.alternative?.communes_status ?? 'none'
+            : trace.communes_status
+        if (!item.force && status !== 'none') continue
+        const label =
+          item.variant === 'alternative' ? `${trace.name} (alternative)` : trace.name
 
         try {
-          const detection = await processOne(item.traceId)
+          const detection = await processOne(item)
           done += 1
           // La commande a écrit le statut côté backend : l'entrée en mémoire
           // doit le suivre sans relire le registre — la carte du circuit s'y
           // adosse, et le circuit passe au vert ou au jaune sans attendre la fin
-          // du lot.
-          useTracesStore().setCommunesStatus(item.traceId, detection.status)
-          if (outsideCoverage.value[item.traceId]) uncovered.push(trace.name)
+          // du lot. L'alternative n'a pas de champ de carte dédié : son statut
+          // vit dans sa méta, que `get_traces` vient de rafraîchir.
+          if (item.variant === 'alternative') {
+            await useTracesStore().loadTraces()
+          } else {
+            useTracesStore().setCommunesStatus(item.traceId, detection.status)
+          }
+          if (outsideCoverage.value[key]) uncovered.push(label)
           console.log(
-            `[communes] ${trace.name} : ${detection.passages.length} passage(s)` +
+            `[communes] ${label} : ${detection.passages.length} passage(s)` +
               (detection.status === 'partial' ? ' — détection partielle.' : '.'),
           )
         } catch (error) {
           // Les commandes hermes préfixent leurs erreurs par un code machine :
           // le message utilisateur est nettoyé, le code reste dans la console.
           const parsed = parseHermesError(error)
-          failed.add(item.traceId)
-          failures.push(`${trace.name} (${parsed.message})`)
+          failed.add(key)
+          failures.push(`${label} (${parsed.message})`)
           console.warn(
-            `[communes] Détection impossible pour « ${trace.name} » [${parsed.code}] : ${parsed.message}`,
+            `[communes] Détection impossible pour « ${label} » [${parsed.code}] : ${parsed.message}`,
           )
         }
       }
     } finally {
       isRunning.value = false
       currentTraceId.value = null
+      currentVariant.value = 'main'
       report(done, failures, uncovered)
     }
   }
@@ -331,14 +380,23 @@ export const useCommunesStore = defineStore('communes', () => {
    * `force` sert au **recalcul** depuis la fenêtre de consultation : la trace
    * est déjà marquée détectée, mais l'opérateur veut actualiser le résultat.
    */
-  function request(traceId: string, options: { force?: boolean } = {}): void {
+  function request(
+    traceId: string,
+    options: { force?: boolean; variant?: TraceVariant } = {},
+  ): void {
+    const variant = options.variant ?? 'main'
     const force = options.force === true
-    failed.delete(traceId)
-    const pending = queue.value.find(item => item.traceId === traceId)
+    const key = jobKey(traceId, variant)
+    failed.delete(key)
+    const pending = queue.value.find(
+      item => jobKey(item.traceId, item.variant) === key,
+    )
     if (pending) {
       if (force) pending.force = true
-    } else if (currentTraceId.value !== traceId) {
-      queue.value.unshift({ traceId, force })
+    } else if (
+      !(currentTraceId.value === traceId && currentVariant.value === variant)
+    ) {
+      queue.value.unshift({ traceId, variant, force })
     }
     void run('request')
   }
@@ -356,9 +414,15 @@ export const useCommunesStore = defineStore('communes', () => {
     if (pending.length === 0) return
 
     for (const traceId of pending) {
-      if (traceId === currentTraceId.value) continue
-      if (queue.value.some(item => item.traceId === traceId)) continue
-      queue.value.push({ traceId, force: false })
+      if (traceId === currentTraceId.value && currentVariant.value === 'main') continue
+      if (
+        queue.value.some(
+          item => jobKey(item.traceId, item.variant) === traceId,
+        )
+      ) {
+        continue
+      }
+      queue.value.push({ traceId, variant: 'main', force: false })
     }
     await run('catch-up')
   }
@@ -366,6 +430,7 @@ export const useCommunesStore = defineStore('communes', () => {
   return {
     // État
     currentTraceId,
+    currentVariant,
     isRunning,
     // Getters
     isPending,

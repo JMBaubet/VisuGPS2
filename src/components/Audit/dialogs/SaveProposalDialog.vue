@@ -18,6 +18,10 @@
           Le fichier GPX corrigé n'est pas à jour : voulez-vous l'écrire
           maintenant ? L'original reste conservé en <code>.gpx.orig</code>.
         </p>
+        <p v-if="hasAlternative" class="mt-2 text-warning">
+          La trace alternative et ses analyses (communes, montées, tunnels,
+          multiride) seront supprimées.
+        </p>
       </v-card-text>
       <v-card-actions>
         <v-btn variant="text" @click="emit('later')">
@@ -48,6 +52,8 @@ defineProps<{
   modelValue: boolean
   /** Anomalies traitées (corrigées ou marquées faux positif). */
   treatedCount: number
+  /** Une trace alternative sera supprimée par la réécriture du GPX. */
+  hasAlternative?: boolean
 }>()
 
 const emit = defineEmits<{

@@ -2,7 +2,19 @@
   <v-navigation-drawer permanent width="360" class="py-1">
     <div class="audit-findings">
       <div class="audit-findings-list">
-        <v-list v-if="findings.length > 0"  nav>
+        <AlternativeSummaryCard
+          v-if="auditStore.alternativeMode"
+          :distance-m="auditStore.alternativeDistanceM"
+          :dplus-m="auditStore.alternativeDplusM"
+          :published-at="auditStore.alternativePublishedAt"
+          :needs-publish="auditStore.alternativeNeedsPublish"
+          :edits-count="auditStore.edits.length"
+          :busy="auditStore.alternativeBusy"
+          @create="emit('alternative-create')"
+          @exit="emit('alternative-exit')"
+        />
+
+        <v-list v-if="!auditStore.alternativeMode && findings.length > 0"  nav>
           <v-list-item
             v-for="(f, index) in findings"
             :key="f.id"
@@ -83,17 +95,30 @@
         </v-list>
 
         <v-empty-state
-          v-else-if="auditStore.edits.length === 0"
+          v-else-if="!auditStore.alternativeMode && auditStore.edits.length === 0"
           icon="mdi-check-circle"
           title="Aucune anomalie"
           text="La trace est propre."
+        />
+
+        <v-empty-state
+          v-if="auditStore.alternativeMode && auditStore.edits.length === 0"
+          icon="mdi-source-branch"
+          title="Aucune modification"
+          text="Ajoutez un déport ou modifiez une portion pour construire la trace alternative."
         />
 
         <!-- Modifications manuelles de la trace (déports et portions) : elles
              ne sont pas des anomalies, mais restent listées et supprimables. -->
         <template v-if="auditStore.edits.length > 0">
           <v-divider class="mt-2" />
-          <v-list-subheader>Modifications de trace</v-list-subheader>
+          <v-list-subheader>
+            {{
+              auditStore.alternativeMode
+                ? 'Modifications de la trace alternative'
+                : 'Modifications de trace'
+            }}
+          </v-list-subheader>
           <v-list nav>
             <v-list-item
               v-for="edit in sortedEdits"
@@ -218,9 +243,26 @@
             Modifier une portion
           </v-btn>
 
-          <!-- Annulation de la dernière édition appliquée (LIFO). -->
+          <!-- Mode principal : la création ou l'ouverture de l'alternative
+               remplace l'annulation de la dernière modification (les cartes
+               de modification gardent leur corbeille). -->
           <v-btn
-            v-if="auditStore.edits.length > 0"
+            v-if="!auditStore.alternativeMode"
+            block
+            size="small"
+            color="info"
+            variant="tonal"
+            prepend-icon="mdi-source-branch"
+            :disabled="alternativeEntryDisabled"
+            @click="emit('alternative-enter')"
+          >
+            {{ alternativeLabel }}
+          </v-btn>
+
+          <!-- Mode alternative : annulation de la dernière édition de
+               l'alternative. -->
+          <v-btn
+            v-if="auditStore.alternativeMode && auditStore.edits.length > 0"
             block
             size="small"
             variant="text"
@@ -231,6 +273,36 @@
             Annuler la dernière modification
           </v-btn>
         </template>
+
+        <!-- La consultation verrouillée n'interdit pas l'alternative : elle ne
+             touche pas au GPX principal. -->
+        <v-btn
+          v-if="locked"
+          block
+          size="small"
+          color="info"
+          variant="tonal"
+          prepend-icon="mdi-source-branch"
+          :disabled="alternativeEntryDisabled"
+          @click="emit('alternative-enter')"
+        >
+          {{ alternativeLabel }}
+        </v-btn>
+
+        <!-- Bouton bas de colonne : la trace alternative s'affiche en bleu
+             ciel tant qu'il est enfoncé. -->
+        <v-btn
+          v-if="alternativeExists || auditStore.alternativeMode"
+          block
+          size="small"
+          :color="auditStore.alternativeMode ? 'info' : undefined"
+          :active="auditStore.alternativeMode"
+          :variant="auditStore.alternativeMode ? 'flat' : 'tonal'"
+          prepend-icon="mdi-source-branch"
+          @click="emit('alternative-toggle')"
+        >
+          Voir la trace alternative
+        </v-btn>
       </div>
     </div>
   </v-navigation-drawer>
@@ -259,12 +331,15 @@ import {
 } from '../../utils/altitudeProfile'
 import { AUDIT_COLORS } from './auditMapLayers'
 import ProfileSparkline from '../ProfileSparkline.vue'
+import AlternativeSummaryCard from './AlternativeSummaryCard.vue'
 
 const auditStore = useAuditStore()
 
-defineProps<{
+const props = defineProps<{
   findings: Finding[]
   selectedId: string | null
+  /** Une alternative existe (état ou GPX publié). */
+  alternativeExists: boolean
 }>()
 
 const emit = defineEmits<{
@@ -277,6 +352,14 @@ const emit = defineEmits<{
   'remove-edit': [editId: string]
   /** Demande de levée du verrou de consultation (audit déjà appliqué). */
   unlock: []
+  /** Entrée dans le mode d'édition de la trace alternative. */
+  'alternative-enter': []
+  /** Bascule d'affichage / d'édition de la trace alternative. */
+  'alternative-toggle': []
+  /** Publication du GPX alternatif. */
+  'alternative-create': []
+  /** Sortie du mode trace alternative. */
+  'alternative-exit': []
 }>()
 
 /** Couleurs des modifications : départ, arrivée, portion. */
@@ -406,11 +489,26 @@ const locked = computed(() => auditStore.isConsultation)
 
 /** L'éditeur est indisponible en consultation et pendant une édition. */
 const editDisabled = computed(
-  () => auditStore.isConsultation || auditStore.editorMode !== null,
+  () =>
+    auditStore.isConsultation ||
+    auditStore.editorMode !== null ||
+    auditStore.alternativeBusy,
 )
 
 /** L'annulation d'édition suit les mêmes restrictions que l'éditeur. */
 const undoDisabled = editDisabled
+
+/** L'entrée dans l'alternative est refusée pendant une saisie ou une publication. */
+const alternativeEntryDisabled = computed(
+  () => auditStore.editorMode !== null || auditStore.alternativeBusy,
+)
+
+/** Libellé du bouton d'entrée : créer ou modifier. */
+const alternativeLabel = computed(() =>
+  props.alternativeExists || auditStore.alternativeMode
+    ? 'Modifier la trace alternative'
+    : 'Créer une trace alternative',
+)
 
 /** Un déport du départ / de l'arrivée existe déjà : pas de doublon. */
 const hasStartEdit = computed(() =>

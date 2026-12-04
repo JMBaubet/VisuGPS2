@@ -26,6 +26,10 @@
           L'édition 3D en cours (<b>{{ pct }} %</b>) sera perdue : le GPX réécrit
           invalide les keyframes, qui seront supprimées.
         </p>
+        <p v-if="hasAlternative" class="mt-2 text-warning">
+          La trace alternative et ses analyses (communes, montées, tunnels,
+          multiride) seront supprimées.
+        </p>
       </v-card-text>
       <v-card-actions>
         <v-btn variant="text" @click="emit('cancel')">Annuler</v-btn>
@@ -54,8 +58,10 @@ const props = withDefaults(
     modelValue: boolean
     /** Taux de segments verrouillés dans l'édition 3D (0..1). */
     editionRatio?: number
+    /** Une trace alternative sera supprimée par la réécriture du GPX. */
+    hasAlternative?: boolean
   }>(),
-  { editionRatio: 0 },
+  { editionRatio: 0, hasAlternative: false },
 )
 
 const emit = defineEmits<{

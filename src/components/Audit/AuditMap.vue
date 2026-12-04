@@ -1088,7 +1088,14 @@ function renderBaseTrace(fit = false): void {
     const coords: [number, number][] = points.map((p) => [p.lon, p.lat])
     regs.trace.update(
       LAYER_IDS.trace,
-      fcLine(coords, AUDIT_COLORS.trace, MAP_WIDTHS.trace, 0.95),
+      fcLine(
+        coords,
+        auditStore.alternativeMode
+          ? AUDIT_COLORS.alternative
+          : AUDIT_COLORS.trace,
+        MAP_WIDTHS.trace,
+        0.95,
+      ),
     )
 
     renderExtremityPins()
@@ -2095,6 +2102,12 @@ watch(
     renderAnalysis()
     renderLabels()
   },
+)
+
+// La couleur de la trace de travail dépend de la source éditée.
+watch(
+  () => auditStore.alternativeMode,
+  () => renderBaseTrace(false),
 )
 
 watch(
