@@ -13,6 +13,13 @@
     </v-app-bar-title>
 
     <template #append>
+      <!-- Source analysée : principale ou trace alternative publiée. -->
+      <TraceSourceToggle
+        v-if="alternativePublished"
+        :variant="variant"
+        @update:variant="onVariantUpdate"
+      />
+
       <!-- État de la détection : c'est lui qui décide de l'accès à l'édition
            caméra. La validation et l'avancement sont proposés par la modale de
            sauvegarde, pas par la barre. -->
@@ -70,9 +77,15 @@
 import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
 import type { MultirideStatus } from '../../stores/multiride'
+import type { TraceVariant } from '../../stores/traces'
+import TraceSourceToggle from '../map/TraceSourceToggle.vue'
 
 const props = defineProps<{
   traceName: string
+  /** Source analysée (principale ou alternative). */
+  variant: TraceVariant
+  /** Une trace alternative publiée existe : le sélecteur est proposé. */
+  alternativePublished: boolean
   /** Statut de la détection (`null` : aucune détection chargée). */
   status: MultirideStatus | null
   /** Une détection ou une relecture est en cours. */
@@ -86,9 +99,15 @@ const props = defineProps<{
 const emit = defineEmits<{
   back: []
   'open-settings': []
+  'update:variant': [variant: TraceVariant]
 }>()
 
 const appStore = useAppStore()
+
+/** Relaie le choix de source au parent, qui recharge la détection. */
+function onVariantUpdate(variant: TraceVariant): void {
+  emit('update:variant', variant)
+}
 
 /** Info-bulle du chip de validation : date de la validation. */
 const validatedTitle = computed(() => {

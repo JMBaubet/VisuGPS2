@@ -30,6 +30,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
+import type { TraceVariant } from './traces'
 
 // ─── Types primaires ──────────────────────────────────────────────────
 
@@ -163,6 +164,8 @@ export const useMultirideStore = defineStore('multiride', () => {
   // ─── State ─────────────────────────────────────────────────────
   /** Trace dont la détection est chargée. */
   const currentTraceId = ref<string | null>(null)
+  /** Source de la détection : GPX principal ou GPX alternatif publié. */
+  const variant = ref<TraceVariant>('main')
   /** État de la détection courante (`null` tant qu'aucune n'est chargée). */
   const archive = ref<MultirideArchive | null>(null)
   /** Segment sélectionné dans la liste (`null` : aucun). */
@@ -253,6 +256,11 @@ export const useMultirideStore = defineStore('multiride', () => {
 
   // ─── Actions ───────────────────────────────────────────────────
 
+  /** Argument `variant` des commandes : absent pour la source principale. */
+  function variantArgs(): { variant?: TraceVariant } {
+    return variant.value === 'alternative' ? { variant: 'alternative' } : {}
+  }
+
   /** Passages d'un segment, triés par numéro de passage. */
   function segmentPassages(segment: number): MultiridePassage[] {
     return passages.value
@@ -295,12 +303,18 @@ export const useMultirideStore = defineStore('multiride', () => {
    * produits ne sont plus les mêmes, les marques qui les visaient n'ont plus
    * d'objet.
    */
-  async function runDetection(traceId: string, params: MultirideParams): Promise<void> {
+  async function runDetection(
+    traceId: string,
+    params: MultirideParams,
+    source: TraceVariant = 'main',
+  ): Promise<void> {
+    variant.value = source
     loading.value = true
     try {
       const result = await invoke<MultirideDetectionResult>('multiride_detect', {
         traceId,
         params,
+        ...variantArgs(),
       })
       currentTraceId.value = traceId
       archive.value = result.archive
@@ -317,10 +331,17 @@ export const useMultirideStore = defineStore('multiride', () => {
    * @returns `false` si aucun fichier exploitable n'existe — l'appelant
    * relance alors la détection, qui reste la source de vérité.
    */
-  async function restore(traceId: string): Promise<boolean> {
+  async function restore(
+    traceId: string,
+    source: TraceVariant = 'main',
+  ): Promise<boolean> {
+    variant.value = source
     loading.value = true
     try {
-      const loaded = await invoke<MultirideArchive | null>('multiride_load', { traceId })
+      const loaded = await invoke<MultirideArchive | null>('multiride_load', {
+        traceId,
+        ...variantArgs(),
+      })
       if (!loaded) return false
 
       currentTraceId.value = traceId
@@ -361,6 +382,7 @@ export const useMultirideStore = defineStore('multiride', () => {
       passage,
       startPoint,
       endPoint,
+      ...variantArgs(),
     })
   }
 
@@ -378,6 +400,7 @@ export const useMultirideStore = defineStore('multiride', () => {
       traceId: currentTraceId.value,
       archive: archive.value,
       segment,
+      ...variantArgs(),
     })
     // La sélection suit la fusion : le segment absorbant porte le rang du
     // précédent.
@@ -391,6 +414,7 @@ export const useMultirideStore = defineStore('multiride', () => {
       traceId: currentTraceId.value,
       archive: archive.value,
       segment,
+      ...variantArgs(),
     })
   }
 
@@ -407,6 +431,7 @@ export const useMultirideStore = defineStore('multiride', () => {
       traceId: currentTraceId.value,
       archive: archive.value,
       segment,
+      ...variantArgs(),
     })
   }
 
@@ -433,6 +458,7 @@ export const useMultirideStore = defineStore('multiride', () => {
       traceId: currentTraceId.value,
       archive: archive.value,
       segment,
+      ...variantArgs(),
     })
   }
 
@@ -449,6 +475,7 @@ export const useMultirideStore = defineStore('multiride', () => {
     archive.value = await invoke<MultirideArchive>('multiride_validate', {
       traceId: currentTraceId.value,
       archive: archive.value,
+      ...variantArgs(),
     })
   }
 
@@ -459,11 +486,13 @@ export const useMultirideStore = defineStore('multiride', () => {
     selectedSegment.value = null
     analysisDurationMs.value = 0
     loading.value = false
+    variant.value = 'main'
   }
 
   return {
     // State
     currentTraceId,
+    variant,
     archive,
     selectedSegment,
     analysisDurationMs,

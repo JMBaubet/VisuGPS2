@@ -3,12 +3,15 @@
     <v-layout>
       <MultirideToolbar
         :trace-name="traceName"
+        :variant="variant"
+        :alternative-published="alternativePublished"
         :status="multirideStore.status"
         :loading="multirideStore.loading"
         :validated-at="archive?.updatedAt ?? null"
         :adjustments-locked="multirideStore.hasAdjustments"
         @back="onBackClicked"
         @open-settings="appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen"
+        @update:variant="onVariantChange"
       />
 
       <MultirideSegmentsPanel
@@ -113,7 +116,11 @@ import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from '../stores/app'
 import { useMultirideStore, type MultirideParams } from '../stores/multiride'
 import { useSettingsStore } from '../stores/settings'
-import { useTracesStore, type TracePoint } from '../stores/traces'
+import {
+  useTracesStore,
+  type TracePoint,
+  type TraceVariant,
+} from '../stores/traces'
 import type { AltimetrieFile } from '../stores/altimetrie'
 import { useUiStore } from '../stores/ui'
 import MultirideToolbar from '../components/Multiride/MultirideToolbar.vue'
@@ -164,9 +171,23 @@ const altitudeDistanceM = ref(0)
 const appliedParamsKey = ref<string | null>(null)
 
 const traceId = computed(() => (route.query.traceId as string | null) ?? null)
-const traceName = computed(
-  () => tracesStore.traces.find((t) => t.id === traceId.value)?.name ?? 'Trace',
+/** Source analysée : portée par la query `?variant=alternative`. */
+const variant = computed<TraceVariant>(() =>
+  route.query.variant === 'alternative' ? 'alternative' : 'main',
 )
+const trace = computed(
+  () => tracesStore.traces.find((t) => t.id === traceId.value) ?? null,
+)
+/** Une trace alternative publiée existe : le sélecteur de source est proposé. */
+const alternativePublished = computed(
+  () => !!trace.value?.alternative?.published_at,
+)
+const traceName = computed(() => {
+  const base = trace.value?.name ?? 'Trace'
+  return variant.value === 'alternative' ? `${base} · alternative` : base
+})
+/** Source chargée : évite de recharger sur un changement de query sans effet. */
+const loadedVariant = ref<TraceVariant | null>(null)
 
 /** L'état de la détection courante (`null` avant la première restitution). */
 const archive = computed(() => multirideStore.archive)
@@ -209,7 +230,10 @@ function paramsKeyOf(params: MultirideParams | null | undefined): string | null 
 /** Charge les points de la trace — support du tracé et du découpage des emprunts. */
 async function loadTracePoints(): Promise<void> {
   if (!traceId.value) return
-  tracePoints.value = await tracesStore.getTracePoints(traceId.value)
+  tracePoints.value = await tracesStore.getTracePoints(
+    traceId.value,
+    variant.value,
+  )
   await loadAltitudeProfile()
 }
 
@@ -225,6 +249,7 @@ async function loadAltitudeProfile(): Promise<void> {
   try {
     const file = await invoke<AltimetrieFile | null>('altimetrie_load', {
       traceId: traceId.value,
+      ...(variant.value === 'alternative' ? { variant: 'alternative' } : {}),
     })
     if (file && file.profile.length >= 2) {
       altitudeProfile.value = file.profile.map(point => ({
@@ -254,7 +279,11 @@ async function loadAltitudeProfile(): Promise<void> {
  */
 async function runDetection(): Promise<void> {
   if (!traceId.value) return
-  await multirideStore.runDetection(traceId.value, buildParams())
+  await multirideStore.runDetection(
+    traceId.value,
+    buildParams(),
+    variant.value,
+  )
   appliedParamsKey.value = paramsKeyOf(multirideStore.archive?.params)
   await loadTracePoints()
 }
@@ -285,7 +314,11 @@ async function onValidateClicked(): Promise<void> {
   try {
     await multirideStore.validate()
     await tracesStore.loadTraces()
-    ui.showSuccess('Passages multiples validés.')
+    ui.showSuccess(
+      variant.value === 'alternative'
+        ? 'Passages multiples de la trace alternative validés.'
+        : 'Passages multiples validés.',
+    )
     // Le garde-fou de sortie ne s'y oppose plus : la barrière est levée.
     await router.push({ name: 'accueil' })
   } catch (error) {
@@ -443,20 +476,33 @@ function closePanel(): void {
   multirideStore.selectSegment(null)
 }
 
-onMounted(async () => {
-  // Garde-fou : sans trace en query, la vue n'a rien à analyser.
-  if (!traceId.value) {
-    ui.showError('Aucune trace à analyser.')
-    router.replace({ name: 'accueil' })
-    return
-  }
-
+/**
+ * Charge la détection de la source courante : restitution du fichier, ou
+ * détection si absent/inexploitable. Appelée au montage puis à chaque bascule.
+ */
+async function loadSession(): Promise<void> {
+  if (!traceId.value) return
   try {
-    await settingsStore.loadSettings()
     await tracesStore.loadTraces()
+    const current = trace.value
+    if (!current) {
+      ui.showError('Trace introuvable.')
+      router.replace({ name: 'accueil' })
+      return
+    }
+    if (variant.value === 'alternative' && !alternativePublished.value) {
+      ui.showWarning('Aucune trace alternative publiée pour ce circuit.')
+      await switchVariant('main')
+      return
+    }
+
+    stopBoundsEdit()
+    dialogSaveOpen.value = false
+    appliedParamsKey.value = null
+
     // La détection déjà écrite fait foi — ajustements compris ; elle n'est
     // rejouée que si le fichier est absent ou inexploitable.
-    const restored = await multirideStore.restore(traceId.value)
+    const restored = await multirideStore.restore(traceId.value, variant.value)
     if (!restored) {
       await runDetection()
     } else {
@@ -467,6 +513,7 @@ onMounted(async () => {
       appliedParamsKey.value = paramsKeyOf(multirideStore.archive?.params)
       await loadTracePoints()
     }
+    loadedVariant.value = variant.value
     // Détection restituée déjà entièrement examinée : la validation est
     // proposée dès l'ouverture, comme la sauvegarde d'un audit terminé.
     if (
@@ -483,6 +530,55 @@ onMounted(async () => {
     ui.showError(msg)
     router.replace({ name: 'accueil' })
   }
+}
+
+/** Écrit la source choisie dans la query : le watcher recharge la session. */
+async function switchVariant(next: TraceVariant): Promise<void> {
+  if (next === variant.value) return
+  const query = { ...route.query }
+  if (next === 'alternative') query.variant = 'alternative'
+  else delete query.variant
+  await router.replace({ query })
+}
+
+/** Sélecteur de la toolbar : refuse une bascule pendant une détection. */
+function onVariantChange(next: TraceVariant): void {
+  if (next === variant.value) return
+  if (multirideStore.loading) {
+    ui.showWarning(
+      'Détection en cours : attendez la fin avant de changer de source.',
+    )
+    return
+  }
+  if (next === 'alternative' && !alternativePublished.value) {
+    ui.showWarning('Aucune trace alternative publiée pour ce circuit.')
+    return
+  }
+  // L'état de la source quittée est déjà persisté : la bascule n'exige pas de
+  // confirmation. La sélection et l'édition en cours sont abandonnées.
+  multirideStore.reset()
+  void switchVariant(next)
+}
+
+onMounted(async () => {
+  // Garde-fou : sans trace en query, la vue n'a rien à analyser.
+  if (!traceId.value) {
+    ui.showError('Aucune trace à analyser.')
+    router.replace({ name: 'accueil' })
+    return
+  }
+
+  await settingsStore.loadSettings()
+  await tracesStore.loadTraces()
+  await loadSession()
+})
+
+// Le changement de query (sélecteur, histoire) recharge la session quand elle
+// est déjà chargée. Le montage initial passe par `loadSession` directement.
+watch(variant, next => {
+  if (next === loadedVariant.value) return
+  if (!traceId.value) return
+  void loadSession()
 })
 
 onBeforeRouteLeave(() => {
