@@ -561,6 +561,7 @@ fn climb(id: u32, start_km: f64, end_km: f64) -> AltimetrieClimb {
         is_separated: false,
         group_id: None,
         merged_parts: None,
+        origin_key: None,
     }
 }
 

@@ -25,6 +25,7 @@
 
 use std::collections::BTreeSet;
 
+use super::identity;
 use super::types::{
     AltimetrieCategoryDef, AltimetrieClimb, AltimetrieClimbEdit, AltimetrieFile,
     AltimetrieLegend, AltimetrieMergedPart, AltimetrieMergedPartEdit, AltimetrieParams,
@@ -151,11 +152,15 @@ pub fn detect(
 ) -> Result<AltimetrieFile, String> {
     let prepared = prepare(points, params)?;
     let auto_climbs = compute_auto(&prepared, params);
-    let edits: Vec<AltimetrieClimbEdit> = auto_climbs
+    let mut edits: Vec<AltimetrieClimbEdit> = auto_climbs
         .iter()
         .enumerate()
         .map(|(index, climb)| auto_to_edit(climb, index as u32 + 1))
         .collect();
+    // Clés d'origine : calculées ici, sur les bornes détectées.
+    for edit in &mut edits {
+        fill_edit_keys(edit, &prepared.points, &prepared.dist_raw);
+    }
     build_file_from_prepared(&prepared, params, trace_id, source, updated_at, &edits)
 }
 
@@ -203,6 +208,7 @@ fn build_file_from_prepared(
         segments: rebuilt.segments,
         climbs: rebuilt.climbs,
         legend: build_legend(params),
+        deleted_origin_keys: Vec::new(),
     })
 }
 
@@ -1121,6 +1127,32 @@ fn compute_auto(prepared: &PreparedTrace, params: &AltimetrieParams) -> Vec<Auto
     auto_climbs
 }
 
+/// Complète les clés d'origine absentes d'une édition.
+///
+/// Une clé déjà présente n'est **jamais** recalculée : elle décrit l'origine,
+/// pas la géométrie courante. Une fusion dont toutes les parties ont une clé
+/// reçoit une clé composite ; une création manuelle reçoit la clé de son
+/// enveloppe au moment de sa première sauvegarde.
+fn fill_edit_keys(edit: &mut AltimetrieClimbEdit, points: &[RawPoint], distances: &[f64]) {
+    if let Some(parts) = &mut edit.merged_parts {
+        for part in parts {
+            if part.origin_key.is_none() {
+                part.origin_key =
+                    identity::climb_key(points, distances, part.start_km, part.end_km);
+            }
+        }
+    }
+    if edit.origin_key.is_none() {
+        let merged = if edit.is_merged {
+            identity::merged_key(edit.merged_parts.as_deref().unwrap_or(&[]))
+        } else {
+            None
+        };
+        edit.origin_key = merged
+            .or_else(|| identity::climb_key(points, distances, edit.start_km, edit.end_km));
+    }
+}
+
 fn auto_to_edit(climb: &AutoClimb, id: u32) -> AltimetrieClimbEdit {
     let parts = climb.merged_parts.as_ref().map(|parts| {
         parts
@@ -1128,6 +1160,7 @@ fn auto_to_edit(climb: &AutoClimb, id: u32) -> AltimetrieClimbEdit {
             .map(|part| AltimetrieMergedPartEdit {
                 start_km: part.start_km,
                 end_km: part.end_km,
+                origin_key: None,
             })
             .collect::<Vec<_>>()
     });
@@ -1144,6 +1177,7 @@ fn auto_to_edit(climb: &AutoClimb, id: u32) -> AltimetrieClimbEdit {
         fallback: climb.fallback,
         // Une détection neuve produit des montées **à examiner**.
         valide: false,
+        origin_key: None,
     }
 }
 
@@ -1175,6 +1209,10 @@ fn rebuild(
             climb.end_km = climb.start_km + 0.1;
         }
         previous_end_km = climb.end_km;
+    }
+
+    for climb in &mut sorted {
+        fill_edit_keys(climb, &prepared.points, &prepared.dist_raw);
     }
 
     let mut resolved: Vec<(AltimetrieClimbEdit, usize, usize)> = Vec::new();
@@ -1239,7 +1277,7 @@ fn rebuild(
             .merged_parts
             .as_ref()
             .map(|parts| {
-                let mut bounds: Vec<(f64, f64, usize, usize)> = parts
+                let mut bounds: Vec<(f64, f64, usize, usize, Option<String>)> = parts
                     .iter()
                     .map(|part| {
                         let start_km = part.start_km.max(climb.start_km);
@@ -1247,9 +1285,9 @@ fn rebuild(
                         let part_start =
                             find_idx_at_dist(&prepared.dist, start_km * 1000.0);
                         let part_end = find_idx_at_dist(&prepared.dist, end_km * 1000.0);
-                        (start_km, end_km, part_start, part_end)
+                        (start_km, end_km, part_start, part_end, part.origin_key.clone())
                     })
-                    .filter(|&(start_km, end_km, part_start, part_end)| {
+                    .filter(|&(start_km, end_km, part_start, part_end, _)| {
                         end_km > start_km && part_start < part_end
                     })
                     .collect();
@@ -1271,7 +1309,7 @@ fn rebuild(
                 bounds
                     .into_iter()
                     .enumerate()
-                    .map(|(index, (start_km, end_km, part_start, part_end))| {
+                    .map(|(index, (start_km, end_km, part_start, part_end, origin_key))| {
                         // Même règle que l'enveloppe : bornes demandées,
                         // métriques sur les échantillons encadrants.
                         let part_length = ((end_km - start_km) * 1000.0).max(0.0);
@@ -1297,6 +1335,7 @@ fn rebuild(
                             avg_slope_pct: round_to(part_avg, 2),
                             alt_start_m: round_to(display_ele[part_start], 1),
                             alt_end_m: round_to(display_ele[part_end], 1),
+                            origin_key,
                         }
                     })
                     .collect()
@@ -1340,6 +1379,7 @@ fn rebuild(
             is_separated,
             group_id,
             merged_parts,
+            origin_key: climb.origin_key.clone(),
         });
     }
 

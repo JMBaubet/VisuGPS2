@@ -69,6 +69,8 @@ export interface AltimetrieMergedPart {
   avgSlopePct: number
   altStartM: number
   altEndM: number
+  /** Clé d'origine de la sous-montée, restaurée par une séparation. */
+  originKey?: string | null
 }
 
 /** Montée détectée ou créée manuellement. */
@@ -91,6 +93,8 @@ export interface AltimetrieClimb {
   isSeparated: boolean
   groupId?: number | null
   mergedParts?: AltimetrieMergedPart[] | null
+  /** Clé d'origine : identifie la montée équivalente dans l'autre trace. */
+  originKey?: string | null
 }
 
 /** Définition d'une catégorie de pente dans la légende. */
@@ -121,12 +125,15 @@ export interface AltimetrieFile {
   segments: AltimetrieSegment[]
   climbs: AltimetrieClimb[]
   legend: AltimetrieLegend
+  /** Clés d'origine des montées supprimées (tombstones). */
+  deletedOriginKeys?: string[]
 }
 
 /** Sous-montée éditable. */
 export interface AltimetrieMergedPartEdit {
   startKm: number
   endKm: number
+  originKey?: string | null
 }
 
 /** Forme éditable d'une montée, miroir de `AltimetrieClimbEdit` côté Rust. */
@@ -141,6 +148,8 @@ export interface AltimetrieClimbEdit {
   fallback: boolean
   /** Le marqueur d'examen, recopié tel quel par la reconstruction côté Rust. */
   valide: boolean
+  /** Clé d'origine, recopiée telle quelle ; absente pour une création manuelle. */
+  originKey?: string | null
 }
 
 /** Bornes d'une montée en cours de glissement, avant validation backend. */
@@ -540,6 +549,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       fallback: false,
       // Une séparation crée des éléments neufs : à examiner.
       valide: false,
+      originKey: part.originKey ?? null,
     }))
 
     const edits = current.climbs
@@ -584,6 +594,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       mergedParts: members.map(member => ({
         startKm: member.startKm,
         endKm: member.endKm,
+        originKey: member.originKey ?? null,
       })),
       fallback: false,
       // Une fusion crée un élément neuf : à examiner.
@@ -619,6 +630,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
       mergedParts: null,
       fallback: false,
       valide: false,
+      originKey: null,
     }
 
     const edits = current.climbs.map(climbToEdit)

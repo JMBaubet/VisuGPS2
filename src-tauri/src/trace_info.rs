@@ -489,6 +489,7 @@ mod tests {
             is_merged,
             is_separated,
             group_id: if is_separated { Some(1) } else { None },
+            origin_key: None,
             merged_parts: if is_merged {
                 Some(vec![AltimetrieMergedPart {
                     part_index: 0,
@@ -500,6 +501,7 @@ mod tests {
                     avg_slope_pct: 5.0,
                     alt_start_m: 100.0,
                     alt_end_m: 150.0,
+                    origin_key: None,
                 }])
             } else {
                 None

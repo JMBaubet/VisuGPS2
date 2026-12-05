@@ -418,8 +418,10 @@ export function climbToEdit(climb: AltimetrieClimb): AltimetrieClimbEdit {
       climb.mergedParts?.map(part => ({
         startKm: part.startKm,
         endKm: part.endKm,
+        originKey: part.originKey ?? null,
       })) ?? null,
     fallback: climb.fallback,
     valide: climb.valide,
+    originKey: climb.originKey ?? null,
   }
 }

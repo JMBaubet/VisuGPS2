@@ -51,6 +51,7 @@ fn manual_climb(id: u32, start_km: f64, end_km: f64) -> AltimetrieClimbEdit {
         merged_parts: None,
         fallback: false,
         valide: false,
+        origin_key: None,
     }
 }
 
@@ -329,6 +330,7 @@ fn separated_group_and_merged_edits_are_projected() {
         merged_parts: None,
         fallback: false,
         valide: false,
+        origin_key: None,
     };
     let member_b = AltimetrieClimbEdit {
         id: 102,
@@ -340,6 +342,7 @@ fn separated_group_and_merged_edits_are_projected() {
         merged_parts: None,
         fallback: false,
         valide: false,
+        origin_key: None,
     };
 
     let separated = rebuild_impl(
@@ -373,14 +376,17 @@ fn separated_group_and_merged_edits_are_projected() {
             AltimetrieMergedPartEdit {
                 start_km: total_km * 0.1,
                 end_km: total_km * 0.2,
+                origin_key: None,
             },
             AltimetrieMergedPartEdit {
                 start_km: total_km * 0.3,
                 end_km: total_km * 0.4,
+                origin_key: None,
             },
         ]),
         fallback: false,
         valide: false,
+        origin_key: None,
     };
 
     let merged = rebuild_impl(
@@ -785,6 +791,72 @@ fn variant_generation_replaces_a_stale_alternative_file() {
 
     let loaded = file::load_file(&path, trace_id).expect("fichier régénéré");
     assert!(!loaded.profile.is_empty(), "profil présent");
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn saving_a_deleted_climb_records_a_tombstone() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-tombstone";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let (source, points) = ("poggio.gpx", read_raw_points(&gpx_path).expect("points"));
+    let distances = crate::gpx_altimetrie::identity::raw_distances(&points);
+    let total_km = distances[distances.len() - 1] / 1_000.0;
+    let params = AltimetrieParams::default();
+
+    let first = manual_climb(1, total_km * 0.1, total_km * 0.2);
+    let second = manual_climb(2, total_km * 0.3, total_km * 0.4);
+    rebuild_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        source,
+        &params,
+        "2026-10-19T12:00:00Z",
+        &[first, second],
+        true,
+    )
+    .expect("première sauvegarde");
+
+    let path = file::file_path(&mode_dir, trace_id);
+    let stored = file::load_file(&path, trace_id).expect("fichier relu");
+    assert_eq!(stored.climbs.len(), 2);
+    let kept = stored.climbs[0].clone();
+    let removed_key = stored.climbs[1]
+        .origin_key
+        .clone()
+        .expect("clé de la montée supprimée");
+
+    rebuild_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        source,
+        &params,
+        "2026-10-19T13:00:00Z",
+        &[AltimetrieClimbEdit {
+            id: kept.id,
+            start_km: kept.start_km,
+            end_km: kept.end_km,
+            is_merged: false,
+            is_separated: false,
+            group_id: None,
+            merged_parts: None,
+            fallback: false,
+            valide: false,
+            origin_key: kept.origin_key.clone(),
+        }],
+        true,
+    )
+    .expect("seconde sauvegarde");
+
+    let saved = file::load_file(&path, trace_id).expect("fichier après suppression");
+    assert_eq!(
+        saved.deleted_origin_keys,
+        vec![removed_key],
+        "la montée supprimée est tombstonée"
+    );
 
     cleanup(&mode_dir);
 }

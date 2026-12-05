@@ -72,6 +72,7 @@ pub fn sample_file(trace_id: &str) -> AltimetrieFile {
         climbs: vec![
             AltimetrieClimb {
                 id: 1,
+                origin_key: None,
                 index: 0,
                 start_km: 0.05,
                 end_km: 0.1,
@@ -98,6 +99,7 @@ pub fn sample_file(trace_id: &str) -> AltimetrieFile {
                         avg_slope_pct: 6.0,
                         alt_start_m: 1_010.0,
                         alt_end_m: 1_016.0,
+                        origin_key: None,
                     },
                     AltimetrieMergedPart {
                         part_index: 1,
@@ -109,12 +111,14 @@ pub fn sample_file(trace_id: &str) -> AltimetrieFile {
                         avg_slope_pct: 4.0,
                         alt_start_m: 1_016.0,
                         alt_end_m: 1_020.0,
+                        origin_key: None,
                     },
                 ]),
             },
             AltimetrieClimb {
                 id: 2,
                 index: 1,
+                origin_key: None,
                 start_km: 0.2,
                 end_km: 0.25,
                 start_progress: 0.04,
@@ -132,6 +136,7 @@ pub fn sample_file(trace_id: &str) -> AltimetrieFile {
                 merged_parts: None,
             },
         ],
+        deleted_origin_keys: Vec::new(),
         legend: AltimetrieLegend {
             note: "Bornes hautes exclusives.".to_string(),
             fenetre_calcul: 100.0,

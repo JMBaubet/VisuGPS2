@@ -11,6 +11,7 @@
 
 pub mod commands;
 pub mod file;
+pub(crate) mod identity;
 pub mod params;
 pub mod pipeline;
 pub mod types;

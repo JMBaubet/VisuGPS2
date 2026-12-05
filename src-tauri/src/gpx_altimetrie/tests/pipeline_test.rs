@@ -66,11 +66,13 @@ fn edit_of(climb: &AltimetrieClimb) -> AltimetrieClimbEdit {
                 .map(|part| AltimetrieMergedPartEdit {
                     start_km: part.start_km,
                     end_km: part.end_km,
+                    origin_key: part.origin_key.clone(),
                 })
                 .collect()
         }),
         fallback: climb.fallback,
         valide: climb.valide,
+        origin_key: climb.origin_key.clone(),
     }
 }
 
@@ -376,6 +378,7 @@ fn split_then_merge_gives_back_the_same_envelope() {
             merged_parts: None,
             fallback: false,
             valide: false,
+            origin_key: part.origin_key.clone(),
         });
         next_id += 1;
     }
@@ -416,11 +419,13 @@ fn split_then_merge_gives_back_the_same_envelope() {
                 .map(|member| AltimetrieMergedPartEdit {
                     start_km: member.start_km,
                     end_km: member.end_km,
+                    origin_key: member.origin_key.clone(),
                 })
                 .collect(),
         ),
         fallback: false,
         valide: false,
+        origin_key: None,
     });
     let remerged = build_file(
         &points,
@@ -612,6 +617,124 @@ fn poggio_fixture_produces_a_coherent_file() {
             pair[1]
         );
     }
+}
+
+#[test]
+fn detection_assigns_origin_keys_and_edits_preserve_them() {
+    let points = track(5_000.0, 10.0, single_climb_elevation);
+    let detected = detect_default(&points);
+    assert!(!detected.climbs.is_empty(), "une montée attendue");
+    for climb in &detected.climbs {
+        let key = climb.origin_key.as_deref().expect("clé d'origine");
+        assert!(key.starts_with("cl:"), "clé inattendue : {key}");
+    }
+
+    let original = detected.climbs[0].clone();
+    let mut edit = edit_of(&original);
+    let length = edit.end_km - edit.start_km;
+    edit.end_km -= length * 0.5;
+    let rebuilt = build_file(
+        &points,
+        &AltimetrieParams::default(),
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &[edit],
+    )
+    .expect("reconstruction");
+    assert_eq!(
+        rebuilt.climbs[0].origin_key, original.origin_key,
+        "une édition de borne ne change pas la clé d'origine"
+    );
+}
+
+#[test]
+fn a_merged_climb_has_a_composite_key_and_split_restores_part_keys() {
+    let points = track(6_000.0, 10.0, two_close_climbs_elevation);
+    let params = AltimetrieParams {
+        ecart_fusion: 2_000.0,
+        ..AltimetrieParams::default()
+    };
+    let detected = detect_with(&points, &params);
+    let merged = detected
+        .climbs
+        .iter()
+        .find(|climb| climb.is_merged)
+        .expect("une montée fusionnée");
+    let parts = merged.merged_parts.as_ref().expect("sous-montées");
+    let mut part_keys: Vec<String> = parts
+        .iter()
+        .map(|part| part.origin_key.clone().expect("clé de partie"))
+        .collect();
+    part_keys.sort();
+    let expected = format!("clm:[{}]", part_keys.join("|"));
+    assert_eq!(merged.origin_key.as_deref(), Some(expected.as_str()));
+
+    // Séparation : chaque membre reprend la clé de sa partie.
+    let mut members = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        members.push(AltimetrieClimbEdit {
+            id: 100 + index as u32,
+            start_km: part.start_km,
+            end_km: part.end_km,
+            is_merged: false,
+            is_separated: true,
+            group_id: Some(500),
+            merged_parts: None,
+            fallback: false,
+            valide: false,
+            origin_key: part.origin_key.clone(),
+        });
+    }
+    let separated = build_file(
+        &points,
+        &params,
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &members,
+    )
+    .expect("séparation");
+    let mut separated_keys: Vec<String> = separated
+        .climbs
+        .iter()
+        .map(|climb| climb.origin_key.clone().expect("clé du membre"))
+        .collect();
+    separated_keys.sort();
+    assert_eq!(separated_keys, part_keys);
+
+    // Refusion : la clé composite d'origine est reconstituée.
+    let merged_edit = AltimetrieClimbEdit {
+        id: 200,
+        start_km: merged.start_km,
+        end_km: merged.end_km,
+        is_merged: true,
+        is_separated: false,
+        group_id: None,
+        merged_parts: Some(
+            parts
+                .iter()
+                .map(|part| AltimetrieMergedPartEdit {
+                    start_km: part.start_km,
+                    end_km: part.end_km,
+                    origin_key: part.origin_key.clone(),
+                })
+                .collect(),
+        ),
+        fallback: false,
+        valide: false,
+        origin_key: None,
+    };
+    let remerged = build_file(
+        &points,
+        &params,
+        "trace-test",
+        "trace.gpx",
+        "2026-10-19T12:00:00Z",
+        &[merged_edit],
+    )
+    .expect("refusion");
+    assert_eq!(remerged.climbs[0].origin_key, merged.origin_key);
 }
 
 #[test]

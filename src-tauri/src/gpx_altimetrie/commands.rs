@@ -25,6 +25,7 @@ use crate::import_gpx::{
 };
 
 use super::file;
+use super::identity;
 use super::params::read_altimetrie_params;
 use super::pipeline::{self, RawPoint};
 use super::types::{AltimetrieClimbEdit, AltimetrieFile, AltimetrieParams, AltimetrieProfilePoint};
@@ -390,9 +391,14 @@ pub fn detect_impl_variant(
     variant: Option<&str>,
 ) -> Result<AltimetrieFile, String> {
     validate_variant(variant)?;
+    let path = file::file_path_variant(mode_dir, trace_id, variant);
+    // Les tombstones survivent à une redétection : une montée supprimée puis
+    // non redétectée reste supprimée aux yeux de l'alternative.
+    let existing = file::load_file(&path, trace_id);
     let points = read_raw_points(gpx_path)?;
-    let file = pipeline::detect(&points, params, trace_id, source, updated_at)?;
-    file::save_file(&file::file_path_variant(mode_dir, trace_id, variant), &file)?;
+    let mut file = pipeline::detect(&points, params, trace_id, source, updated_at)?;
+    identity::carry_tombstones(existing.as_ref(), &mut file);
+    file::save_file(&path, &file)?;
     let dplus = positive_gain(&file.profile);
     clear_validated_variant(mode_dir, trace_id, variant, file.climbs.len(), dplus);
     // Trace exploitable : paramètres effectifs et résultat, pour expliquer un
@@ -448,10 +454,20 @@ pub fn rebuild_impl_variant(
     variant: Option<&str>,
 ) -> Result<AltimetrieFile, String> {
     validate_variant(variant)?;
+    let path = file::file_path_variant(mode_dir, trace_id, variant);
     let points = read_raw_points(gpx_path)?;
-    let file = pipeline::build_file(&points, params, trace_id, source, updated_at, climbs)?;
+    let mut existing = file::load_file(&path, trace_id);
+    // Migration des fichiers antérieurs : les clés manquantes sont calculées
+    // avant toute comparaison, sans jamais recalculer les clés existantes.
+    if let Some(file) = &mut existing {
+        identity::backfill_file(file, &points);
+    }
+    let mut file = pipeline::build_file(&points, params, trace_id, source, updated_at, climbs)?;
+    if let Some(existing) = &existing {
+        identity::reconcile_tombstones(existing, &mut file);
+    }
     if persist {
-        file::save_file(&file::file_path_variant(mode_dir, trace_id, variant), &file)?;
+        file::save_file(&path, &file)?;
     }
     Ok(file)
 }
@@ -547,6 +563,11 @@ pub fn generate_status_variant(
     if validate_variant(variant).is_err() {
         return false;
     }
+    // Les tombstones de l'analyse remplacée sont conservés.
+    let existing = file::load_file(
+        &file::file_path_variant(mode_dir, trace_id, variant),
+        trace_id,
+    );
     file::remove_file_variant(mode_dir, trace_id, variant);
     // L'ancienne analyse n'existe plus : le registre ne doit ni annoncer une
     // validation ni afficher un D+ lissé périmé si la régénération échoue.
@@ -565,7 +586,19 @@ pub fn generate_status_variant(
     }));
 
     match outcome {
-        Ok(Ok(file)) => {
+        Ok(Ok(mut file)) => {
+            // La détection a été jouée après suppression du fichier : les
+            // tombstones de l'analyse précédente sont réappliqués puis écrits.
+            identity::carry_tombstones(existing.as_ref(), &mut file);
+            if !file.deleted_origin_keys.is_empty() {
+                let path = file::file_path_variant(mode_dir, trace_id, variant);
+                if let Err(error) = file::save_file(&path, &file) {
+                    eprintln!(
+                        "[altimetrie] tombstones non persistés pour {} : {}",
+                        trace_id, error
+                    );
+                }
+            }
             println!(
                 "[altimetrie] génération trace={} points={} montées={} segments={}",
                 trace_id,
@@ -607,10 +640,26 @@ pub async fn altimetrie_load(
     let mode_dir = get_mode_dir(&app)?;
     let variant = variant.as_deref();
     validate_variant(variant)?;
-    Ok(file::load_file(
-        &file::file_path_variant(&mode_dir, &trace_id, variant),
-        &trace_id,
-    ))
+    let path = file::file_path_variant(&mode_dir, &trace_id, variant);
+    let Some(mut file) = file::load_file(&path, &trace_id) else {
+        return Ok(None);
+    };
+    // Migration : un fichier antérieur n'a pas de clés d'origine. Elles sont
+    // calculées depuis le GPX et persistées, pour ne pas perdre l'origine
+    // lorsqu'une édition ultérieure déplace une borne.
+    if let Ok((_, gpx_path)) = resolve_trace(&mode_dir, &trace_id, variant) {
+        if let Ok(points) = read_raw_points(&gpx_path) {
+            if identity::backfill_file(&mut file, &points) {
+                if let Err(error) = file::save_file(&path, &file) {
+                    eprintln!(
+                        "[altimetrie] clés d'origine non persistées pour {} : {}",
+                        trace_id, error
+                    );
+                }
+            }
+        }
+    }
+    Ok(Some(file))
 }
 
 /// Détecte l'altimétrie avec les paramètres fournis et écrit le fichier.

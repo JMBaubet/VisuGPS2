@@ -101,6 +101,14 @@ pub struct AltimetrieFile {
     /// Montées, triées par `startKm` croissant.
     pub climbs: Vec<AltimetrieClimb>,
     pub legend: AltimetrieLegend,
+    /// Clés d'origine des montées **supprimées** par l'utilisateur.
+    ///
+    /// Tombstones : la suppression est une décision d'analyse, pas une
+    /// modification du GPX. Les conserver permet à l'alternative de retirer les
+    /// éléments correspondants même si elle est créée après la suppression. Une
+    /// clé réapparue (montée recréée ou redétectée) est retirée de la liste.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_origin_keys: Vec<String>,
 }
 
 /// Contexte de la trace dans le fichier.
@@ -187,6 +195,14 @@ pub struct AltimetrieClimb {
     pub group_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_parts: Option<Vec<AltimetrieMergedPart>>,
+    /// Clé d'origine de la montée (`cl:…` ou composite `clm:[…]`).
+    ///
+    /// Calculée à la détection sur les extrémités d'origine et **conservée** par
+    /// toutes les éditions : elle permet de reconnaître la montée équivalente
+    /// dans la trace alternative. Absente des fichiers antérieurs (backfill à
+    /// la lecture).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_key: Option<String>,
 }
 
 /// Sous-montée d'une montée fusionnée non séparée.
@@ -202,6 +218,10 @@ pub struct AltimetrieMergedPart {
     pub avg_slope_pct: f64,
     pub alt_start_m: f64,
     pub alt_end_m: f64,
+    /// Clé d'origine de la sous-montée : une séparation la restaure comme clé de
+    /// la montée membre, et une refusion recompose la clé composite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_key: Option<String>,
 }
 
 /// Légende des catégories de pente. Les bornes hautes sont exclusives ; `None`
@@ -250,6 +270,11 @@ pub struct AltimetrieClimbEdit {
     /// ce qui le fait survivre à un enregistrement.
     #[serde(default)]
     pub valide: bool,
+    /// Clé d'origine, recopiée telle quelle par la reconstruction. Absente pour
+    /// une création manuelle ou un fichier antérieur : le backend la calcule
+    /// une fois à la première sauvegarde.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -257,4 +282,7 @@ pub struct AltimetrieClimbEdit {
 pub struct AltimetrieMergedPartEdit {
     pub start_km: f64,
     pub end_km: f64,
+    /// Clé d'origine de la sous-montée, conservée pour la séparation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_key: Option<String>,
 }
