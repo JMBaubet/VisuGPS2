@@ -38,8 +38,9 @@ use super::download;
 use super::elevation::{self, TraceAxis};
 use super::file;
 use super::geometry;
+use super::identity;
 use super::hermes::{
-    build_detection_request, commit_hermes_detection, commit_hermes_detection_variant,
+    build_detection_request, commit_hermes_detection_variant_with_points,
 };
 use super::params::read_config;
 use super::pbf;
@@ -482,9 +483,10 @@ async fn detect_core(
     }
 
     let ways = pbf::merge_ways(all_ways);
-    let tunnels = pipeline::match_tunnels(points, &ways, params);
+    let mut tunnels = pipeline::match_tunnels(points, &ways, params);
+    identity::assign_keys(&mut tunnels, points);
     let now = iso_now();
-    let file = pipeline::build_file(
+    let mut file = pipeline::build_file(
         trace_id,
         params,
         pbf_refs,
@@ -492,6 +494,8 @@ async fn detect_core(
         Some(now.clone()),
         &now,
     );
+    let existing = load_tunnel_file(mode_dir, trace_id, None);
+    identity::carry_tombstones(existing.as_ref(), &mut file);
 
     // Garde de hash : les téléchargements ont pu durer, un audit a pu réécrire
     // le GPX entre-temps. Le fichier décrirait alors l'ancienne géométrie.
@@ -540,7 +544,26 @@ pub async fn tunnels_load(
     let mode_dir = get_mode_dir(&app)?;
     let variant = variant.as_deref();
     validate_variant(variant)?;
-    Ok(load_tunnel_file(&mode_dir, &trace_id, variant))
+    let path = file::file_path_variant(&mode_dir, &trace_id, variant);
+    let Some(mut file) = load_tunnel_file(&mode_dir, &trace_id, variant) else {
+        return Ok(None);
+    };
+    // Migration : un fichier antérieur n'a pas de clés d'origine. Elles sont
+    // calculées depuis le GPX et persistées, pour ne pas perdre l'origine
+    // lorsqu'une édition ultérieure déplace une borne.
+    if let Ok((_, gpx_path, _)) = resolve_trace(&mode_dir, &trace_id, variant) {
+        if let Ok(points) = pipeline::load_points(&gpx_path) {
+            if identity::backfill_file(&mut file, &points) {
+                if let Err(error) = file::save_file(&path, &file) {
+                    eprintln!(
+                        "[tunnels] clés d'origine non persistées pour {} : {}",
+                        trace_id, error
+                    );
+                }
+            }
+        }
+    }
+    Ok(Some(file))
 }
 
 /// Décrit les ressources OSM nécessaires à la détection de la trace.
@@ -921,25 +944,16 @@ pub async fn tunnels_detect_hermes(
         );
     }
 
-    match variant {
-        None => commit_hermes_detection(
-            &mode_dir,
-            &trace_id,
-            &response,
-            outside,
-            reference_hash.as_deref(),
-            &params,
-        ),
-        Some(_) => commit_hermes_detection_variant(
-            &mode_dir,
-            &trace_id,
-            &response,
-            outside,
-            reference_hash.as_deref(),
-            &params,
-            variant,
-        ),
-    }
+    commit_hermes_detection_variant_with_points(
+        &mode_dir,
+        &trace_id,
+        &response,
+        outside,
+        reference_hash.as_deref(),
+        &params,
+        variant,
+        Some(&points),
+    )
 }
 
 /// Sauvegarde les tunnels édités et vaut validation opérateur.
@@ -967,9 +981,14 @@ pub async fn tunnels_save(
         .copied()
         .unwrap_or(0.0)
         / 1000.0;
-    let tunnels = normalize_tunnels(tunnels, total_km)?;
+    let mut tunnels = normalize_tunnels(tunnels, total_km)?;
+    // Une création manuelle reçoit sa clé d'origine à la première sauvegarde.
+    identity::assign_keys(&mut tunnels, &points);
 
-    let existing = load_tunnel_file(&mode_dir, &trace_id, variant);
+    let mut existing = load_tunnel_file(&mode_dir, &trace_id, variant);
+    if let Some(file) = &mut existing {
+        identity::backfill_file(file, &points);
+    }
     let detected_at = existing
         .as_ref()
         .and_then(|file| file.detected_at.clone());
@@ -1001,7 +1020,7 @@ pub async fn tunnels_save(
         outcome.updates.len()
     );
 
-    let file = TunnelFile {
+    let mut file = TunnelFile {
         version: FILE_VERSION,
         trace_id: trace_id.clone(),
         detected_at,
@@ -1010,7 +1029,11 @@ pub async fn tunnels_save(
         params,
         tunnels,
         elevation_backups: outcome.backups,
+        deleted_origin_keys: Vec::new(),
     };
+    if let Some(existing) = &existing {
+        identity::reconcile_tombstones(existing, &mut file);
+    }
 
     let wrote_gpx = match variant {
         None => elevation::write_gpx_elevations(

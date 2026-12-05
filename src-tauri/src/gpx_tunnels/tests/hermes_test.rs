@@ -5,7 +5,7 @@
 use crate::gpx_tunnels::file;
 use crate::gpx_tunnels::hermes::{
     build_detection_request, commit_hermes_detection, commit_hermes_detection_variant,
-    tunnels_from_hermes,
+    commit_hermes_detection_variant_with_points, tunnels_from_hermes,
 };
 use crate::gpx_tunnels::types::{
     group_count, TunnelParams, STATUS_OUTSIDE_COVERAGE, STATUS_SUCCESS,
@@ -412,6 +412,50 @@ fn commit_variant_writes_the_alternative_file_and_meta() {
         Some(STATUS_WAITING_VALIDATE)
     );
     assert_eq!(meta.tunnels_count, Some(1));
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn commit_with_points_assigns_origin_keys_and_keeps_tombstones() {
+    let mode_dir = temp_mode_dir();
+    save_registry(
+        &get_traces_path(&mode_dir),
+        &[trace_metadata("trace-a")],
+    )
+    .expect("écriture du registre");
+
+    // Tombstone préexistant : il doit survivre à la détection.
+    let path = file::file_path(&mode_dir, "trace-a");
+    let mut previous = sample_file("trace-a");
+    previous.deleted_origin_keys = vec!["tn:absent".to_string()];
+    file::save_file(&path, &previous).expect("fichier précédent");
+
+    let points: Vec<[f64; 2]> = (0..=40)
+        .map(|index| [6.0 + index as f64 * 0.000_1, 45.0])
+        .collect();
+    let result = commit_hermes_detection_variant_with_points(
+        &mode_dir,
+        "trace-a",
+        &response("ds-test", vec![served("a", 0.05, 0.09, None, &["123"])]),
+        false,
+        Some("sha256:test"),
+        &TunnelParams::default(),
+        None,
+        Some(&points),
+    )
+    .expect("commit avec points");
+
+    let key = result.file.tunnels[0]
+        .origin_key
+        .clone()
+        .expect("clé d'origine");
+    assert!(key.starts_with("tn:"));
+    assert_eq!(
+        result.file.deleted_origin_keys,
+        vec!["tn:absent".to_string()],
+        "un tombstone d'une clé absente est conservé"
+    );
 
     cleanup(&mode_dir);
 }

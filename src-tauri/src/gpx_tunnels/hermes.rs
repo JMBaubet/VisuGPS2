@@ -24,6 +24,7 @@ use crate::hermes::types::{
 use crate::import_gpx::{get_traces_path, update_registry, validate_variant};
 
 use super::file;
+use super::identity;
 use super::types::{
     group_count, Tunnel, TunnelDetection, TunnelFile, TunnelParams, FILE_VERSION,
     STATUS_OUTSIDE_COVERAGE, STATUS_SUCCESS, STATUS_WAITING_VALIDATE,
@@ -156,6 +157,8 @@ pub fn tunnels_from_hermes(source: &[HermesTunnel]) -> Vec<Tunnel> {
                 // chaque passage : il ne doit jamais devenir une fusion locale.
                 group_id: None,
                 valide: false,
+                // Calculée par le commit, qui seul possède les points de trace.
+                origin_key: None,
             }
         })
         .collect()
@@ -183,6 +186,7 @@ fn round_dec(value: f64, decimals: i32) -> f64 {
 /// La garde d'empreinte est celle des communes : si le GPX a été réécrit pendant
 /// l'analyse (audit appliqué), la détection est abandonnée et la trace sera
 /// rejouée.
+#[allow(dead_code)] // API conservée pour les tests et les appelants sans points.
 pub fn commit_hermes_detection(
     mode_dir: &Path,
     trace_id: &str,
@@ -204,6 +208,7 @@ pub fn commit_hermes_detection(
 
 /// Variante du commit : la principale met à jour `tunnelsStatus`/`tunnelsCount`,
 /// l'alternative sa méta `AlternativeMeta`.
+#[allow(dead_code)] // API conservée pour les tests et les appelants sans points.
 pub fn commit_hermes_detection_variant(
     mode_dir: &Path,
     trace_id: &str,
@@ -213,9 +218,37 @@ pub fn commit_hermes_detection_variant(
     params: &TunnelParams,
     variant: Option<&str>,
 ) -> Result<TunnelDetection, String> {
+    commit_hermes_detection_variant_with_points(
+        mode_dir,
+        trace_id,
+        response,
+        outside_coverage,
+        reference_hash,
+        params,
+        variant,
+        None,
+    )
+}
+
+/// Commit de la détection avec les points de la trace, pour calculer les clés
+/// d'origine des tunnels détectés.
+pub fn commit_hermes_detection_variant_with_points(
+    mode_dir: &Path,
+    trace_id: &str,
+    response: &HermesTunnelsDetectResponse,
+    outside_coverage: bool,
+    reference_hash: Option<&str>,
+    params: &TunnelParams,
+    variant: Option<&str>,
+    points: Option<&[[f64; 2]]>,
+) -> Result<TunnelDetection, String> {
     validate_variant(variant)?;
-    let tunnels = tunnels_from_hermes(&response.tunnels);
+    let mut tunnels = tunnels_from_hermes(&response.tunnels);
+    if let Some(points) = points {
+        identity::assign_keys(&mut tunnels, points);
+    }
     let path = file::file_path_variant(mode_dir, trace_id, variant);
+    let existing = file::load_file(&path, trace_id);
 
     if outside_coverage && tunnels.is_empty() && path.exists() {
         return Err(format!(
@@ -242,7 +275,7 @@ pub fn commit_hermes_detection_variant(
     };
     let count = group_count(&tunnels);
 
-    let file = TunnelFile {
+    let mut file = TunnelFile {
         version: FILE_VERSION,
         trace_id: trace_id.to_string(),
         detected_at: Some(detected_at),
@@ -254,6 +287,7 @@ pub fn commit_hermes_detection_variant(
         // Une détection remplace le fichier : les lissages précédents ont été
         // rétablis dans le GPX avant l'appel, il n'y a plus rien à relever.
         elevation_backups: Vec::new(),
+        deleted_origin_keys: Vec::new(),
     };
 
     let abandoned = update_registry(&get_traces_path(mode_dir), |registry| {
@@ -282,6 +316,9 @@ pub fn commit_hermes_detection_variant(
             return Ok(true);
         }
 
+        // Les tombstones de l'analyse remplacée survivent ; une clé redétectée
+        // est retirée de la liste.
+        identity::carry_tombstones(existing.as_ref(), &mut file);
         file::save_file(&path, &file)?;
         match variant {
             None => {

@@ -111,6 +111,7 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
                 max_angle_diff_deg: Some(6.0),
                 group_id: None,
                 valide: false,
+                origin_key: None,
             },
             Tunnel {
                 id: "t-002".to_string(),
@@ -127,6 +128,7 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
                 max_angle_diff_deg: Some(4.0),
                 group_id: Some("g-1".to_string()),
                 valide: false,
+                origin_key: None,
             },
             Tunnel {
                 id: "t-003".to_string(),
@@ -143,8 +145,10 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
                 max_angle_diff_deg: None,
                 group_id: Some("g-1".to_string()),
                 valide: false,
+                origin_key: None,
             },
         ],
         elevation_backups: Vec::new(),
+        deleted_origin_keys: Vec::new(),
     }
 }

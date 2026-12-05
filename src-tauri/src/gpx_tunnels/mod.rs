@@ -21,6 +21,7 @@ pub mod elevation;
 pub mod file;
 pub mod geometry;
 pub mod hermes;
+pub(crate) mod identity;
 pub mod params;
 pub mod pbf;
 pub mod pipeline;

@@ -228,6 +228,7 @@ pub fn match_tunnels(
             max_angle_diff_deg: Some(round_to(run.max_angle, 1)),
             group_id: None,
             valide: false,
+            origin_key: None,
         });
     }
 
@@ -253,6 +254,7 @@ pub fn build_file(
         params: params.clone(),
         tunnels,
         elevation_backups: Vec::new(),
+        deleted_origin_keys: Vec::new(),
     }
 }
 

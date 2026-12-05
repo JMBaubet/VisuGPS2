@@ -146,6 +146,13 @@ pub struct TunnelFile {
     /// tunnel validé, dont les altitudes restent à rétablir.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub elevation_backups: Vec<TunnelElevationBackup>,
+    /// Clés d'origine des tunnels **supprimés** par l'utilisateur.
+    ///
+    /// Tombstones : la suppression ne change pas le GPX. Les conserver permet à
+    /// l'alternative de retirer les tunnels correspondants même si elle est
+    /// créée après la suppression. Une clé réapparue est retirée de la liste.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_origin_keys: Vec<String>,
 }
 
 /// Relevé des altitudes d'origine d'un groupe de tunnels lissé.
@@ -226,6 +233,13 @@ pub struct Tunnel {
     /// à la lecture — un fichier antérieur se relit « à examiner ».
     #[serde(default)]
     pub valide: bool,
+    /// Clé d'origine du tronçon (`tn:…`), calculée à la détection sur son
+    /// enveloppe et conservée par toutes les éditions. Elle identifie le tunnel
+    /// équivalent dans la trace alternative. Absente des fichiers antérieurs
+    /// (backfill à la lecture) et d'une création manuelle (calculée à la
+    /// première sauvegarde).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_key: Option<String>,
 }
 
 // ─── Index Geofabrik ──────────────────────────────────────────────────

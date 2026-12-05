@@ -72,6 +72,8 @@ export interface Tunnel {
   groupId?: string | null
   /** L'élément a été examiné et accepté (marqueur d'avancement, et gel des bornes). */
   valide: boolean
+  /** Clé d'origine : identifie le tunnel équivalent dans l'autre trace. */
+  originKey?: string | null
 }
 
 export interface TunnelFile {
@@ -84,6 +86,8 @@ export interface TunnelFile {
   tunnels: Tunnel[]
   /** Altitudes d'origine des points lissés sous les tunnels validés. */
   elevationBackups?: TunnelElevationBackup[]
+  /** Clés d'origine des tunnels supprimés (tombstones). */
+  deletedOriginKeys?: string[]
 }
 
 /**
@@ -489,6 +493,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       detectionMethod: 'manual',
       groupId: null,
       valide: false,
+      originKey: null,
     }
     file.value = {
       ...file.value,

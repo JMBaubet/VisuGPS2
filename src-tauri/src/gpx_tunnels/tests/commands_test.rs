@@ -23,6 +23,7 @@ fn tunnel(id: &str, start_km: f64, end_km: f64, group: Option<&str>) -> Tunnel {
         max_angle_diff_deg: None,
         group_id: group.map(str::to_string),
         valide: false,
+        origin_key: None,
     }
 }
 
