@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (108 commandes)
+## Catalogue (111 commandes)
 
 ### Application
 
@@ -990,4 +990,4 @@ await invoke('update_trace', {
 
 ---
 
-**Dernière mise à jour** : 2026-12-04
+**Dernière mise à jour** : 2026-12-05

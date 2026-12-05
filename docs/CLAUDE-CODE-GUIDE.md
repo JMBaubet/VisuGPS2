@@ -241,12 +241,15 @@ Ce projet est VisuGPS2 (Tauri v2 + Vue 3 + Vuetify + Pinia + Router).
 Documentation de référence :
 - docs/CONTEXT.md : Vue d'ensemble
 - docs/ARCHITECTURE.md : Architecture technique
-- docs/COMMANDS.md : Référence des 98 commandes Tauri
+- docs/COMMANDS.md : Référence des 111 commandes Tauri
 - docs/DATA_STORAGE.md : Schéma de stockage des données
 - docs/CONVENTIONS.md : Conventions de code
 - docs/EXTENDING.md : Guide d'extension
 - docs/SPEC_IMPORT_GPX.md : Spécification du module GPX
+- docs/SPEC_TRACE_ALTERNATIVE.md : Spécification de la trace alternative
 - docs/SPEC_AFFICHAGE_TRACES.md : Spécification favoris & affichage carte (à implémenter)
+- docs/HERMES_POINTS_ATTENTION.md : Points d'attention du serveur hermes
+- docs/ROADMAP_EDITION_CAMERA.md : Roadmap de l'édition caméra
 
 Principes :
 - Composition API uniquement
@@ -355,4 +358,4 @@ R : Oui ! "Ajoute cette convention à docs/CONVENTIONS.md"
 
 **Note** : Cette documentation évoluera avec le projet. N'hésitez pas à l'améliorer en fonction de votre expérience.
 
-**Dernière mise à jour** : 2026-11-27
+**Dernière mise à jour** : 2026-12-05

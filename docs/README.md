@@ -40,8 +40,8 @@ Plongée approfondie dans l'architecture :
 ### 📡 [COMMANDS.md](./COMMANDS.md)
 **Référence des commandes Tauri**
 
-Catalogue exhaustif des **98 commandes** backend↔frontend :
-- Application, affichage/multi-écrans, modes d'exécution, paramètres, traces GPX, audit, passages multiples, communes, altimétrie, tunnels, gestion des données OSM
+Catalogue exhaustif des **111 commandes** backend↔frontend :
+- Application, affichage/multi-écrans, modes d'exécution, paramètres, traces GPX, trace alternative, audit, passages multiples, communes, altimétrie, tunnels, gestion des données OSM
 - Signatures Rust, types de retour, règles métier
 - Exemples d'appel côté TypeScript
 - Procédure pour ajouter une nouvelle commande
@@ -149,12 +149,15 @@ docs/
 ├── README.md                  # Ce fichier (index)
 ├── CONTEXT.md                 # Contexte général
 ├── ARCHITECTURE.md            # Architecture technique
-├── COMMANDS.md                # Référence des 98 commandes Tauri
+├── COMMANDS.md                # Référence des 111 commandes Tauri
 ├── DATA_STORAGE.md            # Schéma de stockage des données
 ├── CONVENTIONS.md             # Conventions de code
 ├── EXTENDING.md               # Guide d'extension
 ├── SPEC_IMPORT_GPX.md         # Spécification du module GPX
+├── SPEC_TRACE_ALTERNATIVE.md  # Spécification de la trace alternative
 ├── SPEC_AFFICHAGE_TRACES.md   # Spécification favoris & affichage carte (à implémenter)
+├── HERMES_POINTS_ATTENTION.md # Points d'attention du serveur hermes
+├── ROADMAP_EDITION_CAMERA.md  # Roadmap de l'édition caméra
 ├── CLAUDE-CODE-GUIDE.md       # Guide d'utilisation avec IA
 ```
 
@@ -195,6 +198,6 @@ Material Design mature, composants riches, documentation excellente, grande comm
 
 ---
 
-**Dernière mise à jour** : 2026-11-27
+**Dernière mise à jour** : 2026-12-05
 **Version de l'application** : 0.0.1
 **Status** : En développement actif
