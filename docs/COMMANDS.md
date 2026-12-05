@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (106 commandes)
+## Catalogue (107 commandes)
 
 ### Application
 
@@ -108,6 +108,7 @@ pub struct ModeInfo {
 | `alternative_save_state` | `async (app, trace_id: String, points: Vec<AuditPoint>, edits: Vec<TraceEdit>) -> Result<AlternativeStateView, String>` | Écrit `traces/{trace_id}/alternative/alternative.json` (écriture atomique) et crée/met à jour la méta `alternative` du registre. Refuse d'effacer la dernière modification d'une alternative publiée. |
 | `alternative_write_gpx` | `async (app, trace_id: String) -> Result<AlternativeWriteResult, String>` | Publie `traces/{trace_id}/alternative/alternative.gpx` depuis l'état persisté (entête du GPX principal, marqueur `<alternative>`, sans `.orig`), régénère `trace.geojson`, supprime analyses et keyframes alternatifs et pose `publishedAt`/`publishedStateHash` ainsi que la méta. Refuse une alternative sans modification. |
 | `alternative_shared_elements` | `async (app, trace_id: String) -> Result<SharedElements, String>` | Montées, groupes de tunnels et segments Multiride de l'alternative **identiques** à ceux de la principale. L'appariement utilise la **clé d'origine** de chaque élément (calculée à la détection, conservée par les éditions) ; les fichiers antérieurs sans clé retombent sur la comparaison des **deux extrémités à 1 m près**, en coordonnées résolues sur les traces (jamais en kilomètres). Ces éléments sont verrouillés dans les vues de l'alternative : validation et modifications héritées de la principale. Lecture seule et tolérante : une analyse absente donne un ensemble vide. |
+| `alternative_sync` | `async (app, trace_id: String) -> Result<SyncReport, String>` | Rejoue la synchronisation **principale → alternative** (clés d'origine, bornes projetées par coordonnées). Commande défensive appelée à l'ouverture des vues de l'alternative ; best-effort par module, compteurs dans `SyncReport` (montées, tunnels, segments Multiride). |
 | `alternative_delete` | `async (app, trace_id: String) -> Result<(), String>` | Supprime le dossier `alternative/` (état, GPX, analyses, keyframes) et la méta du registre. Tolérant si absent. |
 
 **Type `AlternativeStateView`** : `traceId`, `points`, `edits`, `distanceM`,
@@ -122,6 +123,10 @@ et `needsPublish` (`false` après une publication réussie).
 partagées), `tunnelGroupKeys` (clés des groupes de tunnels alternatifs
 partagés, `groupId` ou `id` pour un tunnel isolé) et `multirideSegmentKeys`
 (clés des segments Multiride alternatifs partagés).
+
+**Type `SyncReport`** : `climbsUpdated`, `climbsRemoved`, `tunnelsUpdated`,
+`tunnelsRemoved`, `multirideUpdated`, `multirideRemoved` — compteurs de la
+synchronisation principale → alternative.
 
 ### Client hermes (`hermes/commands.rs`)
 

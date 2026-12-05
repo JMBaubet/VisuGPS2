@@ -8,6 +8,8 @@ use crate::gpx_audit::types::{AuditPoint, TraceEdit};
 use super::export;
 use super::shared;
 use super::state;
+use super::sync;
+use super::sync::SyncReport;
 use super::types::{AlternativeStateView, AlternativeWriteResult, SharedElements};
 
 /// Ouvre le mode alternative d'une trace : relit l'état, ou construit la base
@@ -103,4 +105,18 @@ pub async fn alternative_shared_elements(
 ) -> Result<SharedElements, String> {
     let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
     shared::shared_elements(&mode_dir, &trace_id)
+}
+
+/// Rejoue la synchronisation principale → alternative.
+///
+/// Commande défensive, appelée à l'ouverture des vues de l'alternative : elle
+/// rattrape les modifications de la principale faites analyse alternative
+/// fermée. Best-effort par module ; le rapport donne les compteurs.
+#[tauri::command]
+pub async fn alternative_sync(
+    app: tauri::AppHandle,
+    trace_id: String,
+) -> Result<SyncReport, String> {
+    let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
+    Ok(sync::push_all(&mode_dir, &trace_id))
 }

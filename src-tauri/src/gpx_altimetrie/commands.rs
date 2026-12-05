@@ -606,6 +606,11 @@ pub fn generate_status_variant(
                 file.climbs.len(),
                 file.segments.len()
             );
+            if variant.is_none() {
+                // Régénération de la principale (lissage de tunnels, audit) :
+                // l'alternative hérite de l'état recalculé.
+                crate::gpx_alternative::sync::push_climbs_best_effort(mode_dir, trace_id);
+            }
             true
         }
         Ok(Err(error)) => {
@@ -705,6 +710,11 @@ pub async fn altimetrie_detect(
         file.segments.len(),
         started.elapsed().as_millis()
     );
+    if variant.is_none() {
+        // Recalcul de la principale : les validations sont reposées, et
+        // l'alternative doit suivre.
+        crate::gpx_alternative::sync::push_climbs_best_effort(&mode_dir, &trace_id);
+    }
     Ok(file)
 }
 
@@ -816,6 +826,11 @@ pub async fn altimetrie_save(
         file.climbs.len(),
         started.elapsed().as_millis()
     );
+    if variant.is_none() {
+        // L'analyse principale vient de changer : l'alternative hérite de ses
+        // validations et bornes.
+        crate::gpx_alternative::sync::push_climbs_best_effort(&mode_dir, &trace_id);
+    }
     Ok(file)
 }
 

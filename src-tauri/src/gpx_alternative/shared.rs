@@ -110,6 +110,10 @@ pub(crate) fn shared_climb_ids(
     let mut ids = Vec::new();
 
     for alt in alt_climbs {
+        // Un élément détaché (clé vide) reste propre à l'alternative.
+        if alt.origin_key.as_deref() == Some("") {
+            continue;
+        }
         // La clé d'origine prime : elle survit aux modifications de bornes.
         if let Some(key) = alt.origin_key.as_deref() {
             if main_keys.contains(key) {
@@ -164,6 +168,17 @@ pub(crate) fn shared_tunnel_group_keys(
     let mut keys = Vec::new();
 
     for (key, start_km, end_km) in tunnel_groups(alt_tunnels) {
+        // Un groupe contenant un membre détaché reste propre à l'alternative.
+        if alt_members
+            .get(&key)
+            .is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|tunnel| tunnel.origin_key.as_deref() == Some(""))
+            })
+        {
+            continue;
+        }
         // La clé d'origine du groupe prime : elle survit aux modifications.
         if let Some(identity) = alt_members
             .get(&key)
@@ -216,6 +231,13 @@ pub(crate) fn shared_multiride_segment_keys(
     let mut keys = Vec::new();
 
     for members in alt_groups.values() {
+        // Un segment contenant un emprunt détaché reste propre à l'alternative.
+        if members
+            .iter()
+            .any(|passage| passage.origin_key.as_deref() == Some(""))
+        {
+            continue;
+        }
         let identity = segment_identity(members);
         // Clé d'origine : elle survit aux modifications de bornes.
         if let Some(key) = identity.as_deref() {
