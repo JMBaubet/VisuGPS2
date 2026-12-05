@@ -43,9 +43,17 @@
       />
 
       <v-spacer />
+      <!-- Validation héritée : recopiée depuis la principale, en lecture seule. -->
+      <v-icon
+        v-if="locked && validated"
+        icon="mdi-check-circle"
+        size="18"
+        color="success"
+        title="Validé dans la trace principale"
+      />
       <v-tooltip
         v-if="locked"
-        text="Identique à la trace principale — validation héritée"
+        text="Identique à la trace principale — validation et modifications héritées"
         location="bottom"
       >
         <template #activator="{ props: tip }">
@@ -144,7 +152,7 @@
     </div>
 
     <div v-if="locked" class="alt-tunnel-card__locked">
-      Identique à la trace principale — validation héritée
+      Identique à la trace principale — validation et modifications héritées
     </div>
   </v-card>
 </template>

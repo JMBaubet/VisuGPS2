@@ -57,6 +57,12 @@
                 color="#7E57C2"
                 title="Segment fusionné"
               />
+              <v-icon
+                v-if="isShared(segment)"
+                icon="mdi-lock"
+                size="16"
+                title="Segment identique à la trace principale — verdict et modifications hérités"
+              />
             </div>
 
             <!-- Profil altimétrique lissé de la trace, avec une bande par
@@ -97,6 +103,10 @@
                   </span>
                 </span>
               </div>
+            </div>
+
+            <div v-if="isShared(segment)" class="mrl-segment__inherited">
+              Verdict et modifications hérités de la trace principale
             </div>
           </v-list-item>
         </v-list>
@@ -171,6 +181,8 @@ const props = defineProps<{
   analysisDurationMs: number
   /** Paramètres ayant produit la détection. */
   params: MultirideParams | null
+  /** Clés des segments hérités de la trace principale (verdicts verrouillés). */
+  sharedSegmentKeys: string[]
 }>()
 
 const emit = defineEmits<{
@@ -183,6 +195,18 @@ function onSourceChange(value: unknown): void {
   const next: TraceVariant = value === 'alternative' ? 'alternative' : 'main'
   if (next === props.variant) return
   emit('update:variant', next)
+}
+
+/** Le segment est identique à un segment de la trace principale. */
+function isShared(segment: number): boolean {
+  const key = props.passages.find(
+    (passage) => passage.segment === segment && passage.segmentKey,
+  )?.segmentKey
+  return (
+    typeof key === 'string' &&
+    key !== '' &&
+    props.sharedSegmentKeys.includes(key)
+  )
 }
 
 /** Emprunts d'un segment, triés par numéro d'emprunt. */
@@ -315,6 +339,14 @@ function profileRanges(segment: number): ProfileRange[] {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* Segment hérité : verdict et modifications viennent de la principale. */
+.mrl-segment__inherited {
+  margin-top: 6px;
+  font-size: 0.68rem;
+  font-style: italic;
+  color: rgba(var(--v-theme-on-surface), 0.6);
 }
 
 .mrl-segment__line {

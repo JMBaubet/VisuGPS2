@@ -22,6 +22,7 @@
         :repeated-km="multirideStore.repeatedKm"
         :analysis-duration-ms="multirideStore.analysisDurationMs"
         :params="archive?.params ?? null"
+        :shared-segment-keys="sharedSegmentKeys"
         @select="onSelectSegment"
         @update:variant="onVariantChange"
       />
@@ -35,6 +36,7 @@
             :passages="multirideStore.passages"
             :trace-points="tracePoints"
             :selected-segment="multirideStore.selectedSegment"
+            :shared-segments="sharedSegmentNumbers"
             :editing="editing"
             @select-segment="onSelectSegment"
             @draft-bounds="onBoundsDraft"
@@ -50,13 +52,19 @@
 
           <!-- Fenêtre d'action du segment sélectionné : les gestes du module,
                comme le panneau d'action de la vue Audit. Elle bascule en
-               sélecteur d'emprunt quand l'édition des bornes est ouverte. -->
+               sélecteur d'emprunt quand l'édition des bornes est ouverte.
+               Un segment hérité n'ouvre pas cette fenêtre : son verdict et ses
+               bornes sont verrouillés, il n'y a aucun geste à proposer. -->
           <MultirideActionPanel
-            v-if="multirideStore.selectedSegment !== null"
+            v-if="panelOpen && multirideStore.selectedSegment !== null"
             :segment="multirideStore.selectedSegment"
             :editing-passage="editing?.passage ?? null"
             :draft="boundsDraft"
             :trace-points="tracePoints"
+            :locked="
+              multirideStore.selectedSegment !== null &&
+              isSharedSegment(multirideStore.selectedSegment)
+            "
             @close="closePanel"
             @edit-select="openBoundsEdit"
             @edit-stop="stopBoundsEdit"
@@ -66,16 +74,6 @@
 
       <!-- Panneau Paramètres (groupes Multiride.* de la vue active) -->
       <SettingsDrawer :show-system="false" />
-
-      <SaveProposalDialog
-        v-model="dialogSaveOpen"
-        :segment-count="multirideStore.segmentCount"
-        :pending-count="multirideStore.pendingSegmentCount"
-        :context="savePromptContext"
-        @later="onSaveProposalLater"
-        @stay="onSaveProposalStay"
-        @validate="onSaveProposalValidate"
-      />
     </v-layout>
   </v-app>
 </template>
@@ -131,7 +129,6 @@ import type {
   MultirideBoundsDraft,
   MultirideEditTarget,
 } from '../components/Multiride/multirideFormat'
-import SaveProposalDialog from '../components/Multiride/dialogs/SaveProposalDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import { fromTracePoints, type ProfilePoint } from '../utils/altitudeProfile'
 
@@ -143,10 +140,8 @@ const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
 const ui = useUiStore()
 
-/** Proposition de validation, à la fin de l'examen ou à la sortie de la vue. */
-const dialogSaveOpen = ref(false)
-/** Origine de la proposition : dernier segment examiné, ou sortie de la vue. */
-const savePromptContext = ref<'complete' | 'exit'>('complete')
+/** Fenêtre d'action ouverte sur le segment sélectionné (jamais sur un hérité). */
+const panelOpen = ref(false)
 /** Emprunt dont les bornes sont en cours d'édition (`null` : aucune édition). */
 const editing = ref<MultirideEditTarget | null>(null)
 /** Brouillon publié par la carte pendant un glissement de poignée. */
@@ -169,6 +164,8 @@ const altitudeDistanceM = ref(0)
  * d'un enregistrement de paramètre.
  */
 const appliedParamsKey = ref<string | null>(null)
+/** Clés des segments hérités de la principale (verdict et bornes verrouillés). */
+const sharedSegmentKeys = ref<string[]>([])
 
 const traceId = computed(() => (route.query.traceId as string | null) ?? null)
 /** Source analysée : portée par la query `?variant=alternative`. */
@@ -191,6 +188,44 @@ const loadedVariant = ref<TraceVariant | null>(null)
 
 /** L'état de la détection courante (`null` avant la première restitution). */
 const archive = computed(() => multirideStore.archive)
+
+/** Clé d'origine d'un segment, lue sur ses emprunts. */
+function segmentKeyOf(segment: number): string | null {
+  return (
+    multirideStore
+      .segmentPassages(segment)
+      .find((passage) => passage.segmentKey)?.segmentKey ?? null
+  )
+}
+
+/** Le segment est hérité de la principale : verdict et bornes verrouillés. */
+function isSharedSegment(segment: number): boolean {
+  const key = segmentKeyOf(segment)
+  return key !== null && key !== '' && sharedSegmentKeys.value.includes(key)
+}
+
+/** Segments hérités, pour supprimer leur popup sur la carte. */
+const sharedSegmentNumbers = computed(() =>
+  multirideStore.segmentNumbers.filter(segment => isSharedSegment(segment)),
+)
+
+/** Charge les clés des segments hérités ; vide la liste sur la principale. */
+async function refreshSharedSegments(): Promise<void> {
+  if (variant.value !== 'alternative' || !traceId.value) {
+    sharedSegmentKeys.value = []
+    return
+  }
+  try {
+    const shared = await invoke<{ multirideSegmentKeys: string[] }>(
+      'alternative_shared_elements',
+      { traceId: traceId.value },
+    )
+    sharedSegmentKeys.value = shared.multirideSegmentKeys ?? []
+  } catch (error) {
+    console.warn('[Multiride] Éléments partagés indisponibles :', error)
+    sharedSegmentKeys.value = []
+  }
+}
 
 /** Paramètres réglés dans le drawer, en une chaîne comparable à l'appliquée. */
 const settingsParamsKey = computed(() => paramsKeyOf(buildParams()))
@@ -307,68 +342,12 @@ async function onParametersSaved(): Promise<void> {
 }
 
 /**
- * Valide les passages détectés, puis revient à l'accueil : l'édition caméra
- * s'ouvre depuis la carte du circuit, plus depuis cette vue.
+ * Retour à l'accueil : la validation est automatique dès que tous les segments
+ * ont un verdict, et chaque geste est déjà écrit. Aucune sauvegarde n'est donc
+ * demandée à la sortie.
  */
-async function onValidateClicked(): Promise<void> {
-  try {
-    await multirideStore.validate()
-    await tracesStore.loadTraces()
-    ui.showSuccess(
-      variant.value === 'alternative'
-        ? 'Passages multiples de la trace alternative validés.'
-        : 'Passages multiples validés.',
-    )
-    // Le garde-fou de sortie ne s'y oppose plus : la barrière est levée.
-    await router.push({ name: 'accueil' })
-  } catch (error) {
-    const msg = typeof error === 'string' ? error : 'Échec de la validation.'
-    ui.showError(msg)
-  }
-}
-
 function onBackClicked() {
-  // La sortie est arbitrée par onBeforeRouteLeave : la proposition de
-  // sauvegarde s'ouvre si la détection n'est pas validée.
   router.push({ name: 'accueil' })
-}
-
-/**
- * Propose la validation dès que le dernier segment reçoit son verdict.
- *
- * Déclenché une seule fois par transition `> 0 → 0` : « Plus tard » ne réarme
- * rien tant que le compteur n'est pas repassé par un segment à examiner. La
- * proposition suppose la barrière encore levée — une détection déjà validée
- * n'a rien à sauvegarder.
- */
-watch(
-  () => multirideStore.pendingSegmentCount,
-  (count, previous) => {
-    if (previous <= 0 || count !== 0) return
-    if (!multirideStore.needsValidation || multirideStore.loading) return
-    savePromptContext.value = 'complete'
-    dialogSaveOpen.value = true
-  },
-)
-
-/** « Plus tard » (fin d'examen) ou « Quitter » (sortie). */
-function onSaveProposalLater(): void {
-  dialogSaveOpen.value = false
-  if (savePromptContext.value !== 'exit') return
-  // La détection et ses ajustements restent archivés.
-  multirideStore.reset()
-  void router.push({ name: 'accueil' })
-}
-
-/** « Rester » depuis la sortie : la vue reste ouverte, sans rien enregistrer. */
-function onSaveProposalStay(): void {
-  dialogSaveOpen.value = false
-}
-
-/** « Valider » depuis la proposition : validation globale et retour à l'accueil. */
-function onSaveProposalValidate(): void {
-  dialogSaveOpen.value = false
-  void onValidateClicked()
 }
 
 /**
@@ -379,7 +358,7 @@ function onSaveProposalValidate(): void {
  */
 function openBoundsEdit(passage: number): void {
   const segment = multirideStore.selectedSegment
-  if (segment === null) return
+  if (segment === null || isSharedSegment(segment)) return
   editing.value = { segment, passage }
   boundsDraft.value = null
 }
@@ -396,6 +375,7 @@ function stopBoundsEdit(): void {
  * reste refusée par la fenêtre sur un segment approuvé ou écarté.
  */
 function canOpenBounds(segment: number): boolean {
+  if (isSharedSegment(segment)) return false
   const passages = multirideStore.segmentPassages(segment)
   return (
     passages.length > 0 &&
@@ -429,6 +409,13 @@ function openBoundsOnSelect(segment: number): void {
  */
 function onSelectSegment(segment: number): void {
   multirideStore.selectSegment(segment)
+  if (isSharedSegment(segment)) {
+    // Segment hérité : sélection pour la mise en évidence, sans fenêtre
+    // d'action — son verdict et ses bornes sont verrouillés.
+    panelOpen.value = false
+    return
+  }
+  panelOpen.value = true
   openBoundsOnSelect(segment)
 }
 
@@ -449,7 +436,7 @@ function onBoundsDraft(draft: MultirideBoundsDraft | null): void {
  */
 async function commitBounds(draft: MultirideBoundsDraft): Promise<void> {
   const target = editing.value
-  if (!target) return
+  if (!target || isSharedSegment(target.segment)) return
   boundsCommitQueue = boundsCommitQueue.then(async () => {
     try {
       await multirideStore.setPassageBounds(
@@ -473,6 +460,7 @@ async function commitBounds(draft: MultirideBoundsDraft): Promise<void> {
 /** Ferme la fenêtre d'action : l'édition en cours tombe avec elle. */
 function closePanel(): void {
   stopBoundsEdit()
+  panelOpen.value = false
   multirideStore.selectSegment(null)
 }
 
@@ -496,8 +484,17 @@ async function loadSession(): Promise<void> {
       return
     }
 
+    // Source alternative : rattrape une modification de la principale faite
+    // analyse fermée (commande défensive, best-effort).
+    if (variant.value === 'alternative') {
+      try {
+        await invoke('alternative_sync', { traceId: traceId.value })
+      } catch (error) {
+        console.warn('[Multiride] Synchronisation alternative impossible :', error)
+      }
+    }
+
     stopBoundsEdit()
-    dialogSaveOpen.value = false
     appliedParamsKey.value = null
 
     // La détection déjà écrite fait foi — ajustements compris ; elle n'est
@@ -513,18 +510,8 @@ async function loadSession(): Promise<void> {
       appliedParamsKey.value = paramsKeyOf(multirideStore.archive?.params)
       await loadTracePoints()
     }
+    await refreshSharedSegments()
     loadedVariant.value = variant.value
-    // Détection restituée déjà entièrement examinée : la validation est
-    // proposée dès l'ouverture, comme la sauvegarde d'un audit terminé.
-    if (
-      restored &&
-      multirideStore.segmentCount > 0 &&
-      multirideStore.pendingSegmentCount === 0 &&
-      multirideStore.needsValidation
-    ) {
-      savePromptContext.value = 'complete'
-      dialogSaveOpen.value = true
-    }
   } catch (error) {
     const msg = typeof error === 'string' ? error : 'Erreur de détection.'
     ui.showError(msg)
@@ -582,15 +569,10 @@ watch(variant, next => {
 })
 
 onBeforeRouteLeave(() => {
-  // Le fichier de description porte l'état : quitter la vue ne perd rien, une
-  // reprise restitue la détection et ses ajustements. Sans validation, la
-  // proposition de sauvegarde arbitre la sortie — la même que celle de fin
-  // d'examen ; « Plus tard » quitte sans valider, l'archive conservant tout.
-  if (multirideStore.needsValidation) {
-    savePromptContext.value = 'exit'
-    dialogSaveOpen.value = true
-    return false
-  }
+  // Le fichier de description porte l'état : chaque verdict est écrit
+  // immédiatement et la détection se valide d'elle-même quand tous les
+  // segments sont jugés. Quitter la vue ne perd rien et ne demande donc aucune
+  // confirmation.
   multirideStore.reset()
   return true
 })
@@ -643,7 +625,12 @@ watch(
   () => multirideStore.selectedSegment,
   (segment) => {
     stopBoundsEdit()
-    if (segment !== null) openBoundsOnSelect(segment)
+    if (segment === null || isSharedSegment(segment)) {
+      panelOpen.value = false
+      return
+    }
+    panelOpen.value = true
+    openBoundsOnSelect(segment)
   },
 )
 </script>

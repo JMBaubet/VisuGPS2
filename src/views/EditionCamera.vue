@@ -68,8 +68,15 @@ onMounted(async () => {
       router.replace({ name: 'accueil' })
       return
     }
-    // La barrière Multiride s'applique à l'alternative comme à la principale.
-    if (trace.alternative.multiride_status === 'pending') {
+    // La barrière Multiride s'applique à l'alternative comme à la principale :
+    // elle n'est fermée que si des segments restent sans verdict, quel que soit
+    // le statut global enregistré.
+    const altStatus = trace.alternative.multiride_status
+    if (
+      altStatus != null &&
+      altStatus !== 'none' &&
+      trace.alternative.multiride_complete !== true
+    ) {
       router.replace({
         name: 'multiride',
         query: { traceId: trace.id, variant: 'alternative' },
@@ -83,9 +90,15 @@ onMounted(async () => {
     }
 
     // Garde-fou « passages multiples » : une trace dont les portions répétées ne
-    // sont pas validées reste fermée à l'édition caméra — redirection vers la vue
-    // qui lève la barrière. La détection suit l'audit et précède l'édition.
-    if (trace && trace.multiride_status === 'pending') {
+    // sont pas toutes jugées reste fermée à l'édition caméra — redirection vers
+    // la vue qui lève la barrière. La détection suit l'audit et précède
+    // l'édition ; une détection complète est validée automatiquement.
+    if (
+      trace &&
+      trace.multiride_status != null &&
+      trace.multiride_status !== 'none' &&
+      trace.multiride_complete !== true
+    ) {
       router.replace({ name: 'multiride', query: { traceId: trace.id } })
       return
     }

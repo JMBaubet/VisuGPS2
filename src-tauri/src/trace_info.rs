@@ -712,9 +712,11 @@ mod tests {
             communes_status: None,
             altimetrie_validated: false,
             altimetrie_climb_count: None,
+            altimetrie_validated_climb_count: None,
             altimetrie_dplus_m: None,
             tunnels_status: None,
             tunnels_count: None,
+            tunnels_validated_count: None,
             alternative,
         }
     }

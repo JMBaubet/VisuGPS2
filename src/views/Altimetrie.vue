@@ -167,14 +167,6 @@
         @cancel="dialogExitOpen = false"
       />
 
-      <AltimetrieSaveProposalDialog
-        v-model="dialogSaveProposalOpen"
-        :mode="saveProposalMode"
-        :count="saveProposalCount"
-        @later="dialogSaveProposalOpen = false"
-        @save="onSaveProposalConfirmed"
-      />
-
       <CreateClimbDialog
         v-model="createHelpOpen"
         @start="onStartCreation"
@@ -209,16 +201,35 @@
           <v-card-title>Changer de source ?</v-card-title>
           <v-card-text>
             Des modifications ne sont pas enregistrées sur la source courante.
-            Basculer vers
-            {{ pendingVariant === 'alternative' ? 'la trace alternative' : 'la trace principale' }}
-            les abandonnera.
+            Enregistrez-les avant de basculer vers
+            {{ pendingVariant === 'alternative' ? 'la trace alternative' : 'la trace principale' }},
+            ou basculez sans les enregistrer.
           </v-card-text>
           <v-card-actions>
             <v-spacer />
-            <v-btn variant="text" @click="dialogSwitchOpen = false">
+            <v-btn
+              variant="text"
+              :disabled="savingSwitch"
+              @click="dialogSwitchOpen = false"
+            >
               Annuler
             </v-btn>
-            <v-btn color="primary" variant="tonal" @click="confirmSwitch">
+            <v-btn
+              color="success"
+              variant="tonal"
+              prepend-icon="mdi-content-save"
+              :loading="savingSwitch"
+              :disabled="savingSwitch"
+              @click="saveAndSwitch"
+            >
+              Enregistrer
+            </v-btn>
+            <v-btn
+              color="warning"
+              variant="tonal"
+              :disabled="savingSwitch"
+              @click="confirmSwitch"
+            >
               Basculer
             </v-btn>
           </v-card-actions>
@@ -255,7 +266,6 @@ import AltimetrieClimbsPanel from '../components/Altimetrie/AltimetrieClimbsPane
 import AltimetrieMap from '../components/Altimetrie/AltimetrieMap.vue'
 import AltimetrieProfileWidget from '../components/Altimetrie/AltimetrieProfileWidget.vue'
 import ConfirmExitDialog from '../components/Altimetrie/dialogs/ConfirmExitDialog.vue'
-import AltimetrieSaveProposalDialog from '../components/Altimetrie/dialogs/AltimetrieSaveProposalDialog.vue'
 import CreateClimbDialog from '../components/Altimetrie/dialogs/CreateClimbDialog.vue'
 import ConfirmRecalcDialog from '../components/Altimetrie/dialogs/ConfirmRecalcDialog.vue'
 import CreateTunnelDialog from '../components/Altimetrie/dialogs/CreateTunnelDialog.vue'
@@ -295,9 +305,7 @@ const activeTab = ref<'climbs' | 'tunnels'>(
 const errorMessage = ref<string | null>(null)
 /** Confirmation de sortie avec des modifications non enregistrées. */
 const dialogExitOpen = ref(false)
-/** Proposition d'enregistrement à l'achèvement de l'examen. */
-const dialogSaveProposalOpen = ref(false)
-/** Session chargée : les propositions d'enregistrement sont armées. */
+/** Session chargée : les gardes d'IHM sont armés. */
 const sessionReady = ref(false)
 /** Sortie décidée : le garde de route ne rejoue pas. */
 const leaving = ref(false)
@@ -323,6 +331,8 @@ const dialogTunnelDetectOpen = ref(false)
 const dialogSwitchOpen = ref(false)
 /** Source visée par la bascule en attente de confirmation. */
 const pendingVariant = ref<TraceVariant>('main')
+/** Enregistrement puis bascule en cours. */
+const savingSwitch = ref(false)
 /** Montées de l'alternative identiques à la principale (validation héritée). */
 const sharedClimbIds = ref<number[]>([])
 /** Clés des groupes de tunnels alternatifs identiques à la principale. */
@@ -396,8 +406,7 @@ function tunnelGroupKey(group: { groupId: string | null; id: string }): string {
 
 /**
  * Éléments propres à la source analysée : les éléments identiques à la trace
- * principale sont exclus des compteurs et de la proposition d'enregistrement —
- * leur validation est héritée.
+ * principale sont exclus des compteurs d'examen — leur validation est héritée.
  */
 const ownClimbs = computed(() =>
   altimetrieStore.climbs.filter(climb => !sharedClimbSet.value.has(climb.id)),
@@ -536,7 +545,6 @@ const toolbarTotalCount = computed(() =>
 const climbExaminedCount = computed(
   () => ownClimbs.value.filter(climb => climb.valide).length,
 )
-const climbTotalCount = computed(() => ownClimbs.value.length)
 const tunnelExaminedCount = computed(
   () =>
     ownTunnelGroups.value.filter(group =>
@@ -544,28 +552,28 @@ const tunnelExaminedCount = computed(
     ).length,
 )
 
-/** Montées à enregistrer ou à valider avant de quitter. */
+/**
+ * Travail réellement non enregistré avant de quitter.
+ *
+ * Les marqueurs d'examen sont enregistrés à chaque bascule (montées et
+ * tunnels) : une analyse entièrement examinée n'est donc plus un travail en
+ * attente. Seules les modifications de géométrie (bornes, créations,
+ * suppressions, fusions, séparations) restent à sauvegarder.
+ */
 const climbExitWork = computed(
-  () =>
-    altimetrieStore.dirty ||
-    (climbExaminedCount.value > 0 && !altimetrieStore.validated),
+  () => creating.value || altimetrieStore.dirty,
 )
 
-/** Tunnels à enregistrer ou à valider avant de quitter. */
+/** Tunnels à enregistrer avant de quitter. */
 const tunnelExitWork = computed(
-  () =>
-    tunnelsStore.dirty ||
-    (tunnelExaminedCount.value > 0 && !tunnelsStore.validated),
+  () => creatingTunnel.value || tunnelsStore.dirty,
 )
 
 /** Travail en attente sur l'onglet Montées, ou `null`. */
 const climbExitSummary = computed(() => {
   if (creating.value) return 'Montées : création en cours (non enregistrée).'
   if (!climbExitWork.value) return null
-  if (altimetrieStore.dirty) {
-    return "Montées : des modifications ou des marqueurs d'examen ne sont pas enregistrés."
-  }
-  return `Montées : ${climbExaminedCount.value} examinée(s) sur ${climbTotalCount.value}, analyse non validée.`
+  return 'Montées : des modifications de bornes ou de liste ne sont pas enregistrées.'
 })
 
 /** Travail en attente sur l'onglet Tunnels, ou `null`. */
@@ -574,23 +582,12 @@ const tunnelExitSummary = computed(() => {
     return 'Tunnels : création en cours (non enregistrée).'
   }
   if (!tunnelExitWork.value) return null
-  if (tunnelsStore.dirty) {
-    return 'Tunnels : des bornes ou des créations ne sont pas enregistrées.'
-  }
-  return `Tunnels : ${tunnelExaminedCount.value} groupe(s) examiné(s) sur ${tunnelCount.value}, validation globale non posée.`
+  return 'Tunnels : des bornes ou des créations ne sont pas enregistrées.'
 })
 
 /** Du travail serait perdu en quittant maintenant. */
 const hasExitWork = computed(
   () => climbExitSummary.value !== null || tunnelExitSummary.value !== null,
-)
-
-/** Cible de la proposition d'enregistrement : l'onglet actif. */
-const saveProposalMode = computed<'climbs' | 'tunnels'>(() => activeTab.value)
-const saveProposalCount = computed(() =>
-  activeTab.value === 'tunnels'
-    ? ownTunnelGroups.value.length
-    : climbTotalCount.value,
 )
 
 const totalDistanceM = computed(() => {
@@ -1231,20 +1228,30 @@ async function onSplitClimb(id: number): Promise<void> {
 }
 
 /**
- * Bascule le marqueur d'examen d'une montée.
+ * Bascule le marqueur d'examen d'une montée et l'enregistre immédiatement.
  *
- * Aucun appel IPC : le marqueur est une modification en attente, comme un
- * déplacement de borne — il part avec le fichier au prochain enregistrement, et
- * il fige les bornes tant qu'il est posé.
+ * Le marqueur est persisté sans attendre « Valider » : l'icône du circuit suit
+ * chaque validation individuelle. Seules les bornes en attente de sauvegarde
+ * partent en même temps, comme pour un enregistrement ordinaire.
  */
-function onValidateClimb(id: number): void {
+async function onValidateClimb(id: number): Promise<void> {
   if (isSharedClimb(id)) {
     ui.showInfo(
       'Montée identique à la trace principale : sa validation est héritée.',
     )
     return
   }
-  altimetrieStore.toggleClimbValidated(id)
+  if (!traceId.value) return
+  try {
+    await altimetrieStore.toggleClimbValidated(traceId.value, id)
+    await reloadRegistry()
+  } catch (error) {
+    const message =
+      typeof error === 'string'
+        ? error
+        : "Enregistrement du marqueur d'examen de la montée impossible."
+    ui.showError(message)
+  }
 }
 
 /**
@@ -1262,6 +1269,7 @@ async function onValidateTunnel(id: string): Promise<void> {
   }
   try {
     await tunnelsStore.toggleGroupValidated(id)
+    await reloadRegistry()
   } catch (error) {
     reportTunnelError(
       error,
@@ -1302,12 +1310,6 @@ async function onMergeClimb(id: number): Promise<void> {
       typeof error === 'string' ? error : 'Fusion des montées impossible.'
     ui.showError(message)
   }
-}
-
-/** « Sauvegarder » depuis la proposition de fin d'examen. */
-async function onSaveProposalConfirmed(): Promise<void> {
-  dialogSaveProposalOpen.value = false
-  await onSaveClicked()
 }
 
 /** Quitte sans enregistrer : les créations en cours sont abandonnées. */
@@ -1394,6 +1396,16 @@ async function loadSession(): Promise<void> {
       ui.showWarning('Aucune trace alternative publiée pour ce circuit.')
       await switchVariant('main')
       return
+    }
+
+    // Source alternative : rattrape une modification de la principale faite
+    // analyse fermée (commande défensive, best-effort).
+    if (variant.value === 'alternative') {
+      try {
+        await invoke('alternative_sync', { traceId: traceId.value })
+      } catch (error) {
+        console.warn('[Altimetrie] Synchronisation alternative impossible :', error)
+      }
     }
 
     const source = variant.value
@@ -1507,6 +1519,33 @@ function confirmSwitch(): void {
   void switchVariant(pendingVariant.value)
 }
 
+/**
+ * Enregistre l'analyse de la source courante, puis bascule vers la source
+ * visée. La sauvegarde vaut validation, comme le bouton de la barre.
+ */
+async function saveAndSwitch(): Promise<void> {
+  if (savingSwitch.value || !traceId.value) return
+  const savesClimbs = climbExitWork.value
+  const savesTunnels = tunnelExitWork.value
+  savingSwitch.value = true
+  try {
+    if (savesClimbs) await altimetrieStore.save(traceId.value)
+    if (savesTunnels) await tunnelsStore.save(traceId.value)
+    await reloadRegistry()
+    if (savesClimbs || savesTunnels) ui.showSuccess('Analyse enregistrée.')
+    dialogSwitchOpen.value = false
+    await switchVariant(pendingVariant.value)
+  } catch (error) {
+    const message =
+      typeof error === 'string'
+        ? error
+        : "Enregistrement de l'analyse impossible."
+    ui.showError(message)
+  } finally {
+    savingSwitch.value = false
+  }
+}
+
 onMounted(async () => {
   if (!traceId.value) {
     ui.showError('Aucune trace à analyser.')
@@ -1541,42 +1580,6 @@ onUnmounted(() => {
   tunnelsStore.reset()
 })
 
-// ─── Proposition d'enregistrement à l'achèvement de l'examen ────────
-
-watch(
-  [() => climbExaminedCount.value, () => climbTotalCount.value],
-  ([examined, total], previous) => {
-    if (!sessionReady.value || activeTab.value !== 'climbs') return
-    if (dialogExitOpen.value || dialogRecalcOpen.value) return
-    const previousExamined = previous?.[0] ?? 0
-    if (
-      total > 0 &&
-      examined === total &&
-      previousExamined !== total &&
-      !altimetrieStore.validated
-    ) {
-      dialogSaveProposalOpen.value = true
-    }
-  },
-)
-
-watch(
-  [() => tunnelExaminedCount.value, () => ownTunnelGroups.value.length],
-  ([examined, total], previous) => {
-    if (!sessionReady.value || activeTab.value !== 'tunnels') return
-    if (dialogExitOpen.value || dialogRecalcOpen.value) return
-    const previousExamined = previous?.[0] ?? 0
-    if (
-      total > 0 &&
-      examined === total &&
-      previousExamined !== total &&
-      !tunnelsStore.validated
-    ) {
-      dialogSaveProposalOpen.value = true
-    }
-  },
-)
-
 onBeforeRouteLeave(() => {
   if (leaving.value) return true
   if (!hasExitWork.value) {
@@ -1585,7 +1588,6 @@ onBeforeRouteLeave(() => {
     return true
   }
   if (dialogExitOpen.value) return false
-  dialogSaveProposalOpen.value = false
   dialogExitOpen.value = true
   return false
 })

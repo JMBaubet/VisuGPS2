@@ -16,7 +16,7 @@
 //! `altimetrie_validated`, afin que l'icône du circuit puisse les lire sans
 //! ouvrir le fichier.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -258,6 +258,30 @@ pub fn group_count(tunnels: &[Tunnel]) -> u32 {
         }
     }
     groups.len() as u32 + singles
+}
+
+/// Nombre de tunnels logiques **entièrement validés**.
+///
+/// Un groupe ne compte que si tous ses tronçons portent le marqueur d'examen :
+/// c'est la somme des validations individuelles qui fait avancer l'icône du
+/// circuit, jamais la validation globale de l'analyse.
+pub fn validated_group_count(tunnels: &[Tunnel]) -> u32 {
+    let mut groups: HashMap<&str, bool> = HashMap::new();
+    let mut singles = 0_u32;
+    for tunnel in tunnels {
+        match tunnel.group_id.as_deref() {
+            Some(group) => {
+                let complete = groups.entry(group).or_insert(true);
+                *complete &= tunnel.valide;
+            }
+            None => {
+                if tunnel.valide {
+                    singles += 1;
+                }
+            }
+        }
+    }
+    groups.values().filter(|complete| **complete).count() as u32 + singles
 }
 
 /// Entrée de `regions.json`, produite depuis l'index Geofabrik.

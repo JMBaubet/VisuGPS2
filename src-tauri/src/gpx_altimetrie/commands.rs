@@ -130,7 +130,8 @@ pub fn positive_gain(profile: &[AltimetrieProfilePoint]) -> f64 {
         .sum()
 }
 
-/// Pose l'état de validation, le nombre de montées et le D+ lissé du registre.
+/// Pose l'état de validation, le nombre de montées, la somme des validations
+/// individuelles et le D+ lissé du registre.
 ///
 /// La mutation passe par `update_registry` : chargement, modification et
 /// écriture forment une section critique, sans quoi une écriture concurrente
@@ -142,6 +143,7 @@ fn set_validation_state(
     trace_id: &str,
     validated: bool,
     climb_count: Option<u32>,
+    validated_climb_count: Option<u32>,
     dplus_m: Option<f64>,
 ) -> Result<(), String> {
     update_registry(&get_traces_path(mode_dir), |registry| {
@@ -149,6 +151,9 @@ fn set_validation_state(
             entry.altimetrie_validated = validated;
             if let Some(count) = climb_count {
                 entry.altimetrie_climb_count = Some(count);
+            }
+            if let Some(count) = validated_climb_count {
+                entry.altimetrie_validated_climb_count = Some(count);
             }
             entry.altimetrie_dplus_m = dplus_m;
         }
@@ -164,11 +169,19 @@ fn set_validation_state_variant(
     variant: Option<&str>,
     validated: bool,
     climb_count: Option<u32>,
+    validated_climb_count: Option<u32>,
     dplus_m: Option<f64>,
 ) -> Result<(), String> {
     validate_variant(variant)?;
     match variant {
-        None => set_validation_state(mode_dir, trace_id, validated, climb_count, dplus_m),
+        None => set_validation_state(
+            mode_dir,
+            trace_id,
+            validated,
+            climb_count,
+            validated_climb_count,
+            dplus_m,
+        ),
         Some(_) => update_registry(&get_traces_path(mode_dir), |registry| {
             let entry = registry
                 .iter_mut()
@@ -181,9 +194,56 @@ fn set_validation_state_variant(
             if let Some(count) = climb_count {
                 meta.altimetrie_climb_count = Some(count);
             }
+            if let Some(count) = validated_climb_count {
+                meta.altimetrie_validated_climb_count = Some(count);
+            }
             meta.dplus_m = dplus_m;
             Ok(())
         }),
+    }
+}
+
+/// Met à jour les compteurs de montées (total et validées), sans toucher à la
+/// validation globale de l'analyse ni au D+.
+///
+/// Appelé par l'enregistrement immédiat d'un marqueur d'examen : l'icône du
+/// circuit avance sur les validations individuelles.
+fn set_examination_counts_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    variant: Option<&str>,
+    climb_count: u32,
+    validated_climb_count: u32,
+) {
+    if validate_variant(variant).is_err() {
+        return;
+    }
+    let traces_path = get_traces_path(mode_dir);
+    if !traces_path.exists() {
+        return;
+    }
+    let result = update_registry(&traces_path, |registry| {
+        if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
+            match variant {
+                None => {
+                    entry.altimetrie_climb_count = Some(climb_count);
+                    entry.altimetrie_validated_climb_count = Some(validated_climb_count);
+                }
+                Some(_) => {
+                    if let Some(meta) = entry.alternative.as_mut() {
+                        meta.altimetrie_climb_count = Some(climb_count);
+                        meta.altimetrie_validated_climb_count = Some(validated_climb_count);
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!(
+            "[altimetrie] compteurs de montées non mis à jour pour {} : {}",
+            trace_id, error
+        );
     }
 }
 
@@ -198,6 +258,7 @@ fn clear_validated_variant(
     trace_id: &str,
     variant: Option<&str>,
     climb_count: usize,
+    validated_climb_count: usize,
     dplus_m: f64,
 ) {
     let traces_path = get_traces_path(mode_dir);
@@ -210,6 +271,7 @@ fn clear_validated_variant(
         variant,
         false,
         Some(climb_count as u32),
+        Some(validated_climb_count as u32),
         Some(dplus_m),
     ) {
         eprintln!(
@@ -238,6 +300,7 @@ fn clear_analysis_state_variant(mode_dir: &Path, trace_id: &str, variant: Option
                 None => {
                     entry.altimetrie_validated = false;
                     entry.altimetrie_climb_count = None;
+                    entry.altimetrie_validated_climb_count = None;
                     entry.altimetrie_dplus_m = None;
                 }
                 Some(_) => {
@@ -246,6 +309,7 @@ fn clear_analysis_state_variant(mode_dir: &Path, trace_id: &str, variant: Option
                         .get_or_insert_with(crate::import_gpx::AlternativeMeta::default);
                     meta.altimetrie_validated = false;
                     meta.altimetrie_climb_count = None;
+                    meta.altimetrie_validated_climb_count = None;
                     meta.dplus_m = None;
                 }
             }
@@ -259,40 +323,70 @@ fn clear_analysis_state_variant(mode_dir: &Path, trace_id: &str, variant: Option
     }
 }
 
-/// Rattrapage du nombre de montées sur les registres antérieurs au champ.
+/// Rattrapage des compteurs de montées (total et validées) sur les registres
+/// antérieurs aux champs, pour la principale **et** l'alternative.
 ///
-/// Appelé par `get_traces` : pour chaque trace dont l'analyse est **validée**
-/// mais dont le compteur est inconnu (`None`), relit `altimetrie.json` et
-/// persiste le nombre de montées. **Idempotent** — une fois le champ renseigné,
-/// plus aucun fichier n'est lu. Best-effort : un échec est loggé sans empêcher
-/// la liste des traces de se charger.
+/// Appelé par `get_traces` : dès qu'un des deux compteurs est inconnu et qu'une
+/// analyse existe, relit `altimetrie.json` et persiste les deux. **Idempotent**
+/// — une fois les champs renseignés, plus aucun fichier n'est lu. Best-effort :
+/// un échec est loggé sans empêcher la liste des traces de se charger.
 pub fn backfill_climb_count(mode_dir: &Path) {
     let traces_path = get_traces_path(mode_dir);
     let registry = load_registry(&traces_path);
-    let pending: Vec<(String, u32)> = registry
-        .iter()
-        .filter(|trace| {
-            trace.altimetrie_validated && trace.altimetrie_climb_count.is_none()
-        })
-        .filter_map(|trace| {
-            let file = file::load_file(
+    // (trace, alternative, nombre de montées, montées validées)
+    let mut pending: Vec<(String, bool, u32, u32)> = Vec::new();
+
+    for trace in &registry {
+        if trace.altimetrie_climb_count.is_none()
+            || trace.altimetrie_validated_climb_count.is_none()
+        {
+            if let Some(file) = file::load_file(
                 &file::file_path(mode_dir, &trace.id),
                 &trace.id,
-            )?;
-            Some((trace.id.clone(), file.climbs.len() as u32))
-        })
-        .collect();
+            ) {
+                pending.push((
+                    trace.id.clone(),
+                    false,
+                    file.climbs.len() as u32,
+                    file.climbs.iter().filter(|climb| climb.valide).count() as u32,
+                ));
+            }
+        }
+
+        let alternative_incomplete = trace.alternative.as_ref().is_some_and(|meta| {
+            meta.altimetrie_climb_count.is_none()
+                || meta.altimetrie_validated_climb_count.is_none()
+        });
+        if alternative_incomplete {
+            let path = file::file_path_variant(mode_dir, &trace.id, Some("alternative"));
+            if let Some(file) = file::load_file(&path, &trace.id) {
+                pending.push((
+                    trace.id.clone(),
+                    true,
+                    file.climbs.len() as u32,
+                    file.climbs.iter().filter(|climb| climb.valide).count() as u32,
+                ));
+            }
+        }
+    }
 
     if pending.is_empty() {
         return;
     }
 
     if let Err(error) = update_registry(&traces_path, |registry| {
-        for (trace_id, count) in &pending {
-            if let Some(entry) = registry.iter_mut().find(|t| t.id == *trace_id) {
-                if entry.altimetrie_climb_count.is_none() {
-                    entry.altimetrie_climb_count = Some(*count);
+        for (trace_id, alternative, count, validated) in &pending {
+            let Some(entry) = registry.iter_mut().find(|t| t.id == *trace_id) else {
+                continue;
+            };
+            if *alternative {
+                if let Some(meta) = entry.alternative.as_mut() {
+                    meta.altimetrie_climb_count = Some(*count);
+                    meta.altimetrie_validated_climb_count = Some(*validated);
                 }
+            } else {
+                entry.altimetrie_climb_count = Some(*count);
+                entry.altimetrie_validated_climb_count = Some(*validated);
             }
         }
         Ok(())
@@ -316,7 +410,7 @@ pub fn backfill_climb_count(mode_dir: &Path) {
 pub fn backfill_dplus(mode_dir: &Path) {
     let traces_path = get_traces_path(mode_dir);
     let registry = load_registry(&traces_path);
-    let pending: Vec<(String, f64, u32)> = registry
+    let pending: Vec<(String, f64, u32, u32)> = registry
         .iter()
         .filter(|trace| trace.altimetrie_dplus_m.is_none())
         .filter_map(|trace| {
@@ -328,6 +422,7 @@ pub fn backfill_dplus(mode_dir: &Path) {
                 trace.id.clone(),
                 positive_gain(&file.profile),
                 file.climbs.len() as u32,
+                file.climbs.iter().filter(|climb| climb.valide).count() as u32,
             ))
         })
         .collect();
@@ -337,13 +432,16 @@ pub fn backfill_dplus(mode_dir: &Path) {
     }
 
     if let Err(error) = update_registry(&traces_path, |registry| {
-        for (trace_id, dplus, count) in &pending {
+        for (trace_id, dplus, count, validated) in &pending {
             if let Some(entry) = registry.iter_mut().find(|t| t.id == *trace_id) {
                 if entry.altimetrie_dplus_m.is_none() {
                     entry.altimetrie_dplus_m = Some(*dplus);
                 }
                 if entry.altimetrie_climb_count.is_none() {
                     entry.altimetrie_climb_count = Some(*count);
+                }
+                if entry.altimetrie_validated_climb_count.is_none() {
+                    entry.altimetrie_validated_climb_count = Some(*validated);
                 }
             }
         }
@@ -400,7 +498,15 @@ pub fn detect_impl_variant(
     identity::carry_tombstones(existing.as_ref(), &mut file);
     file::save_file(&path, &file)?;
     let dplus = positive_gain(&file.profile);
-    clear_validated_variant(mode_dir, trace_id, variant, file.climbs.len(), dplus);
+    let validated_count = file.climbs.iter().filter(|climb| climb.valide).count();
+    clear_validated_variant(
+        mode_dir,
+        trace_id,
+        variant,
+        file.climbs.len(),
+        validated_count,
+        dplus,
+    );
     // Trace exploitable : paramètres effectifs et résultat, pour expliquer un
     // écart constaté entre deux analyses (valeurs hors bornes, surcharges…).
     println!(
@@ -522,14 +628,54 @@ pub fn save_impl_variant(
         true,
         variant,
     )?;
+    let validated_count = file.climbs.iter().filter(|climb| climb.valide).count() as u32;
     set_validation_state_variant(
         mode_dir,
         trace_id,
         variant,
         true,
         Some(file.climbs.len() as u32),
+        Some(validated_count),
         Some(positive_gain(&file.profile)),
     )?;
+    Ok(file)
+}
+
+/// Reconstruit l'analyse avec les montées éditées, l'écrit et met à jour la
+/// **somme des validations individuelles** sans poser la validation globale.
+///
+/// Appelé à chaque bascule d'un marqueur d'examen : le marqueur est enregistré
+/// immédiatement, mais l'analyse reste « à valider » au sens du registre — seule
+/// la somme des marqueurs fait avancer l'icône du circuit.
+pub fn save_examination_impl_variant(
+    mode_dir: &Path,
+    trace_id: &str,
+    gpx_path: &Path,
+    source: &str,
+    params: &AltimetrieParams,
+    updated_at: &str,
+    climbs: &[AltimetrieClimbEdit],
+    variant: Option<&str>,
+) -> Result<AltimetrieFile, String> {
+    let file = rebuild_impl_variant(
+        mode_dir,
+        trace_id,
+        gpx_path,
+        source,
+        params,
+        updated_at,
+        climbs,
+        true,
+        variant,
+    )?;
+    let validated_count = file.climbs.iter().filter(|climb| climb.valide).count() as u32;
+    set_examination_counts_variant(
+        mode_dir,
+        trace_id,
+        variant,
+        file.climbs.len() as u32,
+        validated_count,
+    );
     Ok(file)
 }
 
@@ -829,6 +975,58 @@ pub async fn altimetrie_save(
     if variant.is_none() {
         // L'analyse principale vient de changer : l'alternative hérite de ses
         // validations et bornes.
+        crate::gpx_alternative::sync::push_climbs_best_effort(&mode_dir, &trace_id);
+    }
+    Ok(file)
+}
+
+/// Enregistre les **marqueurs d'examen** des montées sans valider l'analyse.
+///
+/// Appelée à chaque bascule d'une montée : le marqueur est persisté tout de
+/// suite (l'icône du circuit avance sans attendre « Valider »), et
+/// `altimetrie_validated` reste inchangé. Les bornes éventuellement éditées
+/// suivent, comme pour une sauvegarde ordinaire.
+#[tauri::command]
+pub async fn altimetrie_save_examination(
+    app: tauri::AppHandle,
+    trace_id: String,
+    climbs: Vec<AltimetrieClimbEdit>,
+    variant: Option<String>,
+) -> Result<AltimetrieFile, String> {
+    let mode_dir = get_mode_dir(&app)?;
+    let variant = variant.as_deref();
+    let existing = file::load_file(
+        &file::file_path_variant(&mode_dir, &trace_id, variant),
+        &trace_id,
+    )
+    .ok_or_else(|| {
+        format!(
+            "Altimétrie absente pour la trace {} : relancez la détection.",
+            trace_id
+        )
+    })?;
+    let (source, gpx_path) = resolve_trace(&mode_dir, &trace_id, variant)?;
+
+    let file = save_examination_impl_variant(
+        &mode_dir,
+        &trace_id,
+        &gpx_path,
+        &source,
+        &existing.params,
+        &iso_now(),
+        &climbs,
+        variant,
+    )?;
+
+    println!(
+        "[altimetrie] examen trace={} montées={} validées={}",
+        trace_id,
+        file.climbs.len(),
+        file.climbs.iter().filter(|climb| climb.valide).count()
+    );
+    if variant.is_none() {
+        // Une validation individuelle de la principale est héritée par
+        // l'alternative.
         crate::gpx_alternative::sync::push_climbs_best_effort(&mode_dir, &trace_id);
     }
     Ok(file)

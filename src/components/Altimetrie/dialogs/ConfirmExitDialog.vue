@@ -53,10 +53,11 @@
 /**
  * Confirmation de sortie de la vue Altimétrie.
  *
- * La vue résume par onglet le travail à perdre : modifications non enregistrées,
- * examens non validés (montées) ou validation globale non posée (tunnels), et
- * création en cours. Trois issues : rester, quitter sans sauvegarder, ou
- * enregistrer les analyses concernées puis quitter.
+ * La vue résume par onglet le travail réellement non enregistré : modifications
+ * de bornes, de liste ou créations en cours. Les marqueurs d'examen, eux, sont
+ * enregistrés à chaque bascule et ne déclenchent plus cette confirmation.
+ * Trois issues : rester, quitter sans sauvegarder, ou enregistrer les analyses
+ * concernées puis quitter.
  */
 defineProps<{
   modelValue: boolean

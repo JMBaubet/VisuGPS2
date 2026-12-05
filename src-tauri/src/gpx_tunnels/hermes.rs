@@ -26,8 +26,8 @@ use crate::import_gpx::{get_traces_path, update_registry, validate_variant};
 use super::file;
 use super::identity;
 use super::types::{
-    group_count, Tunnel, TunnelDetection, TunnelFile, TunnelParams, FILE_VERSION,
-    STATUS_OUTSIDE_COVERAGE, STATUS_SUCCESS, STATUS_WAITING_VALIDATE,
+    group_count, validated_group_count, Tunnel, TunnelDetection, TunnelFile, TunnelParams,
+    FILE_VERSION, STATUS_OUTSIDE_COVERAGE, STATUS_SUCCESS, STATUS_WAITING_VALIDATE,
 };
 
 /// Contrôle altimétrique désactivé : le serveur ne fait qu'annoter un tunnel
@@ -324,6 +324,7 @@ pub fn commit_hermes_detection_variant_with_points(
             None => {
                 entry.tunnels_status = Some(status.to_string());
                 entry.tunnels_count = Some(count);
+                entry.tunnels_validated_count = Some(validated_group_count(&file.tunnels));
             }
             Some(_) => {
                 let meta = entry
@@ -331,6 +332,7 @@ pub fn commit_hermes_detection_variant_with_points(
                     .get_or_insert_with(Default::default);
                 meta.tunnels_status = Some(status.to_string());
                 meta.tunnels_count = Some(count);
+                meta.tunnels_validated_count = Some(validated_group_count(&file.tunnels));
             }
         }
         Ok(false)

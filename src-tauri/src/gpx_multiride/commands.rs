@@ -45,7 +45,9 @@ use super::editing;
 use super::file;
 use super::identity;
 use super::projection;
-use super::types::{MultirideArchive, MultirideDetectionResult, MultirideParams};
+use super::types::{
+    MultirideArchive, MultirideDetectionResult, MultirideParams, STATUS_PENDING, STATUS_VALIDATED,
+};
 
 // ─── Lecture des paramètres ───────────────────────────────────────────
 
@@ -526,7 +528,7 @@ pub fn set_passage_bounds_impl_variant(
     let points = detection::load_points(&gpx_path)?;
     let geom = projection::build_geometry(&points)?;
 
-    let updated = editing::set_bounds(
+    let updated = settle_validation(editing::set_bounds(
         &archive,
         segment,
         passage,
@@ -541,7 +543,7 @@ pub fn set_passage_bounds_impl_variant(
                 })
                 .ok_or_else(|| format!("Point {} introuvable dans la trace.", raw))
         },
-    )?;
+    )?);
 
     save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
     set_status_variant(mode_dir, trace_id, &updated, variant)?;
@@ -623,7 +625,7 @@ pub fn merge_impl_variant(
     variant: Option<&str>,
 ) -> Result<MultirideArchive, String> {
     validate_variant(variant)?;
-    let updated = adjustments::merge_segment(&archive, segment)?;
+    let updated = settle_validation(adjustments::merge_segment(&archive, segment)?);
     save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
     set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
@@ -648,7 +650,7 @@ pub fn toggle_fp_impl_variant(
     variant: Option<&str>,
 ) -> Result<MultirideArchive, String> {
     validate_variant(variant)?;
-    let updated = adjustments::toggle_fp(&archive, segment)?;
+    let updated = settle_validation(adjustments::toggle_fp(&archive, segment)?);
     save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
     set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
@@ -673,7 +675,7 @@ pub fn undo_impl_variant(
     variant: Option<&str>,
 ) -> Result<MultirideArchive, String> {
     validate_variant(variant)?;
-    let updated = adjustments::undo_segment(&archive, segment)?;
+    let updated = settle_validation(adjustments::undo_segment(&archive, segment)?);
     save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
     set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
@@ -698,7 +700,7 @@ pub fn validate_segment_impl_variant(
     variant: Option<&str>,
 ) -> Result<MultirideArchive, String> {
     validate_variant(variant)?;
-    let updated = adjustments::validate_segment(&archive, segment)?;
+    let updated = settle_validation(adjustments::validate_segment(&archive, segment)?);
     save_adjusted_variant(mode_dir, trace_id, &updated, variant)?;
     set_status_variant(mode_dir, trace_id, &updated, variant)?;
     Ok(updated)
@@ -766,6 +768,133 @@ fn save_adjusted(
         ));
     }
     file::save_file(&file::file_path(mode_dir, trace_id), archive)
+}
+
+/// Valide automatiquement une détection dont **tous** les segments ont reçu un
+/// verdict.
+///
+/// La validation suit la somme des décisions individuelles, comme les montées
+/// et les tunnels : aucun enregistrement global n'est plus demandé à la sortie
+/// de la vue. Une détection vide reste `none` par `status()`, quel que soit le
+/// drapeau.
+fn settle_validation(archive: MultirideArchive) -> MultirideArchive {
+    if !archive.passages.is_empty() && archive.all_segments_treated() {
+        MultirideArchive {
+            valide: true,
+            ..archive
+        }
+    } else {
+        archive
+    }
+}
+
+/// Aligne les détections d'un registre antérieur sur la validation automatique.
+///
+/// Deux corrections symétriques, fichier compris :
+/// - `pending` + `multiride_complete = true` → validé (`valide = true`) ;
+/// - `validated` + `multiride_complete = false` → remis à valider.
+///
+/// Appelé par `get_traces`, idempotent. Une fois le statut aligné, plus aucun
+/// fichier n'est relu.
+pub fn settle_complete_validations(mode_dir: &Path) {
+    let traces_path = get_traces_path(mode_dir);
+    let registry = load_registry(&traces_path);
+    // (trace, alternative, statut, complétude)
+    let mut updates: Vec<(String, bool, String, bool)> = Vec::new();
+
+    for trace in &registry {
+        let main_status = trace.multiride_status.as_deref();
+        let main_validated = main_status == Some(STATUS_VALIDATED);
+        let main_complete = trace.multiride_complete == Some(true);
+        if matches!(main_status, Some(STATUS_PENDING) | Some(STATUS_VALIDATED))
+            && main_complete != main_validated
+        {
+            if let Some(mut archive) = load_impl(mode_dir, &trace.id) {
+                let complete = !archive.passages.is_empty() && archive.all_segments_treated();
+                let mut saved = true;
+                if archive.valide != complete {
+                    archive.valide = complete;
+                    let path = file::file_path(mode_dir, &trace.id);
+                    if let Err(error) = file::save_file(&path, &archive) {
+                        eprintln!(
+                            "[multiride] alignement du fichier impossible ({}): {}",
+                            trace.id, error
+                        );
+                        saved = false;
+                    }
+                }
+                if saved {
+                    updates.push((
+                        trace.id.clone(),
+                        false,
+                        archive.status().to_string(),
+                        complete,
+                    ));
+                }
+            }
+        }
+
+        let alternative = trace.alternative.as_ref();
+        let alt_status = alternative.and_then(|meta| meta.multiride_status.as_deref());
+        let alt_validated = alt_status == Some(STATUS_VALIDATED);
+        let alt_complete = alternative.and_then(|meta| meta.multiride_complete) == Some(true);
+        if matches!(alt_status, Some(STATUS_PENDING) | Some(STATUS_VALIDATED))
+            && alt_complete != alt_validated
+        {
+            if let Some(mut archive) =
+                load_impl_variant(mode_dir, &trace.id, Some("alternative"))
+            {
+                let complete = !archive.passages.is_empty() && archive.all_segments_treated();
+                let mut saved = true;
+                if archive.valide != complete {
+                    archive.valide = complete;
+                    let path =
+                        file::file_path_variant(mode_dir, &trace.id, Some("alternative"));
+                    if let Err(error) = file::save_file(&path, &archive) {
+                        eprintln!(
+                            "[multiride] alignement du fichier alternatif impossible ({}): {}",
+                            trace.id, error
+                        );
+                        saved = false;
+                    }
+                }
+                if saved {
+                    updates.push((
+                        trace.id.clone(),
+                        true,
+                        archive.status().to_string(),
+                        complete,
+                    ));
+                }
+            }
+        }
+    }
+
+    if updates.is_empty() {
+        return;
+    }
+    if let Err(error) = update_registry(&traces_path, |registry| {
+        for (trace_id, alternative, status, complete) in &updates {
+            let Some(entry) = registry.iter_mut().find(|trace| trace.id == *trace_id) else {
+                continue;
+            };
+            if *alternative {
+                if let Some(meta) = entry.alternative.as_mut() {
+                    meta.multiride_status = Some(status.clone());
+                    meta.multiride_complete = Some(*complete);
+                }
+            } else {
+                entry.multiride_status = Some(status.clone());
+                entry.multiride_complete = Some(*complete);
+            }
+        }
+        Ok(())
+    }) {
+        eprintln!(
+            "[multiride] alignement des validations complètes impossible : {}",
+            error
+        );
+    }
 }
 
 /// Variante d'écriture de l'état ajusté pour la source demandée.

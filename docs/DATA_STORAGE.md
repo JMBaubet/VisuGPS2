@@ -140,9 +140,11 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
     "communes_status": "none",
     "altimetrie_validated": false,
     "altimetrie_climb_count": 6,
+    "altimetrie_validated_climb_count": 2,
     "altimetrie_dplus_m": 2106.4,
     "tunnels_status": "waiting_validate",
-    "tunnels_count": 3
+    "tunnels_count": 3,
+    "tunnels_validated_count": 1
   }
 ]
 ```
@@ -151,23 +153,25 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
 
 **Archivage de l'audit** (`audit_archived`) : `true` quand un audit **appliqué** a laissé une archive dans le dossier de la trace (`audit.json`). Ce drapeau, lu par la carte du circuit, **colore** l'icône `mdi-map-marker-path` d'accès à la vue `/audit`, présente pour **toute trace propre** : **verte** quand il est vrai (« Voir les anomalies de la source » — anomalies et traitements consultables), **bleue** quand il est faux (« Modifier la source » — la vue charge le GPX, sans anomalie, pour les déports et portions). Posé par `audit_validate`, en même temps que `"clean"` ; absent des registres antérieurs → `false` (ces audits n'ont pas laissé d'archive, et les corrections ne sont pas restituables).
 
-**Statut des passages multiples** (`multiride_status`) : `"none"` (détection jouée, aucune portion répétée), `"pending"` (au moins un passage reste à valider — **l'édition caméra est fermée**) ou `"validated"` (passages validés). Il vaut `null` pour une trace dont la détection n'a pas été jouée : la valeur est **permissive**, la barrière ne s'appliquant qu'aux traces détectées depuis l'introduction du module. Posé par `multiride_detect` (`none`/`pending`) et par `multiride_validate` (`validated`), et **reposé par chacune des commandes de geste** — approbation, fusion, faux positif, annulation, réinitialisation — : un geste invalide la validation de la détection, donc le statut retombe à `pending` (ou `none` si la détection ne trouve plus rien) et la barrière se referme. Comme `audit_archived`, ce champ évite à la carte du circuit de lire un fichier pour connaître l'état de la trace.
+**Statut des passages multiples** (`multiride_status`) : `"none"` (détection jouée, aucune portion répétée), `"pending"` (au moins un segment reste sans verdict — **l'édition caméra est fermée**) ou `"validated"` (tous les segments jugés). Il vaut `null` pour une trace dont la détection n'a pas été jouée : la valeur est **permissive**. Posé par `multiride_detect` (`none`/`pending`) et **reposé par chaque geste** — approbation, fusion, faux positif, annulation, édition de bornes : `validated` dès que le geste laisse **tous** les segments jugés, `pending` sinon. Aucun enregistrement global n'est demandé à la sortie de la vue. `get_traces` aligne les registres antérieurs (`settle_complete_validations`, fichier compris) : une détection complète restée `pending` est validée, et une validation globale posée alors qu'un segment reste sans verdict est retirée. Comme `audit_archived`, ce champ évite à la carte du circuit de lire un fichier pour connaître l'état de la trace.
 
-**Complétude des passages multiples** (`multiride_complete`) : `true` quand **chaque segment** de la détection a reçu un verdict — approuvé ou écarté. Distinct de `multiride_status` : une validation globale peut être posée alors que des segments restent à examiner. `null` sur un registre antérieur au champ ; `get_traces` le calcule depuis `multiride.json` et le persiste au premier chargement (rattrapage idempotent). La carte du circuit s'en sert pour colorer l'icône `mdi-repeat` : **verte** seulement si la validation est globale et complète, **jaune** sinon.
+**Complétude des passages multiples** (`multiride_complete`) : `true` quand **chaque segment** de la détection a reçu un verdict — approuvé ou écarté. Depuis la validation automatique, `validated` implique `complete` pour une détection non vide ; le champ reste stocké séparément car il est calculé sur les segments et sert au rattrapage. `null` sur un registre antérieur au champ ; `get_traces` le calcule depuis `multiride.json` et le persiste au premier chargement (rattrapage idempotent). La carte du circuit s'en sert pour l'icône `mdi-repeat` : **orange foncé** si la principale a des segments sans verdict, **orange clair** si la principale est complète mais l'alternative non, **verte** quand les deux sont complètes, blanche sans segment.
 
 **Détection des communes** (`communes_status`, `communes_completed`) : `communes_status` est le **tri-état** — `"none"` (aucune description), `"partial"` (description écrite, mais **plus de 5 %** de la trace hors de toute commune : trace hors couverture, ou artefact `communes.geojson` incomplet), `"complete"`. Le booléen hérité `communes_completed` n'est `true` que pour `"complete"` : une détection partielle n'est pas considérée terminée, et la carte du circuit affiche l'icône `mdi-city` en **jaune** (clic : fenêtre de consultation, pour relancer). `communes_status` absent d'un registre antérieur est dérivé de `communes_completed` **au chargement**, sans réécriture. Une trace `"none"` est éligible au rattrapage automatique du lancement ; une trace `"partial"` ne l'est pas — le recalcul est **manuel**. Posés par `communes_detect_hermes` (et le moteur Overpass historique), reposés à `"none"` et `false` par `audit_validate` — le GPX réécrit change la géométrie de la trace — et par `communes_reset`.
 
-**Validation de l'altimétrie** (`altimetrie_validated`) : `true` quand l'**opérateur** a sauvegardé l'analyse depuis la vue `/altimetrie` — la première sauvegarde vaut validation du profil et des montées. L'information **absente** vaut `false` : la génération automatique du fichier (import d'une trace propre, validation d'audit) n'est qu'une proposition, elle ne vaut pas validation. Posé par `altimetrie_save`, reposé à `false` par `altimetrie_detect` (recalcul explicite ou génération à l'ouverture) et par `audit_validate` (le GPX réécrit produit une nouvelle analyse). C'est ce drapeau, lu par la carte du circuit sans lire de fichier, qui colore l'icône `mdi-terrain` — jaune tant que l'analyse reste à valider, verte ensuite.
+**Validation de l'altimétrie** (`altimetrie_validated`) : `true` quand l'**opérateur** a sauvegardé l'analyse depuis la vue `/altimetrie` — la première sauvegarde vaut validation du profil et des montées. L'information **absente** vaut `false` : la génération automatique du fichier (import d'une trace propre, validation d'audit) n'est qu'une proposition, elle ne vaut pas validation. Posé par `altimetrie_save`, reposé à `false` par `altimetrie_detect` (recalcul explicite ou génération à l'ouverture) et par `audit_validate` (le GPX réécrit produit une nouvelle analyse). L'icône combinée du circuit ne s'appuie plus sur ce drapeau : elle suit les validations **individuelles** (voir les compteurs ci-dessous).
 
-**Nombre de montées** (`altimetrie_climb_count`) : nombre de montées de `altimetrie.json`, posé par `altimetrie_save` et par `altimetrie_detect`. Il permet à la carte de rendre l'icône `mdi-terrain` **blanche** quand l'analyse est validée mais ne contient aucune montée, sans relire le fichier. `null` sur un registre antérieur au champ ; `get_traces` le calcule pour les analyses **validées** (rattrapage idempotent) et le persiste. `audit_validate` le repose à `null`, la régénération qui suit le réécrivant.
+**Nombre de montées** (`altimetrie_climb_count`) : nombre de montées de `altimetrie.json`, posé par `altimetrie_save`, `altimetrie_save_examination` et `altimetrie_detect`. Il permet à la carte de distinguer une analyse **sans montée** d'une analyse absente, sans relire le fichier. `null` sur un registre antérieur ou quand aucune analyse n'existe ; `get_traces` le calcule dès qu'`altimetrie.json` existe (rattrapage idempotent) et le persiste. `audit_validate` le repose à `null`, la régénération qui suit le réécrivant.
+
+**Montées validées** (`altimetrie_validated_climb_count`) : nombre de montées dont le marqueur d'examen (`valide`) est posé. L'icône du circuit compare ce compteur à `altimetrie_climb_count` : montées incomplètes de la principale → orange foncé, de l'alternative → orange clair, et l'état final n'est atteint qu'une fois tout validé. Posé par `altimetrie_save`, `altimetrie_save_examination` (bascule immédiate d'une montée) et la synchronisation alternative ; une détection le repose à `0`. `null` sur un registre antérieur ; `backfill_climb_count` le relit pour la principale et l'alternative.
 
 **D+ lissé** (`altimetrie_dplus_m`) : somme des écarts positifs du **profil lissé** d'`altimetrie.json`, en mètres. C'est le dénivelé que la carte du circuit affiche : les `stats.positive_elevation_m` d'import ne le sont **jamais**, car ils additionnent le bruit altimétrique point à point du GPX (à 13 m de pas médian, 1 m d'écart médian, ils doublent souvent le chiffre d'un outil de routage). Le D+ est indépendant du seuil de détection des montées — une route vallonnée sans montée détectée en a un. Posé par `altimetrie_detect` et `altimetrie_save` ; `null` quand aucune analyse n'existe (la carte n'affiche alors **aucun D+**) ou sur un registre antérieur, auquel cas `get_traces` le calcule depuis le fichier (rattrapage idempotent). Une régénération efface d'abord le champ : si elle échoue, aucun D+ périmé n'est affiché.
 
-**Tunnels** (`tunnels_status`, `tunnels_count`) : `tunnels_status` vaut `waiting_validate` (fichier présent avec au moins un tunnel, pas encore validé par l'opérateur), `success` (validation opérateur, ou détection sans tunnel), `error`, `not_configured` ou `missing_pbf`. `tunnels_count` est le nombre de tunnels **logiques** — un groupe fusionné compte une fois. Ces champs alimentent l'icône combinée `mdi-tunnel` / `mdi-terrain` du circuit sans relire `tunnels.json`. `null` sur un registre antérieur ; `get_traces` fait un rattrapage pour les fichiers déjà présents (`backfill_state`). `audit_validate` les repose à `null` et supprime le fichier, la géométrie ayant changé.
+**Tunnels** (`tunnels_status`, `tunnels_count`, `tunnels_validated_count`) : `tunnels_status` vaut `waiting_validate` (fichier présent avec au moins un tunnel, pas encore validé par l'opérateur), `success` (validation opérateur, ou détection sans tunnel), `error`, `not_configured` ou `missing_pbf`. `tunnels_count` est le nombre de tunnels **logiques** — un groupe fusionné compte une fois. `tunnels_validated_count` compte les groupes dont **tous** les tronçons portent le marqueur d'examen : l'icône combinée `mdi-tunnel` / `mdi-terrain` compare les deux compteurs — tunnels incomplets de la principale → orange foncé, tous validés côté principale mais incomplets côté alternative → orange clair, puis passage aux montées. Ces champs alimentent la carte sans relire `tunnels.json`. `null` sur un registre antérieur ; `get_traces` fait un rattrapage pour les fichiers déjà présents (`backfill_state`). `audit_validate` les repose à `null` et supprime le fichier, la géométrie ayant changé.
 
 **Champs retirés** : `cleaning_status` et `cleaning_phase` ont disparu avec l'ancien module de nettoyage. Les registres qui les contiennent sont traités comme « pré-audit » (voir ci-dessous).
 
-**Rétrocompatibilité et registres pré-audit (D1)** : `favorite`, `is_displayed`, `audit_archived`, `communes_completed`, `communes_status`, `altimetrie_validated`, `altimetrie_climb_count`, `altimetrie_dplus_m` et `multiride_complete` ont `#[serde(default)]`, `audit_status` a `#[serde(default = "default_audit_status")]` (valeur `"needs_review"`) — un `traces.json` sans ces champs se charge donc sans erreur. `communes_status` absent est dérivé de `communes_completed` au chargement. `multiride_complete` est le seul à distinguer « absent » (`null`) de « faux » : c'est ce qui permet à `get_traces` de le rattraper une seule fois. En revanche, un registre au **format pré-audit**, c'est-à-dire contenant la clé `"cleaning_status"`, est **détecté et ignoré** par `load_registry` : la liste retournée est vide et le fichier **n'est jamais réécrit par le chargement**. Les traces concernées disparaissent de l'interface, mais leurs dossiers et fichiers GPX restent **intacts sur disque** (aucune perte de données). Le registre est réécrit au nouveau format au prochain import ; les entrées de l'ancien format ne sont alors plus référencées.
+**Rétrocompatibilité et registres pré-audit (D1)** : `favorite`, `is_displayed`, `audit_archived`, `communes_completed`, `communes_status`, `altimetrie_validated`, `altimetrie_climb_count`, `altimetrie_validated_climb_count`, `altimetrie_dplus_m`, `tunnels_validated_count` et `multiride_complete` ont `#[serde(default)]`, `audit_status` a `#[serde(default = "default_audit_status")]` (valeur `"needs_review"`) — un `traces.json` sans ces champs se charge donc sans erreur. `communes_status` absent est dérivé de `communes_completed` au chargement. `multiride_complete` est le seul à distinguer « absent » (`null`) de « faux » : c'est ce qui permet à `get_traces` de le rattraper une seule fois. En revanche, un registre au **format pré-audit**, c'est-à-dire contenant la clé `"cleaning_status"`, est **détecté et ignoré** par `load_registry` : la liste retournée est vide et le fichier **n'est jamais réécrit par le chargement**. Les traces concernées disparaissent de l'interface, mais leurs dossiers et fichiers GPX restent **intacts sur disque** (aucune perte de données). Le registre est réécrit au nouveau format au prochain import ; les entrées de l'ancien format ne sont alors plus référencées.
 
 ### `traces/{trace_id}/trace.geojson` — LineString GeoJSON
 
@@ -295,6 +299,13 @@ avec `source = "alternative.gpx"` : la détection est lancée à la publication
 posent `multirideStatus` / `multirideComplete` dans la méta. La validation
 alternative ne lève aucune barrière sur la principale ; elle sert sa propre
 édition caméra.
+
+**Synchronisation** : après la publication, la commande rejoue la
+synchronisation principale → alternative (`clés d'origine`, tombstones, bornes
+projetées, structures, lissage des tunnels). C'est ce qui rattrape une
+modification faite **avant** la création de l'alternative. Les écritures
+ultérieures de la principale déclenchent la même synchronisation, et
+`alternative_sync` la rejoue à l'ouverture des vues de l'alternative.
 
 
 
@@ -464,7 +475,8 @@ coordonnées** (les bornes `[lon, lat]` d'entrée et de sortie).
         "faux_positif": false,
         "point_entree": 240, "point_sortie": 842,
         "km_entree": 7.62, "km_sortie": 23.06,
-        "longueur_km": 15.44, "fusionne": false, "valide": false
+        "longueur_km": 15.44, "fusionne": false, "valide": false,
+        "origin_key": "mp:9d1c…", "segment_key": "mr:4a7e…"
       },
       "geometry": { "type": "LineString",
                     "coordinates": [[7.49912, 43.77584], [7.49278, 43.79012]] }
@@ -486,6 +498,11 @@ coordonnées** (les bornes `[lon, lat]` d'entrée et de sortie).
   réouverture de la vue ne pourrait plus distinguer un segment écarté d'un
   segment ordinaire ;
 - `fusionne` marque les emprunts d'un segment ayant subi une fusion manuelle ;
+- `origin_key` / `segment_key` : **clés d'origine** de l'emprunt (`mp:…`) et de
+  son segment (`mr:…`, ou `mrm:…` après une fusion manuelle), calculées à la
+  détection et conservées par tous les gestes. Elles identifient les éléments
+  équivalents dans la trace alternative ; absentes des fichiers antérieurs,
+  complétées à la lecture.
 - `valide`, sur une Feature, marque un segment **approuvé** tel quel — un vrai
   passage multiple. À ne pas confondre avec le `valide` de `properties`, qui est
   la **validation de la détection** et la barrière de l'édition caméra :
@@ -638,9 +655,11 @@ restaurable de la vue `/altimetrie`.
       "altStartM": 1245.0, "altEndM": 1557.0,
       "mergedCount": 0, "fallback": false, "valide": false,
       "isMerged": false, "isSeparated": false,
-      "groupId": null, "mergedParts": null
+      "groupId": null, "mergedParts": null,
+      "originKey": "cl:5f2a9c…"
     }
   ],
+  "deletedOriginKeys": [],
   "legend": {
     "note": "Bornes hautes exclusives. […]",
     "fenetreCalcul": 100.0,
@@ -686,6 +705,14 @@ restaurable de la vue `/altimetrie`.
   d'une séparation, d'une fusion ou d'une création repart à `false`. Champ
   additif et facultatif à la lecture — un fichier antérieur se relit « à
   examiner ».
+- `originKey` : **clé d'origine** de la montée (`cl:…`, ou composite
+  `clm:[…]` pour une fusion), calculée à la détection et conservée par toutes
+  les éditions. Elle identifie la montée équivalente dans la trace alternative ;
+  chaque `mergedPart` porte la clé de sa sous-montée. Absente d'un fichier
+  antérieur, complétée à la lecture depuis la géométrie courante.
+- `deletedOriginKeys` : **tombstones** des montées supprimées par l'opérateur.
+  La suppression n'étant pas une modification du GPX, la clé est conservée pour
+  que l'alternative créée ensuite retire l'élément correspondant.
 - `params` : **instantané** des 14 réglages de traitement `Altimetrie.*` ayant
   produit l'analyse — ce n'est **pas** un réglage. La génération automatique
   (import propre, validation d'audit, lissage des tunnels) et la détection
@@ -755,9 +782,11 @@ de la trace et ne sont plus nécessaires à la détection nominale.
       "lengthM": 670,
       "detectionMethod": "osm",
       "groupId": null,
-      "valide": true
+      "valide": true,
+      "originKey": "tn:7b3e…"
     }
   ],
+  "deletedOriginKeys": [],
   "elevationBackups": [
     {
       "tunnelId": "t-001",
@@ -798,6 +827,10 @@ de la trace et ne sont plus nécessaires à la détection nominale.
   d'avancement et **fige les bornes** jusqu'à son retrait. Une fusion ou une
   séparation remet les tronçons concernés à `false`. Champ additif et facultatif
   à la lecture — un fichier antérieur se relit « à examiner ».
+- `originKey` : **clé d'origine** du tronçon (`tn:…`), calculée à la détection
+  et conservée par les éditions ; elle identifie le tunnel équivalent dans
+  l'alternative. `deletedOriginKeys` conserve les clés des tunnels supprimés
+  (tombstones), pour que l'alternative créée ensuite les retire.
 - `elevationBackups` : **relevé des altitudes d'origine** des points lissés sous
   les tunnels validés (champ racine, absent quand aucun lissage n'est appliqué).
   Il vit à la racine et non dans `Tunnel` pour **survivre à la suppression** d'un

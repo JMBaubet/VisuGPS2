@@ -59,9 +59,18 @@
       />
 
       <v-spacer />
+      <!-- Validation héritée : elle est recopiée depuis la principale, mais
+           reste en lecture seule. -->
+      <v-icon
+        v-if="locked && climb.valide"
+        icon="mdi-check-circle"
+        size="18"
+        color="success"
+        title="Validée dans la trace principale"
+      />
       <v-tooltip
         v-if="locked"
-        text="Identique à la trace principale — validation héritée"
+        text="Identique à la trace principale — validation et modifications héritées"
         location="bottom"
       >
         <template #activator="{ props: tip }">
@@ -171,7 +180,7 @@
     </div>
 
     <div v-if="locked" class="alt-climb-card__locked">
-      Identique à la trace principale — validation héritée
+      Identique à la trace principale — validation et modifications héritées
     </div>
   </v-card>
 </template>

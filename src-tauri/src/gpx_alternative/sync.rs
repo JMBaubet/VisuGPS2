@@ -79,15 +79,27 @@ fn coords(points: &[RawPoint]) -> Vec<(f64, f64)> {
     points.iter().map(|point| (point.lat, point.lon)).collect()
 }
 
+/// Écart de distance sous lequel deux candidats sont considérés comme
+/// superposés. Au-delà, c'est le plus proche qui gagne : la préférence ne doit
+/// jamais écarter une projection exacte au profit d'un point voisin.
+const PROJECTION_TIE_M: f64 = 0.25;
+
 /// Kilomètre et distance de la trace les plus proches d'une coordonnée.
 ///
 /// La coordonnée est projetée sur le **segment** encadrant, puis le kilomètre
 /// est interpolé : une borne identique retrouve sa position exacte, sans être
 /// ramenée au point échantillonné voisin.
+///
+/// `preferred_km` départage les traces qui repassent au même endroit (aller-
+/// retour) : parmi les segments à égale distance, celui dont le kilomètre est le
+/// plus proche de la borne actuelle de l'emprunt est retenu. Sans cela, une
+/// borne de référence peut être projetée sur la copie du retour, à des dizaines
+/// de mètres de kilométrage.
 fn nearest_km(
     points: &[(f64, f64)],
     distances: &[f64],
     target: (f64, f64),
+    preferred_km: Option<f64>,
 ) -> Option<(f64, f64)> {
     if points.is_empty() || distances.len() != points.len() {
         return None;
@@ -102,6 +114,7 @@ fn nearest_km(
     let meters_per_deg_lat = 110_540.0;
     let meters_per_deg_lon = 111_320.0 * target.0.to_radians().cos().abs().max(0.01);
     let mut best: Option<(f64, f64)> = None;
+    let mut candidates: Vec<(f64, f64)> = Vec::new();
 
     for index in 0..points.len() - 1 {
         let (lat0, lon0) = points[index];
@@ -121,13 +134,39 @@ fn nearest_km(
         let px = ax + dx * t;
         let py = ay + dy * t;
         let distance = (px * px + py * py).sqrt();
+        let km = (distances[index] + t * (distances[index + 1] - distances[index])) / 1000.0;
         if best.is_none_or(|(_, current)| distance < current) {
-            let km =
-                (distances[index] + t * (distances[index + 1] - distances[index])) / 1000.0;
             best = Some((km, distance));
         }
+        if distance <= PROJECTION_TOLERANCE_M {
+            candidates.push((distance, km));
+        }
     }
-    best
+
+    if candidates.is_empty() {
+        return best;
+    }
+    let closest = candidates
+        .iter()
+        .map(|(distance, _)| *distance)
+        .fold(f64::INFINITY, f64::min);
+
+    match preferred_km {
+        Some(preferred_km) => candidates
+            .into_iter()
+            .filter(|(distance, _)| *distance <= closest + PROJECTION_TIE_M)
+            .min_by(|(distance_a, km_a), (distance_b, km_b)| {
+                (km_a - preferred_km)
+                    .abs()
+                    .total_cmp(&(km_b - preferred_km).abs())
+                    .then_with(|| distance_a.total_cmp(distance_b))
+            })
+            .map(|(distance, km)| (km, distance)),
+        None => candidates
+            .into_iter()
+            .min_by(|(distance_a, _), (distance_b, _)| distance_a.total_cmp(distance_b))
+            .map(|(distance, km)| (km, distance)),
+    }
 }
 
 /// Projette un kilomètre d'une trace sur l'autre, par coordonnée.
@@ -141,12 +180,33 @@ fn project_km(
     target_distances: &[f64],
     km: f64,
 ) -> Option<f64> {
+    project_km_preferring(
+        source_coords,
+        source_distances,
+        target_coords,
+        target_distances,
+        km,
+        None,
+    )
+}
+
+/// Variante de `project_km` qui départage les copies superposées par la borne
+/// actuelle de l'emprunt (aller-retour).
+fn project_km_preferring(
+    source_coords: &[(f64, f64)],
+    source_distances: &[f64],
+    target_coords: &[(f64, f64)],
+    target_distances: &[f64],
+    km: f64,
+    preferred_km: Option<f64>,
+) -> Option<f64> {
     let coordinate = crate::gpx_alternative::identity::interpolate_at_km(
         source_coords,
         source_distances,
         km,
     )?;
-    let (target_km, distance) = nearest_km(target_coords, target_distances, coordinate)?;
+    let (target_km, distance) =
+        nearest_km(target_coords, target_distances, coordinate, preferred_km)?;
     if distance <= PROJECTION_TOLERANCE_M {
         Some(target_km)
     } else {
@@ -479,10 +539,12 @@ pub(crate) fn push_climbs(
     if let Some(file) = next {
         altimetrie_file::save_file(&alternative_path, &file)?;
         let climb_count = file.climbs.len() as u32;
+        let validated_count = file.climbs.iter().filter(|climb| climb.valide).count() as u32;
         if let Err(error) = update_registry(&get_traces_path(mode_dir), |registry| {
             if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
                 if let Some(meta) = entry.alternative.as_mut() {
                     meta.altimetrie_climb_count = Some(climb_count);
+                    meta.altimetrie_validated_climb_count = Some(validated_count);
                 }
             }
             Ok(())
@@ -718,10 +780,12 @@ pub(crate) fn push_tunnels(
     }
 
     let count = crate::gpx_tunnels::types::group_count(&file.tunnels);
+    let validated = crate::gpx_tunnels::types::validated_group_count(&file.tunnels);
     if let Err(error) = update_registry(&get_traces_path(mode_dir), |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
             if let Some(meta) = entry.alternative.as_mut() {
                 meta.tunnels_count = Some(count);
+                meta.tunnels_validated_count = Some(validated);
             }
         }
         Ok(())
@@ -787,21 +851,51 @@ fn multiride_group_key(group: &[MultiridePassage]) -> Option<String> {
     multiride_identity::segment_key_from_bounds(group)
 }
 
-/// Point de trace (1-based), kilomètre et coordonnée les plus proches d'un km.
-fn nearest_point(
-    points: &[MultiridePoint],
-    distances: &[f64],
-    km: f64,
-) -> Option<(usize, f64, (f64, f64))> {
-    let mut best: Option<(usize, f64, (f64, f64), f64)> = None;
-    for (index, point) in points.iter().enumerate() {
-        let point_km = distances[index] / 1000.0;
-        let delta = (point_km - km).abs();
-        if best.is_none_or(|(_, _, _, current)| delta < current) {
-            best = Some((index + 1, point_km, (point.lat, point.lon), delta));
-        }
+/// Axe d'une trace Multiride : géométrie dédoublonnée, métrique de détection et
+/// provenance de chaque point conservé.
+///
+/// `kmEntree` / `kmSortie` sont produits par le pipeline Multiride, qui cumule
+/// les distances dans une projection équirectangulaire locale centrée sur le
+/// premier point. Projeter ces bornes avec une autre métrique (haversine)
+/// introduit un écart proportionnel à la distance — quelques dizaines de mètres
+/// sur une trace de 30 km — et fait atterrir la borne sur le mauvais point.
+struct MultirideAxis {
+    /// Coordonnées des points **conservés** (dédoublonnage du pipeline).
+    coords: Vec<(f64, f64)>,
+    /// Distance cumulée de chaque point conservé (m), dans la métrique locale.
+    distances: Vec<f64>,
+    /// Index (0-based) du point brut d'origine de chaque point conservé.
+    raw_index: Vec<usize>,
+}
+
+fn multiride_axis(points: &[MultiridePoint]) -> Option<MultirideAxis> {
+    let geom = crate::gpx_multiride::projection::build_geometry(points).ok()?;
+    Some(MultirideAxis {
+        coords: geom
+            .raw_index
+            .iter()
+            .map(|index| (points[*index].lat, points[*index].lon))
+            .collect(),
+        distances: geom.cum,
+        raw_index: geom.raw_index,
+    })
+}
+
+/// Numéro de `<trkpt>` (1-based) **précédant** un kilomètre le long de la trace.
+///
+/// Même convention que la détection : la borne kilométrique peut tomber entre
+/// deux points, le point associé est celui qui la précède. Prendre le point le
+/// plus proche raccourcirait l'emprunt de part et d'autre.
+fn raw_point_at_km(axis: &MultirideAxis, km: f64) -> Option<usize> {
+    if axis.distances.is_empty() {
+        return None;
     }
-    best.map(|(index, point_km, coordinate, _)| (index, point_km, coordinate))
+    let target = km * 1000.0;
+    let index = axis
+        .distances
+        .partition_point(|distance| *distance <= target)
+        .saturating_sub(1);
+    Some(axis.raw_index[index] + 1)
 }
 
 /// Projette les bornes d'un emprunt principal sur un emprunt alternatif.
@@ -809,37 +903,68 @@ fn apply_multiride_bounds(
     passage: &mut MultiridePassage,
     main: &MultiridePassage,
     source: (&[(f64, f64)], &[f64]),
-    target: (&[MultiridePoint], &[f64]),
+    target: &MultirideAxis,
 ) -> bool {
-    let Some(start_km) = project_km(source.0, source.1, &target.0.iter().map(|p| (p.lat, p.lon)).collect::<Vec<_>>(), target.1, main.km_entree) else {
+    let Some(start_km) = project_km_preferring(
+        source.0,
+        source.1,
+        &target.coords,
+        &target.distances,
+        main.km_entree,
+        Some(passage.km_entree),
+    ) else {
         return false;
     };
-    let Some(end_km) = project_km(source.0, source.1, &target.0.iter().map(|p| (p.lat, p.lon)).collect::<Vec<_>>(), target.1, main.km_sortie) else {
+    let Some(end_km) = project_km_preferring(
+        source.0,
+        source.1,
+        &target.coords,
+        &target.distances,
+        main.km_sortie,
+        Some(passage.km_sortie),
+    ) else {
         return false;
     };
-    let Some((start_index, start_actual, start_coord)) =
-        nearest_point(target.0, target.1, start_km)
-    else {
-        return false;
-    };
-    let Some((end_index, end_actual, end_coord)) =
-        nearest_point(target.0, target.1, end_km)
-    else {
-        return false;
-    };
-    if end_index <= start_index || end_actual <= start_actual {
+    if end_km <= start_km {
         return false;
     }
+    let Some(start_index) = raw_point_at_km(target, start_km) else {
+        return false;
+    };
+    let Some(end_index) = raw_point_at_km(target, end_km) else {
+        return false;
+    };
+    if end_index <= start_index {
+        return false;
+    }
+    let Some(start_coord) = crate::gpx_alternative::identity::interpolate_at_km(
+        &target.coords,
+        &target.distances,
+        start_km,
+    ) else {
+        return false;
+    };
+    let Some(end_coord) = crate::gpx_alternative::identity::interpolate_at_km(
+        &target.coords,
+        &target.distances,
+        end_km,
+    ) else {
+        return false;
+    };
     let changed = passage.point_entree != start_index
         || passage.point_sortie != end_index
-        || (passage.km_entree - start_actual).abs() > 1e-6
-        || (passage.km_sortie - end_actual).abs() > 1e-6;
+        || (passage.km_entree - start_km).abs() > 1e-6
+        || (passage.km_sortie - end_km).abs() > 1e-6
+        || (passage.entree.lat - start_coord.0).abs() > 1e-9
+        || (passage.entree.lon - start_coord.1).abs() > 1e-9
+        || (passage.sortie.lat - end_coord.0).abs() > 1e-9
+        || (passage.sortie.lon - end_coord.1).abs() > 1e-9;
     if changed {
         passage.point_entree = start_index;
         passage.point_sortie = end_index;
-        passage.km_entree = start_actual;
-        passage.km_sortie = end_actual;
-        passage.longueur_km = end_actual - start_actual;
+        passage.km_entree = start_km;
+        passage.km_sortie = end_km;
+        passage.longueur_km = end_km - start_km;
         passage.entree = crate::gpx_multiride::types::MultirideLatLon {
             lat: start_coord.0,
             lon: start_coord.1,
@@ -859,12 +984,12 @@ pub(crate) fn sync_multiride(
     main_points: &[MultiridePoint],
     alt_points: &[MultiridePoint],
 ) -> (Option<Vec<MultiridePassage>>, MultirideSyncStats) {
-    let main_coords: Vec<(f64, f64)> =
-        main_points.iter().map(|point| (point.lat, point.lon)).collect();
-    let alt_coords: Vec<(f64, f64)> =
-        alt_points.iter().map(|point| (point.lat, point.lon)).collect();
-    let main_distances = crate::gpx_alternative::identity::distances_2d(&main_coords);
-    let alt_distances = crate::gpx_alternative::identity::distances_2d(&alt_coords);
+    let Some(main_axis) = multiride_axis(main_points) else {
+        return (None, MultirideSyncStats::default());
+    };
+    let Some(alt_axis) = multiride_axis(alt_points) else {
+        return (None, MultirideSyncStats::default());
+    };
 
     let main_groups = multiride_groups(&main.passages);
     let main_keys: HashSet<String> =
@@ -1001,13 +1126,12 @@ pub(crate) fn sync_multiride(
                 .as_deref()
                 .and_then(|key| main_by_key.get(key))
             {
-                if apply_multiride_bounds(
+                apply_multiride_bounds(
                     passage,
                     main_passage,
-                    (main_coords.as_slice(), main_distances.as_slice()),
-                    (alt_points, alt_distances.as_slice()),
-                ) {
-                }
+                    (main_axis.coords.as_slice(), main_axis.distances.as_slice()),
+                    &alt_axis,
+                );
             }
         }
     }
@@ -1071,26 +1195,58 @@ pub(crate) fn push_multiride(
     multiride_identity::assign_keys(&mut alt_archive, &alt_points);
 
     let (next, stats) = sync_multiride(&main_archive, &alt_archive, &main_points, &alt_points);
-    let Some(passages) = next else {
-        return Ok(MultirideSyncStats::default());
+    let unchanged = next.is_none();
+    let passages = match next {
+        Some(passages) => passages,
+        None => alt_archive.passages.clone(),
     };
     let complete = segments_all_treated(&passages);
+    // Même règle que les gestes de la vue : une détection dont tous les
+    // segments ont un verdict est validée, y compris par héritage.
+    let desired_valide = !passages.is_empty() && complete;
+    if unchanged && alt_archive.valide == desired_valide {
+        // Rien à réécrire : seule la méta du registre peut rester à aligner.
+        let status = alt_archive.status().to_string();
+        if let Err(error) = update_registry(&get_traces_path(mode_dir), |registry| {
+            if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
+                if let Some(meta) = entry.alternative.as_mut() {
+                    if meta.multiride_status.as_deref() != Some(status.as_str()) {
+                        meta.multiride_status = Some(status.clone());
+                    }
+                    if meta.multiride_complete != Some(complete) {
+                        meta.multiride_complete = Some(complete);
+                    }
+                }
+            }
+            Ok(())
+        }) {
+            eprintln!(
+                "[alternative] statut Multiride non aligné ({}): {}",
+                trace_id, error
+            );
+        }
+        return Ok(stats);
+    }
+
     let file = MultirideArchive {
         updated_at: iso_now(),
+        valide: desired_valide,
         passages,
         ..alt_archive
     };
+    let status = file.status().to_string();
     multiride_file::save_file(&alt_path, &file)?;
     if let Err(error) = update_registry(&get_traces_path(mode_dir), |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
             if let Some(meta) = entry.alternative.as_mut() {
+                meta.multiride_status = Some(status.clone());
                 meta.multiride_complete = Some(complete);
             }
         }
         Ok(())
     }) {
         eprintln!(
-            "[alternative] complétude Multiride non mise à jour ({}): {}",
+            "[alternative] statut Multiride non mis à jour ({}): {}",
             trace_id, error
         );
     }
@@ -1211,6 +1367,25 @@ mod tests {
         let (again, _) =
             sync_climbs(&main, &next, &points, &points).expect("seconde passe");
         assert!(again.is_none(), "aucune modification à rejouer");
+    }
+
+    #[test]
+    fn applies_bounds_modified_before_alternative_creation() {
+        // La principale a été modifiée avant la création : sa clé d'origine est
+        // conservée, l'alternative détecte l'emplacement d'origine. La
+        // synchronisation doit appliquer les bornes courantes de la principale.
+        let main = build(&[manual(1, 0.05, 0.10, true)], "trace.gpx");
+        let key = main.climbs[0].origin_key.clone().expect("clé d'origine");
+        let mut alt = build(&[manual(1, 0.07, 0.12, false)], "alternative.gpx");
+        alt.climbs[0].origin_key = Some(key);
+        let points = points();
+
+        let (next, _) =
+            sync_climbs(&main, &alt, &points, &points).expect("synchronisation");
+        let next = next.expect("fichier modifié");
+        assert!(next.climbs[0].valide);
+        assert!((next.climbs[0].start_km - 0.05).abs() < 1e-6);
+        assert!((next.climbs[0].end_km - 0.10).abs() < 1e-6);
     }
 
     #[test]
@@ -1469,8 +1644,11 @@ mod multiride_tests {
     }
 
     fn distances(points: &[MultiridePoint]) -> Vec<f64> {
-        let coords: Vec<(f64, f64)> = points.iter().map(|p| (p.lat, p.lon)).collect();
-        crate::gpx_alternative::identity::distances_2d(&coords)
+        // Les archives réelles portent les distances de la projection locale
+        // Multiride, pas une distance haversine.
+        multiride_axis(points)
+            .expect("axe Multiride")
+            .distances
     }
 
     fn passage(
@@ -1631,6 +1809,100 @@ mod multiride_tests {
             .collect();
         assert!(keys.contains(&"mr:a"));
         assert!(keys.contains(&"mr:b"));
+    }
+
+    #[test]
+    fn multiride_axis_uses_the_local_metric() {
+        // La projection locale Multiride ne cumule pas les distances comme une
+        // haversine : projeter des bornes avec une autre métrique les décale.
+        let points: Vec<MultiridePoint> = (0..3000)
+            .map(|index| MultiridePoint {
+                lat: 43.7 + index as f64 * 0.000_01,
+                lon: 7.28,
+            })
+            .collect();
+        let axis = multiride_axis(&points).expect("axe");
+        assert_eq!(axis.coords.len(), axis.distances.len());
+
+        let coords: Vec<(f64, f64)> =
+            points.iter().map(|point| (point.lat, point.lon)).collect();
+        let haversine = crate::gpx_alternative::identity::distances_2d(&coords);
+        let local_total = axis.distances.last().copied().expect("distance locale");
+        let haversine_total = haversine.last().copied().expect("distance haversine");
+        assert!(
+            local_total < haversine_total * 0.995,
+            "les deux métriques doivent diverger nettement sur cette trace"
+        );
+    }
+
+    #[test]
+    fn projection_keeps_bounds_when_the_traces_are_identical() {
+        // Trace longue nord-sud : la métrique locale diffère de la haversine
+        // de plusieurs mètres à cette distance. Une projection haversine
+        // décalerait les bornes de plusieurs points.
+        let points: Vec<MultiridePoint> = (0..3000)
+            .map(|index| MultiridePoint {
+                lat: 43.7 + index as f64 * 0.000_01,
+                lon: 7.28,
+            })
+            .collect();
+        let distances = multiride_axis(&points).expect("axe").distances;
+        let main = archive(vec![passage(
+            &points,
+            &distances,
+            1,
+            1,
+            MultirideSens::Reference,
+            2010,
+            2510,
+            "mp:a",
+            "mr:a",
+            false,
+        )]);
+        let alt = main.clone();
+
+        let (next, _) = sync_multiride(&main, &alt, &points, &points);
+        assert!(
+            next.is_none(),
+            "des bornes identiques ne doivent pas bouger"
+        );
+    }
+
+    #[test]
+    fn projection_prefers_the_matching_copy_of_an_out_and_back() {
+        // Aller-retour sur la même ligne : chaque coordonnée existe deux fois
+        // dans la trace. La borne d'un emprunt du retour doit rester sur la
+        // copie du retour, pas être ramenée sur l'aller.
+        let mut points: Vec<MultiridePoint> = (0..100)
+            .map(|index| MultiridePoint {
+                lat: 43.7 + index as f64 * 0.000_05,
+                lon: 7.28,
+            })
+            .collect();
+        points.extend((0..100).rev().map(|index| MultiridePoint {
+            lat: 43.7 + index as f64 * 0.000_05,
+            lon: 7.28,
+        }));
+        let distances = multiride_axis(&points).expect("axe").distances;
+        let main = archive(vec![passage(
+            &points,
+            &distances,
+            1,
+            1,
+            MultirideSens::Retour,
+            150,
+            120,
+            "mp:retour",
+            "mr:retour",
+            false,
+        )]);
+        let alt = main.clone();
+
+        let (next, _) = sync_multiride(&main, &alt, &points, &points);
+        assert!(
+            next.is_none(),
+            "les bornes du retour ne doivent pas glisser sur l'aller"
+        );
     }
 
     #[test]

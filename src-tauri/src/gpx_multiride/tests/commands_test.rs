@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use crate::gpx_multiride::commands::{
     backfill_completion, default_multiride_params, detect_impl, detect_impl_variant,
     detect_status, load_impl, load_impl_variant, multiride_params_from_settings,
-    set_passage_bounds_impl, toggle_fp_impl, undo_impl, validate_impl, validate_impl_variant,
-    validate_segment_impl,
+    set_passage_bounds_impl, settle_complete_validations, toggle_fp_impl, undo_impl,
+    validate_impl, validate_impl_variant, validate_segment_impl,
 };
 use crate::gpx_multiride::file::{
     build_archive, file_path, file_path_variant, load_file, save_file,
@@ -22,8 +22,8 @@ use crate::gpx_multiride::types::{
     STATUS_NONE, STATUS_PENDING, STATUS_VALIDATED,
 };
 use crate::import_gpx::{
-    alternative_dir, get_trace_gpx_path, get_traces_path, load_registry, save_registry, Point3D,
-    TraceMetadata, TraceStats,
+    alternative_dir, get_trace_gpx_path, get_traces_path, load_registry, save_registry,
+    AlternativeMeta, Point3D, TraceMetadata, TraceStats,
 };
 use crate::settings::get_toml_value_by_path;
 
@@ -108,9 +108,11 @@ fn make_trace(id: &str, filename: &str) -> TraceMetadata {
         communes_status: None,
         altimetrie_validated: false,
         altimetrie_climb_count: None,
+        altimetrie_validated_climb_count: None,
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        tunnels_validated_count: None,
         alternative: None,
     }
 }
@@ -175,6 +177,19 @@ fn archive_with_one_passage(mode: &std::path::Path, id: &str) -> MultirideArchiv
             },
         }],
     );
+    save_file(&file_path(mode, id), &archive).unwrap();
+    archive
+}
+
+/// État à **deux** segments : le premier verdict ne suffit pas à valider la
+/// détection, le second la valide automatiquement.
+fn archive_with_two_passages(mode: &std::path::Path, id: &str) -> MultirideArchive {
+    let mut archive = archive_with_one_passage(mode, id);
+    let mut second = archive.passages[0].clone();
+    second.segment = 2;
+    second.km_entree = 0.1;
+    second.km_sortie = 0.18;
+    archive.passages.push(second);
     save_file(&file_path(mode, id), &archive).unwrap();
     archive
 }
@@ -290,11 +305,11 @@ fn validate_marks_the_state_and_opens_the_barrier() {
 fn an_adjustment_after_validation_invalidates_it() {
     let (mode, id) = mode_with_trace("validate_ajustement", 8);
     detect_impl(&mode, &id, params()).unwrap();
-    let archive = archive_with_one_passage(&mode, &id);
+    let archive = archive_with_two_passages(&mode, &id);
     let validated = validate_impl(&mode, &id, archive).unwrap();
     assert_eq!(registry_status(&mode, &id).as_deref(), Some(STATUS_VALIDATED));
 
-    // Geste sur un segment : approuver le seul de la détection.
+    // Geste sur un seul des deux segments : la détection redevient incomplète.
     let adjusted = validate_segment_impl(&mode, &id, validated, 1).unwrap();
 
     assert!(!adjusted.valide, "la validation de la détection est tombée");
@@ -311,19 +326,144 @@ fn an_adjustment_after_validation_invalidates_it() {
     );
 }
 
+/// Le dernier verdict valide la détection : aucune sauvegarde globale n'est
+/// demandée à l'utilisateur.
+#[test]
+fn the_last_verdict_validates_the_detection_automatically() {
+    let (mode, id) = mode_with_trace("verdict_final", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let archive = archive_with_two_passages(&mode, &id);
+
+    let first = validate_segment_impl(&mode, &id, archive, 1).unwrap();
+    assert!(!first.valide, "un segment sur deux ne valide pas la détection");
+    assert_eq!(
+        registry_status(&mode, &id).as_deref(),
+        Some(STATUS_PENDING)
+    );
+
+    let second = validate_segment_impl(&mode, &id, first, 2).unwrap();
+    assert!(second.valide, "tous les segments sont jugés");
+    assert_eq!(second.status(), STATUS_VALIDATED);
+    assert_eq!(
+        registry_status(&mode, &id).as_deref(),
+        Some(STATUS_VALIDATED),
+        "la barrière s'ouvre sans enregistrement global"
+    );
+    assert!(
+        load_file(&file_path(&mode, &id), &id).unwrap().valide,
+        "le fichier porte la validation automatique"
+    );
+}
+
+/// Une validation globale posée alors qu'un segment reste sans verdict est
+/// retirée : la barrière se referme jusqu'au dernier verdict.
+#[test]
+fn settle_complete_validations_demotes_an_incomplete_detection() {
+    let (mode, id) = mode_with_trace("rattrapage_demotion", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let mut archive = archive_with_two_passages(&mode, &id);
+    archive.passages[0].valide = true;
+    archive.valide = true;
+    save_file(&file_path(&mode, &id), &archive).unwrap();
+
+    let mut registry = load_registry(&get_traces_path(&mode));
+    registry[0].multiride_status = Some(STATUS_VALIDATED.to_string());
+    registry[0].multiride_complete = Some(false);
+    save_registry(&get_traces_path(&mode), &registry).unwrap();
+
+    settle_complete_validations(&mode);
+
+    assert_eq!(
+        registry_status(&mode, &id).as_deref(),
+        Some(STATUS_PENDING)
+    );
+    assert!(!load_file(&file_path(&mode, &id), &id).unwrap().valide);
+}
+
+/// Un registre antérieur peut porter `pending` alors que tous les segments ont
+/// déjà un verdict : le rattrapage de `get_traces` valide la détection et
+/// rouvre la barrière sans intervention.
+#[test]
+fn settle_complete_validations_promotes_a_legacy_main_detection() {
+    let (mode, id) = mode_with_trace("rattrapage_validation", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let mut archive = archive_with_two_passages(&mode, &id);
+    for passage in &mut archive.passages {
+        passage.valide = true;
+    }
+    archive.valide = false;
+    save_file(&file_path(&mode, &id), &archive).unwrap();
+
+    let mut registry = load_registry(&get_traces_path(&mode));
+    registry[0].multiride_status = Some(STATUS_PENDING.to_string());
+    registry[0].multiride_complete = Some(true);
+    save_registry(&get_traces_path(&mode), &registry).unwrap();
+
+    settle_complete_validations(&mode);
+
+    assert_eq!(
+        registry_status(&mode, &id).as_deref(),
+        Some(STATUS_VALIDATED)
+    );
+    assert!(load_file(&file_path(&mode, &id), &id).unwrap().valide);
+}
+
+/// Même rattrapage pour la trace alternative, via sa méta de registre.
+#[test]
+fn settle_complete_validations_promotes_a_legacy_alternative_detection() {
+    let (mode, id) = mode_with_trace("rattrapage_alt", 8);
+    detect_impl(&mode, &id, params()).unwrap();
+    let mut archive = archive_with_two_passages(&mode, &id);
+    for passage in &mut archive.passages {
+        passage.valide = true;
+    }
+    archive.valide = false;
+    fs::create_dir_all(alternative_dir(&mode, &id)).unwrap();
+    save_file(
+        &file_path_variant(&mode, &id, Some("alternative")),
+        &archive,
+    )
+    .unwrap();
+
+    let mut registry = load_registry(&get_traces_path(&mode));
+    registry[0].multiride_status = None;
+    registry[0].multiride_complete = None;
+    registry[0].alternative = Some(AlternativeMeta {
+        multiride_status: Some(STATUS_PENDING.to_string()),
+        multiride_complete: Some(true),
+        ..AlternativeMeta::default()
+    });
+    save_registry(&get_traces_path(&mode), &registry).unwrap();
+
+    settle_complete_validations(&mode);
+
+    let registry = load_registry(&get_traces_path(&mode));
+    let meta = registry[0].alternative.as_ref().expect("méta alternative");
+    assert_eq!(meta.multiride_status.as_deref(), Some(STATUS_VALIDATED));
+    assert!(
+        load_file(&file_path_variant(&mode, &id, Some("alternative")), &id)
+            .unwrap()
+            .valide
+    );
+}
+
 /// Un geste repose le statut du registre, qui cesse d'être « aucun passage » :
 /// écarter le seul segment d'une détection rend celle-ci à valider.
 #[test]
 fn a_gesture_reposes_the_registry_status() {
     let (mode, id) = mode_with_trace("geste_registre", 8);
     detect_impl(&mode, &id, params()).unwrap();
-    let archive = archive_with_one_passage(&mode, &id);
+    let archive = archive_with_two_passages(&mode, &id);
     assert_eq!(registry_status(&mode, &id).as_deref(), Some(STATUS_NONE));
 
     let marked = toggle_fp_impl(&mode, &id, archive, 1).unwrap();
 
     assert!(marked.passages[0].faux_positif);
-    assert_eq!(registry_status(&mode, &id).as_deref(), Some(STATUS_PENDING));
+    assert_eq!(
+        registry_status(&mode, &id).as_deref(),
+        Some(STATUS_PENDING),
+        "l'autre segment reste à juger"
+    );
 
     // Et l'annulation du geste, symétriquement, repose le statut.
     let undone = undo_impl(&mode, &id, marked, 1).unwrap();
@@ -338,7 +478,8 @@ fn a_gesture_reposes_the_registry_status() {
 fn an_adjustment_and_its_undo_leave_the_registry_alone() {
     let (mode, id) = mode_with_trace("undo_registre", 8);
     detect_impl(&mode, &id, params()).unwrap();
-    let archive = archive_with_one_passage(&mode, &id);
+    let archive = archive_with_two_passages(&mode, &id);
+    assert_eq!(registry_status(&mode, &id).as_deref(), Some(STATUS_NONE));
 
     let marked = toggle_fp_impl(&mode, &id, archive, 1).unwrap();
     assert!(marked.passages[0].faux_positif);

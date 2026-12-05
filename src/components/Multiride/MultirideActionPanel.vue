@@ -16,6 +16,16 @@
          poignées n'apparaissent sur la carte que pour un segment encore
          modifiable. -->
     <v-card-text class="mrl-bounds text-body-2">
+      <v-alert
+        v-if="locked"
+        type="info"
+        variant="tonal"
+        density="compact"
+        class="mb-3 text-caption"
+      >
+        Segment identique à la trace principale — verdict et modifications
+        hérités.
+      </v-alert>
       <p v-if="boundsBlocked" class="text-caption text-medium-emphasis mb-2">
         {{ boundsNote }}
       </p>
@@ -188,6 +198,8 @@ const props = defineProps<{
   draft: MultirideBoundsDraft | null
   /** Points de la trace : support de la mesure du brouillon. */
   tracePoints: TracePoint[]
+  /** Segment hérité de la principale : verdict et bornes verrouillés. */
+  locked: boolean
 }>()
 
 const emit = defineEmits<{
@@ -239,10 +251,15 @@ const previousFalsePositive = computed(() =>
  * détection, elle ne dit rien de sa justesse, et le segment fusionné est un
  * segment neuf, à juger comme les autres.
  */
-const approveBlocked = computed(() => approved.value || falsePositive.value)
+const approveBlocked = computed(
+  () => props.locked || approved.value || falsePositive.value,
+)
 
 /** Motif du refus — ou ce que le geste affirme, quand il est possible. */
 const approveNote = computed(() => {
+  if (props.locked) {
+    return 'Segment identique à la trace principale : son verdict est hérité'
+  }
   if (approved.value) {
     return "Ce segment est approuvé — « Annuler la validation » revient dessus"
   }
@@ -257,11 +274,18 @@ const approveNote = computed(() => {
 
 /** Fusion refusée : premier segment, ou faux positif d'un des deux camps. */
 const mergeBlocked = computed(
-  () => props.segment < 2 || previousFalsePositive.value || falsePositive.value,
+  () =>
+    props.locked ||
+    props.segment < 2 ||
+    previousFalsePositive.value ||
+    falsePositive.value,
 )
 
 /** Motif du refus — ou ce que le geste produit, quand il est possible. */
 const mergeNote = computed(() => {
+  if (props.locked) {
+    return 'Segment identique à la trace principale : sa structure est héritée'
+  }
   if (props.segment < 2) {
     return "Le segment 1 n'a pas de précédent : il ne peut pas être fusionné."
   }
@@ -279,9 +303,14 @@ const mergeNote = computed(() => {
  * jusqu'à ce que l'approbation soit annulée, et un segment exclu de l'export n'a
  * rien à corriger.
  */
-const boundsBlocked = computed(() => approved.value || falsePositive.value)
+const boundsBlocked = computed(
+  () => props.locked || approved.value || falsePositive.value,
+)
 
 const boundsNote = computed(() => {
+  if (props.locked) {
+    return 'Segment identique à la trace principale : ses bornes sont héritées'
+  }
   if (approved.value) {
     return "Ce segment est approuvé : « Annuler la validation » permet de modifier ses bornes"
   }
@@ -302,9 +331,12 @@ const draftLengthKm = computed(() => {
 })
 
 /** Marquage refusé sur un segment fusionné : un segment, un ajustement. */
-const fpBlocked = computed(() => merged.value)
+const fpBlocked = computed(() => props.locked || merged.value)
 
 const fpNote = computed(() => {
+  if (props.locked) {
+    return 'Segment identique à la trace principale : son verdict est hérité'
+  }
   if (falsePositive.value) {
     return 'Rétablir ce segment dans le résultat et les kilomètres répétés'
   }
@@ -322,6 +354,7 @@ type UndoKind = 'approval' | 'false-positive' | 'bounds' | 'merge'
  * seules les bornes et la fusion gardent un bouton dédié.
  */
 const undoKind = computed<UndoKind | null>(() => {
+  if (props.locked) return null
   if (approved.value) return 'approval'
   if (falsePositive.value) return 'false-positive'
   if (boundsEdited.value) return 'bounds'

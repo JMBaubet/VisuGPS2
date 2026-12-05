@@ -1,6 +1,8 @@
 //! Tests de validation et de normalisation des tunnels sauvegardés.
 
-use crate::gpx_tunnels::commands::{backfill_state, group_count, normalize_tunnels};
+use crate::gpx_tunnels::commands::{
+    backfill_state, group_count, normalize_tunnels, validated_group_count,
+};
 use crate::gpx_tunnels::file;
 use crate::gpx_tunnels::types::Tunnel;
 use crate::import_gpx::{get_traces_path, load_registry, save_registry};
@@ -119,6 +121,60 @@ fn group_count_counts_groups_once_and_singles_separately() {
         ]),
         2
     );
+}
+
+#[test]
+fn validated_group_count_requires_every_group_member() {
+    let mut single = tunnel("a", 0.0, 0.1, None);
+    let mut first = tunnel("b", 0.2, 0.3, Some("g"));
+    let mut second = tunnel("c", 0.4, 0.5, Some("g"));
+    assert_eq!(
+        validated_group_count(&[single.clone(), first.clone(), second.clone()]),
+        0
+    );
+
+    // Un groupe partiellement validé ne compte pas.
+    single.valide = true;
+    first.valide = true;
+    assert_eq!(
+        validated_group_count(&[single.clone(), first.clone(), second.clone()]),
+        1,
+        "seul le tunnel isolé est entièrement validé"
+    );
+
+    second.valide = true;
+    assert_eq!(
+        validated_group_count(&[single, first, second]),
+        2,
+        "le groupe compte une fois tous ses tronçons validés"
+    );
+}
+
+#[test]
+fn backfill_restores_the_validated_tunnel_count() {
+    let mode_dir = temp_mode_dir();
+    let mut sample = sample_file("trace-a");
+    // Un tunnel isolé validé, le groupe non validé : un seul groupe complet.
+    sample.tunnels[0].valide = true;
+    file::save_file(&file::file_path(&mode_dir, "trace-a"), &sample)
+        .expect("écriture de tunnels.json");
+
+    save_registry(
+        &get_traces_path(&mode_dir),
+        &[trace_metadata("trace-a")],
+    )
+    .expect("écriture du registre");
+
+    backfill_state(&mode_dir);
+
+    let registry = load_registry(&get_traces_path(&mode_dir));
+    assert_eq!(
+        registry[0].tunnels_validated_count,
+        Some(1),
+        "le rattrapage relit les marqueurs du fichier"
+    );
+
+    cleanup(&mode_dir);
 }
 
 #[test]

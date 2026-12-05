@@ -248,6 +248,7 @@ fn pbf_ref(path: &Path) -> PbfFileRef {
 /// fois. La fonction vit dans `types` (partagée avec le moteur hermes) et reste
 /// réexportée ici pour les appelants historiques.
 pub use super::types::group_count;
+pub use super::types::validated_group_count;
 
 fn emit_progress(
     app: &tauri::AppHandle,
@@ -283,6 +284,7 @@ fn set_tunnel_state(
     variant: Option<&str>,
     status: &str,
     count: Option<u32>,
+    validated_count: Option<u32>,
 ) {
     if validate_variant(variant).is_err() {
         return;
@@ -294,6 +296,7 @@ fn set_tunnel_state(
                 None => {
                     entry.tunnels_status = Some(status.to_string());
                     entry.tunnels_count = count;
+                    entry.tunnels_validated_count = validated_count;
                 }
                 Some(_) => {
                     let meta = entry
@@ -301,6 +304,7 @@ fn set_tunnel_state(
                         .get_or_insert_with(Default::default);
                     meta.tunnels_status = Some(status.to_string());
                     meta.tunnels_count = count;
+                    meta.tunnels_validated_count = validated_count;
                 }
             }
         }
@@ -318,44 +322,103 @@ fn fail(
     message: String,
 ) -> String {
     eprintln!("[tunnels] {} : {}", status, message);
-    set_tunnel_state(mode_dir, trace_id, None, status, None);
+    set_tunnel_state(mode_dir, trace_id, None, status, None, None);
     message
 }
 
-/// Rattrapage de `tunnels_status` pour les fichiers existants d'un registre
-/// antérieur au champ. Appelé par `get_traces`, idempotent.
+/// Rattrapage de `tunnels_status` et des compteurs pour les fichiers existants
+/// d'un registre antérieur aux champs. Appelé par `get_traces`, idempotent.
+///
+/// Le compteur de tunnels **validés** manque aussi sur les registres écrits
+/// avant l'icône combinée : il est relu depuis `tunnels.json` (principal et
+/// alternatif) sans attendre une nouvelle sauvegarde.
 pub fn backfill_state(mode_dir: &Path) {
     let traces_path = get_traces_path(mode_dir);
     let registry = load_registry(&traces_path);
-    let mut updates: Vec<(String, String, u32)> = Vec::new();
+    // (trace, alternative, statut à poser, nombre de groupes, groupes validés)
+    let mut updates: Vec<(String, bool, Option<String>, u32, u32)> = Vec::new();
 
     for entry in &registry {
-        if entry.tunnels_status.is_some() {
-            continue;
+        let main_incomplete = entry.tunnels_status.is_none()
+            || entry.tunnels_count.is_none()
+            || entry.tunnels_validated_count.is_none();
+        if main_incomplete {
+            if let Some(file) = load_tunnel_file(mode_dir, &entry.id, None) {
+                let status = if entry.tunnels_status.is_none() {
+                    Some(
+                        if file.tunnels.is_empty() {
+                            STATUS_SUCCESS
+                        } else {
+                            STATUS_WAITING_VALIDATE
+                        }
+                        .to_string(),
+                    )
+                } else {
+                    None
+                };
+                updates.push((
+                    entry.id.clone(),
+                    false,
+                    status,
+                    group_count(&file.tunnels),
+                    validated_group_count(&file.tunnels),
+                ));
+            }
         }
-        let Some(file) = load_tunnel_file(mode_dir, &entry.id, None) else {
-            continue;
-        };
-        let status = if file.tunnels.is_empty() {
-            STATUS_SUCCESS
-        } else {
-            STATUS_WAITING_VALIDATE
-        };
-        updates.push((
-            entry.id.clone(),
-            status.to_string(),
-            group_count(&file.tunnels),
-        ));
+
+        let alternative_incomplete = entry.alternative.as_ref().is_some_and(|meta| {
+            meta.tunnels_status.is_none()
+                || meta.tunnels_count.is_none()
+                || meta.tunnels_validated_count.is_none()
+        });
+        if alternative_incomplete {
+            if let Some(file) = load_tunnel_file(mode_dir, &entry.id, Some("alternative")) {
+                let status = entry
+                    .alternative
+                    .as_ref()
+                    .filter(|meta| meta.tunnels_status.is_none())
+                    .map(|_| {
+                        if file.tunnels.is_empty() {
+                            STATUS_SUCCESS
+                        } else {
+                            STATUS_WAITING_VALIDATE
+                        }
+                        .to_string()
+                    });
+                updates.push((
+                    entry.id.clone(),
+                    true,
+                    status,
+                    group_count(&file.tunnels),
+                    validated_group_count(&file.tunnels),
+                ));
+            }
+        }
     }
 
     if updates.is_empty() {
         return;
     }
     if let Err(error) = update_registry(&traces_path, |registry| {
-        for (id, status, count) in &updates {
-            if let Some(entry) = registry.iter_mut().find(|trace| &trace.id == id) {
-                entry.tunnels_status = Some(status.clone());
+        for (id, alternative, status, count, validated) in &updates {
+            let Some(entry) = registry.iter_mut().find(|trace| &trace.id == id) else {
+                continue;
+            };
+            if *alternative {
+                let Some(meta) = entry.alternative.as_mut() else {
+                    continue;
+                };
+                if let Some(status) = status {
+                    meta.tunnels_status = Some(status.clone());
+                }
+                meta.tunnels_count = Some(*count);
+                meta.tunnels_validated_count = Some(*validated);
+            } else {
+                if let Some(status) = status {
+                    entry.tunnels_status = Some(status.clone());
+                }
                 entry.tunnels_count = Some(*count);
+                entry.tunnels_validated_count = Some(*validated);
             }
         }
         Ok(())
@@ -523,6 +586,7 @@ async fn detect_core(
         None,
         status,
         Some(group_count(&file.tunnels)),
+        Some(validated_group_count(&file.tunnels)),
     );
 
     Ok(TunnelPrepareResult {
@@ -1105,6 +1169,7 @@ pub async fn tunnels_save(
         variant,
         STATUS_SUCCESS,
         Some(group_count(&file.tunnels)),
+        Some(validated_group_count(&file.tunnels)),
     );
 
     if wrote_gpx {

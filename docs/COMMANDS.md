@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (107 commandes)
+## Catalogue (108 commandes)
 
 ### Application
 
@@ -278,7 +278,7 @@ payload v1.9 et n'est donc plus envoyé. Il reste toléré en lecture dans
 | `audit_save_state` | `async (app, trace_id: String, params: AuditParams, total_distance_m: f64, points: Vec<AuditPoint>, findings: Vec<Finding>, edits: Option<Vec<TraceEdit>>, validated: bool) -> Result<String, String>` | Écrit l'**archive d'audit** (`traces/{trace_id}/audit.json`, écriture atomique) et retourne son horodatage. Appelée après la détection depuis la vue (`validated = false`) puis après **chaque** traitement ou édition (`edits` omis → liste vide, compatibilité) ; `validated = true` après une validation réussie. L'archive d'import d'une trace `needs_review` est écrite séparément, par `write_import_audit_archive`. Les aperçus (poignées de correction) ne l'appellent jamais. |
 | `audit_load_archive` | `async (app, trace_id: String) -> Result<Option<AuditArchive>, String>` | Relit l'archive d'une trace : `null` si elle est absente, illisible, d'une version inconnue ou rattachée à une autre trace — l'appelant retombe alors sur `audit_run_detection`. Sert la reprise d'une session interrompue (archive créée à l'import ou après une détection) et la consultation d'un audit appliqué — verrouillée ou modifiable selon `Audit.Application.seuilVerrouEdition`, décidé côté front. |
 | `audit_discard` | `async (app, trace_id: String) -> Result<(), String>` | Supprime l'**archive de travail** (`audit.json`) d'une trace **sans audit appliqué** ; no-op silencieux si le registre porte `audit_archived = true` (l'archive d'un audit appliqué est une pièce de consultation). Appelée à la sortie de la vue Audit quand une session propre n'a laissé aucun travail — une modification ajoutée puis supprimée, par exemple. |
-| `audit_revert` | `async (app, trace_id: String) -> Result<TraceMetadata, String>` | Repasse une trace `clean` à `needs_review` et invalide les analyses calculées sur le GPX appliqué : supprime `communes.json`, `altimetrie.json` et `tunnels.json`, repose `communes_status = "none"`, `altimetrie_validated = false` (compteurs et D+ à `null`) et `tunnels_status` / `tunnels_count` à `null`. Conserve `audit_archived`, `multiride_*`, stats, hash et keyframes (l'édition 3D est bloquée par le statut). Appelée à la sortie de la vue Audit quand des anomalies restent à traiter sur une trace déjà validée. |
+| `audit_revert` | `async (app, trace_id: String) -> Result<TraceMetadata, String>` | Repasse une trace `clean` à `needs_review` et invalide les analyses calculées sur le GPX appliqué : supprime `communes.json`, `altimetrie.json` et `tunnels.json`, repose `communes_status = "none"`, `altimetrie_validated = false` (compteurs de montées, y compris validées, et D+ à `null`) et `tunnels_status` / `tunnels_count` / `tunnels_validated_count` à `null`. Conserve `audit_archived`, `multiride_*`, stats, hash et keyframes (l'édition 3D est bloquée par le statut). Appelée à la sortie de la vue Audit quand des anomalies restent à traiter sur une trace déjà validée. |
 
 **Type `AuditParams`** (miroir TS `AuditParams` dans `src/stores/audit.ts`) — assemblé par la vue depuis les réglages `Audit.*` :
 ```rust
@@ -389,6 +389,15 @@ pub struct AuditArchive {
 > lisent la carte du circuit et le garde-fou de la vue d'édition, et la barrière
 > se referme dans la même passe, sans attendre un rechargement. Le fichier,
 > lui, est réécrit par chacune.
+>
+> **Validation automatique** : dès qu'un geste laisse **tous** les segments
+> avec un verdict (approuvé ou écarté), le backend pose `valide = true` et
+> `multiride_status = "validated"` dans la même écriture. Aucun enregistrement
+> global n'est demandé à la sortie de la vue. `get_traces` aligne de la même
+> façon les registres antérieurs (`settle_complete_validations`) : une détection
+> complète restée `pending` est validée, et une validation globale posée alors
+> qu'un segment reste sans verdict est retirée. Un geste ultérieur qui retire un
+> verdict repose `pending` et referme la barrière.
 
 > **Variante alternative** : toutes les commandes `multiride_*` acceptent en
 > dernier argument `variant: Option<String>`. Avec `"alternative"`, elles lisent
@@ -397,7 +406,9 @@ pub struct AuditArchive {
 > (`source = "alternative.gpx"`), et posent `multirideStatus` /
 > `multirideComplete` dans la méta `alternative` — jamais les champs de la
 > principale. La publication du GPX alternatif lance cette détection en
-> best-effort.
+> best-effort. La synchronisation principale → alternative recopie les verdicts
+> et **aligne le statut alternatif sur la complétude** : tous les segments jugés
+> (hérités compris) ⇒ `validated`, sinon `pending`.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
@@ -405,11 +416,11 @@ pub struct AuditArchive {
 | `multiride_load` | `async (app, trace_id: String) -> Result<Option<MultirideArchive>, String>` | Relit la description d'une trace : `null` si elle est absente, illisible, d'une version inconnue ou rattachée à une autre trace — la vue relance alors la détection. |
 | `multiride_merge_segment` | `async (app, trace_id: String, archive: MultirideArchive, segment: usize) -> Result<MultirideArchive, String>` | Fusionne un segment avec le précédent : emprunts repris dans l'ordre de la trace, fusionnés deux à deux **de même sens** et séparés d'au plus **1 km**. Le premier emprunt devient la référence du segment fusionné, les anciennes références non-tête basculent en « aller ». **Refusé si l'un des deux segments est un faux positif**, et si le segment lui-même en est un. Les emprunts d'avant sont enregistrés (`avant_fusion`) pour rendre la fusion annulable ; le segment fusionné étant un segment **neuf**, il **perd les approbations** des deux camps — la fusion réorganise la détection, elle ne juge pas sa justesse —, approbations que l'annulation restitue. Réécrit le fichier et **repose le statut** — un geste invalide la validation de la détection. |
 | `multiride_toggle_fp` | `async (app, trace_id: String, archive: MultirideArchive, segment: usize) -> Result<MultirideArchive, String>` | Marque ou démarque un segment en **faux positif** (exclu de l'export et des kilomètres répétés). Le marquage est **refusé sur un segment fusionné** ; sur un segment approuvé, il passe et **efface l'approbation** — une approbation ne conserve aucune donnée, il n'y a rien à perdre. Réécrit le fichier et **repose le statut**. |
-| `multiride_validate_segment` | `async (app, trace_id: String, archive: MultirideArchive, segment: usize) -> Result<MultirideArchive, String>` | **Approuve un segment** dans son état courant : un vrai passage multiple, rien à changer. C'est le geste le plus fréquent, et le seul dont l'annulation ne demande aucune donnée. Refusé sur un segment **écarté** — un segment exclu de l'export ne s'approuve pas —, mais **ouvert sur un segment fusionné** : la fusion réorganise la détection sans juger sa justesse, et le segment fusionné est un segment neuf, à approuver comme les autres. Réécrit le fichier et **repose le statut** — approuver des segments ne vaut pas validation de la détection, mais tout geste invalide celle qui était acquise. |
+| `multiride_validate_segment` | `async (app, trace_id: String, archive: MultirideArchive, segment: usize) -> Result<MultirideArchive, String>` | **Approuve un segment** dans son état courant : un vrai passage multiple, rien à changer. C'est le geste le plus fréquent, et le seul dont l'annulation ne demande aucune donnée. Refusé sur un segment **écarté** — un segment exclu de l'export ne s'approuve pas —, mais **ouvert sur un segment fusionné** : la fusion réorganise la détection sans juger sa justesse, et le segment fusionné est un segment neuf, à approuver comme les autres. Réécrit le fichier et **repose le statut** : `pending` s'il reste un segment sans verdict, `validated` si ce geste complète l'examen (validation automatique). |
 | `multiride_set_passage_bounds` | `async (app, trace_id: String, archive: MultirideArchive, segment: usize, passage: usize, start_point: usize, end_point: usize) -> Result<MultirideArchive, String>` | **Déplace les bornes d'un emprunt** — la référence comme une répétition — sans toucher aux autres. `start_point` / `end_point` sont des numéros de `<trkpt>` (1-based) : la borne vise **un point de la trace**, jamais une coordonnée libre. Le GPX est relu à chaque édition, et les distances cumulées comme les coordonnées des bornes sont recalculées sur la géométrie du fichier — la même métrique que la détection. Les bornes d'avant sont enregistrées à la **première** édition (`bornes_avant`) : c'est ce qui rend le geste annulable. Refusé sur un segment **approuvé** (annuler l'approbation d'abord), sur un segment **écarté**, sur des bornes hors trace ou non ordonnées ; sans effet quand les bornes sont inchangées. Réécrit le fichier et **repose le statut** — un geste invalide la validation de la détection. |
 | `multiride_undo_segment` | `async (app, trace_id: String, archive: MultirideArchive, segment: usize) -> Result<MultirideArchive, String>` | **Annule un geste sur un segment** : retire le verdict — marqueur d'un segment faux positif, ou approbation —, **rétablit les bornes d'avant édition** (`bornes_avant`), ou réinstalle les emprunts d'avant une fusion (`avant_fusion`) — les segments décalés par la fusion reprennent alors leur rang, et les approbations que portaient les emprunts sont restituées avec eux. Le verdict est retiré **avant** les réorganisations, et l'édition des bornes avant la fusion : on revient sur son avis avant de défaire les gestes sur lesquels il portait. Une chaîne de fusions s'annule pas à pas, de la plus récente à la plus ancienne ; la fusion réinstalle l'instantané d'avant, édition de bornes comprise, que l'annulation suivante défait à son tour. Refuse un segment sans geste, ou fusionné sans enregistrement (fichier écrit avant l'introduction du champ). Réécrit le fichier et **repose le statut**. |
 | `multiride_reset` | `async (app, trace_id: String, archive: MultirideArchive) -> Result<MultirideArchive, String>` | Rétablit la détection d'origine en la **rejouant** avec les paramètres enregistrés — elle est déterministe, le fichier n'a donc pas à porter de copie de la détection initiale. **La validation tombe**, comme pour tout autre geste : la détection rejouée n'est plus celle qui avait été relue. Le fichier et le registre suivent. **Sans bouton dans la vue** : chaque geste s'annulant individuellement, elle reste au catalogue comme recours — notamment pour une fusion enregistrée avant le champ `avant_fusion`, que nulle annulation ne peut défaire. |
-| `multiride_validate` | `async (app, trace_id: String, archive: MultirideArchive) -> Result<MultirideArchive, String>` | **Point de sortie** : marque l'état `valide`, réécrit le fichier et pose `multiride_status = "validated"`, ce qui lève la barrière de l'édition caméra. Les gestes ultérieurs restent possibles — mais **tout geste invalide cette validation** et repose le statut. |
+| `multiride_validate` | `async (app, trace_id: String, archive: MultirideArchive) -> Result<MultirideArchive, String>` | **Point de sortie explicite** : marque l'état `valide`, réécrit le fichier et pose `multiride_status = "validated"`, ce qui lève la barrière de l'édition caméra. La vue ne l'appelle plus : la validation est automatique quand tous les segments ont un verdict. Conservée au catalogue pour un usage explicite ; les gestes ultérieurs restent possibles et tout geste qui retire un verdict repose le statut. |
 
 **Type `MultirideParams`** (miroir TS `MultirideParams` dans `src/stores/multiride.ts`) — assemblé par la vue depuis les réglages `Multiride.Detection.*`, ou lu côté Rust par `read_multiride_params` pour les chaînes automatiques :
 ```rust
@@ -567,12 +578,14 @@ pub struct CommuneDetection {
 > vaut validation. Le drapeau est posé par `altimetrie_save`, reposé à `false`
 > par `altimetrie_detect` (recalcul ou première génération) et par
 > `audit_validate` (le GPX réécrit change la trace). Il porte aussi
-> **`altimetrie_climb_count`**, le nombre de montées : la carte du circuit peut
-> ainsi colorer l'icône `mdi-terrain` sans lire de fichier — jaune à valider,
-> verte validée, **blanche** validée sans montée. Il porte enfin
-> **`altimetrie_dplus_m`**, le « D+ lissé » (somme des écarts positifs du profil
-> lissé) : c'est lui que la carte affiche, jamais les stats brutes d'import, et
-> rien du tout tant qu'aucune analyse n'existe.
+> **`altimetrie_climb_count`** (nombre de montées) et
+> **`altimetrie_validated_climb_count`** (montées dont le marqueur d'examen est
+> posé) : l'icône combinée du circuit suit les validations **individuelles** —
+> tunnels de la principale puis de l'alternative, montées de la principale puis
+> de l'alternative — et n'atteint le vert/blanc final qu'une fois tout validé.
+> Il porte enfin **`altimetrie_dplus_m`**, le « D+ lissé » (somme des écarts
+> positifs du profil lissé) : c'est lui que la carte affiche, jamais les stats
+> brutes d'import, et rien du tout tant qu'aucune analyse n'existe.
 >
 > **Bornes et grille d'analyse** : la reconstruction **conserve les bornes
 > demandées** (celles que l'opérateur a placées, accrochées aux points de la
@@ -583,8 +596,13 @@ pub struct CommuneDetection {
 > **Validation par élément** : chaque montée porte `valide`, marqueur d'examen
 > indépendant de `altimetrie_validated`. `preview` et `save` le recopient tel
 > quel (`AltimetrieClimbEdit.valide`) ; une séparation, une fusion ou une
-> création produit des entrées à `false`. Côté vue, la bascule marque l'état
-> modifié et part avec la sauvegarde ; elle fige les bornes de l'élément.
+> création produit des entrées à `false`. Côté vue, la bascule est **enregistrée
+> immédiatement** par `altimetrie_save_examination` : elle ne pose pas la
+> validation globale, mais met à jour **`altimetrie_validated_climb_count`** —
+> la somme des validations individuelles qui fait avancer l'icône du circuit.
+> `save` met à jour les deux compteurs (`altimetrie_climb_count` et
+> `altimetrie_validated_climb_count`) ; une détection les repose à
+> `(montées détectées, 0)`.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
@@ -592,13 +610,15 @@ pub struct CommuneDetection {
 | `altimetrie_detect` | `async (app, trace_id: String, params: AltimetrieParams, variant: Option<String>) -> Result<AltimetrieFile, String>` | Lit le GPX de la source, exécute le pipeline complet, réécrit son fichier et **repose la validation à `false`** (méta `alternative` pour la variante). Utilisée à l'ouverture quand le fichier manque et par « Recalculer ». |
 | `altimetrie_preview` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>, variant: Option<String>) -> Result<AltimetrieFile, String>` | Rejoue la reconstruction avec les montées éditées, en reprenant les paramètres et l'horodatage du fichier existant, **sans écrire**. Utilisée à chaque fin de geste (drag, création, split, merge). |
 | `altimetrie_save` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>, variant: Option<String>) -> Result<AltimetrieFile, String>` | Même reconstruction, puis écriture atomique, nouvel `updatedAt` et **pose la validation à `true`** : c'est la validation par l'opérateur. Utilisée par « Valider » (première sauvegarde) et « Sauvegarder ». |
+| `altimetrie_save_examination` | `async (app, trace_id: String, climbs: Vec<AltimetrieClimbEdit>, variant: Option<String>) -> Result<AltimetrieFile, String>` | Reconstruit et écrit les montées éditées **sans poser la validation globale** : enregistre les marqueurs d'examen et met à jour les deux compteurs. Appelée à chaque bascule d'une montée. |
 
-> **Variante alternative** : les quatre commandes `altimetrie_*` acceptent
+> **Variante alternative** : les cinq commandes `altimetrie_*` acceptent
 > `variant: "alternative"`. Elles lisent et écrivent
 > `traces/{trace_id}/alternative/altimetrie.json` et mettent à jour la méta
-> `alternative` du registre — validation, nombre de montées, D+ lissé —, jamais
-> les champs de la trace principale. La génération à la publication utilise la
-> même chaîne (`generate_status_variant`), en best-effort.
+> `alternative` du registre — validation, nombre de montées, montées validées,
+> D+ lissé —, jamais les champs de la trace principale. La génération à la
+> publication utilise la même chaîne (`generate_status_variant`), en
+> best-effort.
 
 **Type `AltimetrieParams`** (miroir TS dans `src/stores/altimetrie.ts`) — les 14 réglages de traitement `Altimetrie.*` :
 ```rust
@@ -769,6 +789,11 @@ pub struct TunnelDetection {             // retour de tunnels_detect_hermes
   antérieur. Les deux derniers statuts sont hérités du moteur local.
 - `tunnels_count` : nombre de tunnels **logiques** (un groupe fusionné compte une
   fois). `get_traces` fait un rattrapage pour les fichiers existants sans statut.
+- `tunnels_validated_count` : groupes dont **tous** les tronçons portent le
+  marqueur d'examen. L'icône combinée compare ce compteur à `tunnels_count` :
+  tunnels incomplets de la principale → orange foncé, de l'alternative → orange
+  clair. `tunnels_save`, la détection hermes et la synchronisation le mettent à
+  jour ; `backfill_state` le relit pour les registres antérieurs.
 
 **Réglages** : `Tunnels.Detection.minLength` est transmis à hermes
 (`minLengthM`). Les autres seuils (`distanceTolerance`, `angleTolerance`,

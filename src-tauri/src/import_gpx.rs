@@ -95,12 +95,18 @@ pub struct AlternativeMeta {
     /// Nombre de montées de l'analyse altimétrique alternative.
     #[serde(default)]
     pub altimetrie_climb_count: Option<u32>,
+    /// Montées alternatives dont le marqueur d'examen est posé.
+    #[serde(default)]
+    pub altimetrie_validated_climb_count: Option<u32>,
     /// Statut de la détection des tunnels alternatifs.
     #[serde(default)]
     pub tunnels_status: Option<String>,
     /// Nombre de tunnels logiques alternatifs.
     #[serde(default)]
     pub tunnels_count: Option<u32>,
+    /// Groupes de tunnels alternatifs dont tous les tronçons sont validés.
+    #[serde(default)]
+    pub tunnels_validated_count: Option<u32>,
     /// Statut de la détection des communes de l'alternative.
     #[serde(default)]
     pub communes_status: Option<String>,
@@ -217,6 +223,13 @@ pub struct TraceMetadata {
     /// régénérée ou sauvegardée le met à jour.
     #[serde(default)]
     pub altimetrie_climb_count: Option<u32>,
+    /// Montées dont le marqueur d'examen est posé.
+    ///
+    /// L'icône combinée du circuit compare ce compteur au nombre de montées :
+    /// une montée non validée bloque le passage à l'état final. Somme des
+    /// validations **individuelles**, indépendante de `altimetrie_validated`.
+    #[serde(default)]
+    pub altimetrie_validated_climb_count: Option<u32>,
     /// « D+ lissé » de l'analyse altimétrique (`altimetrie.json`), en mètres.
     ///
     /// Somme des écarts positifs du profil lissé : c'est le dénivelé positif que
@@ -244,6 +257,12 @@ pub struct TraceMetadata {
     /// l'infobulle de l'icône combinée.
     #[serde(default)]
     pub tunnels_count: Option<u32>,
+    /// Groupes de tunnels dont **tous** les tronçons sont validés.
+    ///
+    /// Même rôle que `altimetrie_validated_climb_count` : l'icône combinée ne
+    /// passe à l'étape suivante que lorsque ce compteur égale `tunnels_count`.
+    #[serde(default)]
+    pub tunnels_validated_count: Option<u32>,
     /// Trace alternative dérivée de celle-ci, dans son sous-dossier
     /// `alternative/`. Absent = aucune alternative (ni état, ni GPX publié).
     ///
@@ -1361,9 +1380,11 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
         // proposition : la validation appartient à l'opérateur.
         altimetrie_validated: false,
         altimetrie_climb_count: None,
+        altimetrie_validated_climb_count: None,
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        tunnels_validated_count: None,
         alternative: None,
     };
 
@@ -1400,6 +1421,11 @@ pub async fn get_traces(app: tauri::AppHandle) -> Result<Vec<TraceMetadata>, Str
     // carte du circuit doit connaître la complétude sans relire les fichiers au
     // montage de chaque carte. Idempotent, une fois le champ renseigné.
     crate::gpx_multiride::commands::backfill_completion(&mode_dir);
+    // Une détection entièrement examinée est validée d'office : les registres
+    // antérieurs encore `pending` sont alignés sur cette règle (fichier
+    // compris), pour que la barrière de l'édition caméra ne demande plus de
+    // sauvegarde globale.
+    crate::gpx_multiride::commands::settle_complete_validations(&mode_dir);
     // Même logique pour le nombre de montées : l'icône `mdi-terrain` doit
     // pouvoir être blanche sur une analyse validée sans montée, sans relire
     // `altimetrie.json` au montage de chaque carte.
@@ -1896,9 +1922,11 @@ mod tests {
             communes_status: None,
             altimetrie_validated: false,
             altimetrie_climb_count: None,
+            altimetrie_validated_climb_count: None,
             altimetrie_dplus_m: None,
             tunnels_status: None,
             tunnels_count: None,
+            tunnels_validated_count: None,
             alternative: None,
         }
     }

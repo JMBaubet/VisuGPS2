@@ -59,8 +59,9 @@
  * détection et panneau Paramètres (flip-flop).
  *
  * L'état affiché est celui du **registre** des traces, restitué par le store :
- * un état « à valider » ferme l'édition caméra ; la validation est proposée par
- * la modale de sauvegarde, et le store ramène ensuite à l'accueil.
+ * un état « à valider » ferme l'édition caméra. La validation est **automatique**
+ * dès que tous les segments ont un verdict : aucun enregistrement global n'est
+ * demandé, la barre ne fait que constater le statut.
  *
  * Il n'y a **pas de relance manuelle** : la détection est rejouée d'elle-même
  * quand un paramètre est enregistré, et le bouton des paramètres est grisé tant

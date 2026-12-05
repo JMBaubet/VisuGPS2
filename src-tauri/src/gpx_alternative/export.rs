@@ -134,8 +134,10 @@ pub(crate) fn publish(
         meta.updated_at = published_state.updated_at.clone();
         meta.altimetrie_validated = false;
         meta.altimetrie_climb_count = None;
+        meta.altimetrie_validated_climb_count = None;
         meta.tunnels_status = None;
         meta.tunnels_count = None;
+        meta.tunnels_validated_count = None;
         meta.communes_status = None;
         meta.multiride_status = None;
         meta.multiride_complete = None;

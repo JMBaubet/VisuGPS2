@@ -169,11 +169,11 @@
         <!--
           Passages multiples : icône mdi-repeat affichée ici uniquement
           (jamais en première rangée ni dans la section info).
-           - tant que `needsMultiride` est vrai (détection jouée, passages
-             restant à valider) : visible en permanence, couleur ambre —
-             c'est une barrière à lever avant l'édition caméra ;
-           - passages validés : visible au survol, couleur verte
-             (consultation) ;
+           - segments de la principale à juger : visible en permanence,
+             **orange foncé** — barrière avant l'édition caméra ;
+           - principale jugée, segments de l'alternative à juger : visible en
+             permanence, **orange clair** ; le clic ouvre la source alternative ;
+           - tout jugé : visible au survol, **verte** (consultation) ;
            - **aucun passage détecté** (`multiride_status === "none"`) :
              visible au survol, **blanche**, et le clic affiche le message
              bleu « Aucun passage multiple détecté sur cette trace. » ;
@@ -720,8 +720,10 @@ import { loadEditionRatio } from '../../utils/editionProgress'
 import { useCircuitInfo } from '../../composables/useCircuitInfo'
 import {
   computeCircuitStatusDisplay,
+  type CircuitAlternativeStatus,
   type CircuitAltitudeStatus,
   type CircuitTunnelStatus,
+  type TunnelStatusState,
 } from '../../composables/useCircuitStatusIcon'
 import CircuitAltitudeProfile from './CircuitAltitudeProfile.vue'
 import {
@@ -875,17 +877,6 @@ const editColor = computed(() => {
 const needsAudit = computed(() => props.trace.audit_status !== 'clean')
 
 /**
- * `true` si la trace porte des passages multiples détectés mais non validés :
- * l'édition caméra reste inaccessible tant qu'ils n'ont pas été validés dans la
- * vue `/multiride`. Une trace jamais détectée (`null`) passe librement — la
- * barrière ne concerne que les traces dont la détection a été jouée.
- *
- * Régit la visibilité **permanente** de l'icône mdi-repeat sur la seconde
- * rangée.
- */
-const needsMultiride = computed(() => props.trace.multiride_status === 'pending')
-
-/**
  * `true` si l'édition de la trace est **incomplète** pour le viewport
  * paramétré (ratio < 1 → icône non verte), ou si un audit reste à mener.
  * Dans ce cas l'icône Éditer (1ʳᵉ rangée) est **toujours visible** (même sans
@@ -950,48 +941,77 @@ const auditSourceTitle = computed(() => {
 // --- Icône Passages multiples (seconde rangée) ---
 
 /**
- * État de l'icône Passages multiples :
- * - `hidden`    : détection jamais jouée — rien à consulter, bouton absent ;
- * - `none`      : détection jouée, aucun passage — icône blanche, message au clic ;
- * - `pending`   : passages à valider — barrière 2, icône jaune forcée visible ;
- * - `validated` : validation globale posée — icône verte seulement si tous les
- *   segments ont un verdict (`multiride_complete`), jaune sinon.
+ * Phase de l'icône Passages multiples, sur le modèle de l'icône combinée
+ * Tunnels / Montées :
+ * - `hidden`       : détection jamais jouée — rien à consulter, bouton absent ;
+ * - `none`         : aucune portion répétée — icône blanche, message au clic ;
+ * - `main-pending` : segments de la principale encore sans verdict — orange
+ *   foncé, barrière de l'édition caméra ;
+ * - `alt-pending`  : principale entièrement jugée, segments de l'alternative
+ *   encore sans verdict — orange clair ;
+ * - `complete`     : tous les segments des deux traces ont un verdict — vert.
+ *
+ * Le verdict par segment fait foi, jamais le seul drapeau global : une
+ * détection complète est validée automatiquement côté backend.
  */
-type MultirideState = 'hidden' | 'none' | 'pending' | 'validated'
+type MultiridePhase =
+  | 'hidden'
+  | 'none'
+  | 'main-pending'
+  | 'alt-pending'
+  | 'complete'
 
-const multirideState = computed<MultirideState>(() => {
+const multiridePhase = computed<MultiridePhase>(() => {
   const status = props.trace.multiride_status
   if (status == null) return 'hidden'
-  if (status === 'pending') return 'pending'
-  if (status === 'validated') return 'validated'
+
+  const mainHasSegments = status !== 'none'
+  const mainComplete = props.trace.multiride_complete === true
+
+  const meta = props.trace.alternative
+  const altStatus = meta?.multiride_status ?? null
+  const altHasSegments = altStatus != null && altStatus !== 'none'
+  const altComplete = meta?.multiride_complete === true
+
+  if (mainHasSegments && !mainComplete) return 'main-pending'
+  if (altHasSegments && !altComplete) return 'alt-pending'
+  if (mainHasSegments || altHasSegments) return 'complete'
   return 'none'
 })
 
 /** Trace jamais détectée : le bouton est masqué, pas grisé. */
-const isMultirideHidden = computed(() => multirideState.value === 'hidden')
+const isMultirideHidden = computed(() => multiridePhase.value === 'hidden')
 
-/**
- * `true` quand la détection est **globalement validée** et que **tous les
- * segments** ont reçu un verdict. La couleur verte de l'icône est réservée à
- * ce cas : une validation globale qui laisse des segments à examiner reste
- * jaune.
- */
-const isMultirideComplete = computed(
+/** Barrière encore ouverte sur l'une des deux sources : icône toujours visible. */
+const needsMultiride = computed(
   () =>
-    props.trace.multiride_status === 'validated' &&
-    props.trace.multiride_complete === true,
+    multiridePhase.value === 'main-pending' ||
+    multiridePhase.value === 'alt-pending',
+)
+
+/** Barrière propre à la **principale** : l'édition caméra principale attend. */
+const mainMultiridePending = computed(
+  () => multiridePhase.value === 'main-pending',
 )
 
 /**
- * Couleur de l'icône mdi-repeat :
- *  - **verte** si la validation est globale et complète ;
- *  - **jaune** tant que des segments restent à examiner, même si la
- *    validation globale a été posée ;
- *  - blanc quand la détection n'a trouvé aucun passage.
+ * Couleur de l'icône mdi-repeat, calquée sur l'icône des montées :
+ * orange foncé pour la principale incomplète, orange clair pour l'alternative,
+ * vert quand tout est jugé, blanc sans passage.
  */
 const multirideColor = computed(() => {
-  if (multirideState.value === 'none') return 'white'
-  return isMultirideComplete.value ? 'green' : '#FFC107'
+  switch (multiridePhase.value) {
+    case 'main-pending':
+      return 'orange-darken-2'
+    case 'alt-pending':
+      return 'orange-lighten-2'
+    case 'complete':
+      return 'green'
+    case 'none':
+      return 'white'
+    default:
+      return ''
+  }
 })
 
 /**
@@ -1000,20 +1020,29 @@ const multirideColor = computed(() => {
  * n'a jamais été jouée (icône absente).
  */
 const multirideLabelColor = computed(() => {
-  if (multirideState.value === 'hidden') return ''
-  if (multirideState.value === 'none') return 'white'
-  return isMultirideComplete.value ? '#4CAF50' : '#FFC107'
+  switch (multiridePhase.value) {
+    case 'main-pending':
+      return '#F57C00'
+    case 'alt-pending':
+      return '#FFB74D'
+    case 'complete':
+      return '#4CAF50'
+    case 'none':
+      return 'white'
+    default:
+      return ''
+  }
 })
 
-/** Tooltip de l'icône Passages multiples, selon l'état de la trace. */
+/** Tooltip de l'icône Passages multiples, selon la phase. */
 const multirideTitle = computed(() => {
-  switch (multirideState.value) {
-    case 'pending':
-      return 'Valider les passages multiples'
-    case 'validated':
-      return isMultirideComplete.value
-        ? 'Voir les passages multiples (validés)'
-        : 'Passages multiples — validation globale, segments encore à examiner'
+  switch (multiridePhase.value) {
+    case 'main-pending':
+      return 'Passages multiples de la trace principale à valider'
+    case 'alt-pending':
+      return "Passages de la trace principale validés — segments de l'alternative à valider"
+    case 'complete':
+      return 'Voir les passages multiples (validés)'
     case 'none':
       return 'Aucun passage multiple détecté sur cette trace'
     default:
@@ -1047,7 +1076,8 @@ const altitudeStatus = computed<CircuitAltitudeStatus>(() => ({
     : props.trace.altimetrie_validated
       ? 'validated'
       : 'pending',
-  climbCount: props.trace.altimetrie_climb_count ?? 0,
+  climbCount: props.trace.altimetrie_climb_count ?? null,
+  validatedClimbCount: props.trace.altimetrie_validated_climb_count ?? null,
 }))
 
 /**
@@ -1056,9 +1086,13 @@ const altitudeStatus = computed<CircuitAltitudeStatus>(() => ({
  * « pending », même si son ancien fichier portait un autre statut. Le registre
  * porte ensuite `waiting_validate`, `success`, `error`, `outside_coverage` ou
  * les statuts hérités du moteur local (`not_configured`, `missing_pbf`).
+ *
+ * `validatedCount` est la somme des groupes entièrement validés : c'est elle,
+ * comparée à `count`, qui fait avancer l'icône — pas la validation globale.
  */
 const tunnelStatus = computed<CircuitTunnelStatus>(() => {
   const count = props.trace.tunnels_count ?? null
+  const validatedCount = props.trace.tunnels_validated_count ?? null
   const message =
     tunnelsStore.lastErrorTraceId === props.trace.id
       ? tunnelsStore.lastError
@@ -1070,6 +1104,7 @@ const tunnelStatus = computed<CircuitTunnelStatus>(() => {
       state: 'pending',
       hasFile: status === 'waiting_validate' || status === 'success',
       count,
+      validatedCount,
       message,
     }
   }
@@ -1087,15 +1122,57 @@ const tunnelStatus = computed<CircuitTunnelStatus>(() => {
       state: status,
       hasFile: status === 'waiting_validate' || status === 'success',
       count,
+      validatedCount,
       message,
     }
   }
 
-  return { state: 'hidden', hasFile: false, count, message }
+  return { state: 'hidden', hasFile: false, count, validatedCount, message }
+})
+
+/**
+ * Analyse de la trace alternative, quand elle existe. Ses compteurs viennent de
+ * `AlternativeMeta` : l'icône de la carte doit connaître l'avancement de
+ * l'alternative sans ouvrir ses fichiers.
+ */
+const alternativeStatus = computed<CircuitAlternativeStatus | null>(() => {
+  const meta = props.trace.alternative
+  if (!meta) return null
+
+  const altTunnelStatus = meta.tunnels_status
+  const tunnel: CircuitTunnelStatus | null =
+    altTunnelStatus === 'waiting_validate' ||
+    altTunnelStatus === 'success' ||
+    altTunnelStatus === 'error' ||
+    altTunnelStatus === 'not_configured' ||
+    altTunnelStatus === 'missing_pbf' ||
+    altTunnelStatus === 'outside_coverage'
+      ? {
+          state: altTunnelStatus as TunnelStatusState,
+          hasFile:
+            altTunnelStatus === 'waiting_validate' ||
+            altTunnelStatus === 'success',
+          count: meta.tunnels_count,
+          validatedCount: meta.tunnels_validated_count,
+        }
+      : null
+
+  return {
+    altitude: {
+      state: 'pending',
+      climbCount: meta.altimetrie_climb_count,
+      validatedClimbCount: meta.altimetrie_validated_climb_count,
+    },
+    tunnel,
+  }
 })
 
 const statusDisplay = computed(() =>
-  computeCircuitStatusDisplay(altitudeStatus.value, tunnelStatus.value),
+  computeCircuitStatusDisplay(
+    altitudeStatus.value,
+    tunnelStatus.value,
+    alternativeStatus.value,
+  ),
 )
 
 function onStatusClick(): void {
@@ -1111,10 +1188,30 @@ function onStatusClick(): void {
         query: { traceId: props.trace.id, tab: 'climbs' },
       })
       break
+    case 'altimetrie-climbs-alt':
+      router.push({
+        name: 'altimetrie',
+        query: {
+          traceId: props.trace.id,
+          tab: 'climbs',
+          variant: 'alternative',
+        },
+      })
+      break
     case 'altimetrie-tunnels':
       router.push({
         name: 'altimetrie',
         query: { traceId: props.trace.id, tab: 'tunnels' },
+      })
+      break
+    case 'altimetrie-tunnels-alt':
+      router.push({
+        name: 'altimetrie',
+        query: {
+          traceId: props.trace.id,
+          tab: 'tunnels',
+          variant: 'alternative',
+        },
       })
       break
     case 'relaunch-tunnels':
@@ -1408,7 +1505,7 @@ function editerCircuit() {
     router.push({ name: 'audit', query: { traceId: props.trace.id } })
     return
   }
-  if (needsMultiride.value) {
+  if (mainMultiridePending.value) {
     router.push({ name: 'multiride', query: { traceId: props.trace.id } })
     return
   }
@@ -1426,7 +1523,10 @@ function editerCircuit() {
 function editerAlternative() {
   const alternative = props.trace.alternative
   if (!alternative?.published_at) return
-  if (alternative.multiride_status === 'pending') {
+  if (
+    alternative.multiride_status === 'pending' &&
+    alternative.multiride_complete !== true
+  ) {
     router.push({
       name: 'multiride',
       query: { traceId: props.trace.id, variant: 'alternative' },
@@ -1463,8 +1563,23 @@ function voirAnomaliesSource() {
  * du message bleu, l'icône restant blanche.
  */
 function voirMultiride() {
-  if (multirideState.value === 'none') {
+  if (multiridePhase.value === 'none') {
     ui.showInfo('Aucun passage multiple détecté sur cette trace.')
+    return
+  }
+  // Phase alternative — ou seule l'alternative porte des segments : la vue
+  // s'ouvre directement sur cette source, comme l'icône combinée pour les
+  // tunnels et les montées.
+  const altStatus = props.trace.alternative?.multiride_status
+  const altOnly =
+    props.trace.multiride_status === 'none' &&
+    altStatus != null &&
+    altStatus !== 'none'
+  if (multiridePhase.value === 'alt-pending' || altOnly) {
+    router.push({
+      name: 'multiride',
+      query: { traceId: props.trace.id, variant: 'alternative' },
+    })
     return
   }
   router.push({ name: 'multiride', query: { traceId: props.trace.id } })

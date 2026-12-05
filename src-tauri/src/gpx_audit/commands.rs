@@ -608,12 +608,14 @@ pub fn validate_impl(
         // est une nouvelle analyse, que l'opérateur n'a pas encore validée.
         entry.altimetrie_validated = false;
         entry.altimetrie_climb_count = None;
+        entry.altimetrie_validated_climb_count = None;
         // Le D+ lissé décrit l'ancienne analyse : l'altimétrie régénérée à
         // l'étape 8quater le reposera.
         entry.altimetrie_dplus_m = None;
         // La géométrie a changé : la détection des tunnels est à rejouer.
         entry.tunnels_status = None;
         entry.tunnels_count = None;
+        entry.tunnels_validated_count = None;
         // La trace alternative a été supprimée (étape 8quater).
         entry.alternative = None;
         Ok(entry.clone())
@@ -817,9 +819,11 @@ pub fn revert_impl(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, Str
         entry.communes_status = Some("none".to_string());
         entry.altimetrie_validated = false;
         entry.altimetrie_climb_count = None;
+        entry.altimetrie_validated_climb_count = None;
         entry.altimetrie_dplus_m = None;
         entry.tunnels_status = None;
         entry.tunnels_count = None;
+        entry.tunnels_validated_count = None;
         entry.alternative = None;
         Ok(entry.clone())
     })?;

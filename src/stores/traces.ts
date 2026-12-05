@@ -75,8 +75,10 @@ export interface AlternativeMeta {
   updated_at: string
   altimetrie_validated: boolean
   altimetrie_climb_count: number | null
+  altimetrie_validated_climb_count: number | null
   tunnels_status: string | null
   tunnels_count: number | null
+  tunnels_validated_count: number | null
   communes_status: string | null
   multiride_status: string | null
   multiride_complete: boolean | null
@@ -185,6 +187,15 @@ export interface TraceMetadata {
    */
   altimetrie_climb_count: number | null
   /**
+   * Montées dont le marqueur d'examen est posé. L'icône combinée compare ce
+   * compteur à `altimetrie_climb_count` : la phase « montées » n'est terminée
+   * que lorsque les deux sont égaux.
+   *
+   * `null` sur un registre antérieur au champ, ou tant qu'aucune analyse
+   * n'existe ; `get_traces` le rattrape dès qu'`altimetrie.json` existe.
+   */
+  altimetrie_validated_climb_count: number | null
+  /**
    * « D+ lissé » de l'analyse altimétrique, en mètres : la carte du circuit
    * l'affiche tel quel. `null` quand aucune analyse n'existe — la carte
    * n'affiche alors aucun D+, jamais les stats brutes d'import.
@@ -205,6 +216,15 @@ export interface TraceMetadata {
    * l'infobulle de l'icône combinée.
    */
   tunnels_count: number | null
+  /**
+   * Groupes de tunnels dont tous les tronçons sont validés. La phase
+   * « tunnels » de l'icône combinée n'est terminée que lorsque ce compteur
+   * égale `tunnels_count`.
+   *
+   * `null` sur un registre antérieur ; `get_traces` le rattrape dès que
+   * `tunnels.json` existe.
+   */
+  tunnels_validated_count: number | null
   /**
    * Trace alternative dérivée de celle-ci, ou `null`. Elle vit dans son
    * sous-dossier et n'a pas d'entrée de registre propre : la supprimer avec la

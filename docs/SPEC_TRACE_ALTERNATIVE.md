@@ -26,10 +26,16 @@ choisir celui qui sera visualisé.
 - **Zéro modification** : supprimer la dernière modification d'une alternative
   publiée ouvre une confirmation de suppression du GPX et de ses analyses ; sans
   GPX publié, l'état est effacé et le mode quitté.
-- **Éléments identiques** : une montée ou un groupe de tunnels de l'alternative
-  est identique à celui de la principale quand ses **deux extrémités coïncident à
-  ≤ 1 m**, en coordonnées résolues sur les traces (jamais en kilomètres, qu'un
-  déport amont décale).
+- **Éléments identiques** : une montée, un tunnel (ou groupe) ou un segment
+  Multiride est identique à son homologue quand ils portent la **même clé
+  d'origine** (`originKey`), calculée à la détection et conservée par les
+  éditions. Les fichiers antérieurs sans clé retombent sur la comparaison des
+  **deux extrémités à ≤ 1 m**, en coordonnées résolues sur les traces (jamais en
+  kilomètres, qu'un déport amont décale).
+- **Héritage** : la principale fait foi. Ses **validations, modifications de
+  bornes, suppressions, fusions et séparations** sont recopiées sur les éléments
+  équivalents de l'alternative, qui restent verrouillés en édition. Les
+  suppressions faites **avant** la création sont propagées par **tombstones**.
 - **Publication** : génère GPX, GeoJSON, stats, hash, altimétrie et multiride
   alternatifs ; communes et tunnels sont demandés ensuite par les files du front.
 
@@ -80,6 +86,27 @@ publication, d'où `needsPublish` sans dépendre de l'horloge), `points`
   la géométrie alternative, puis demande les communes et tunnels de
   l'alternative.
 
+## 4bis. Synchronisation principale → alternative
+
+- **Clés d'origine** : `cl:…` (montée), `tn:…` (tunnel), `mp:…` (emprunt
+  Multiride), `mr:…` (segment) ; les fusions produisent `clm:[…]` pour les
+  montées et `mrm:…` pour les segments fusionnés. Elles sont conservées par
+  toutes les éditions ; une fusion de montées porte les clés de ses parties.
+- **Tombstones** : `deletedOriginKeys` dans `altimetrie.json` et `tunnels.json`
+  conserve les clés des éléments supprimés dans la principale ; la génération
+  de l'alternative les retire. Une clé redétectée efface son tombstone.
+- **Moteur** (`gpx_alternative/sync.rs`) : recopie `valide`, projette les bornes
+  par coordonnées (tolérance 5 m), supprime sur tombstone, propage fusions et
+  séparations, et détache en « orphelin » (clé vide) un élément dont la clé a
+  disparu sans suppression. Les tunnels synchronisés reçoivent leur lissage
+  d'altitude sur le GPX alternatif et l'altimétrie alternative est régénérée.
+- **Déclencheurs** : après chaque écriture de la principale (sauvegardes,
+  détections, gestes Multiride), après la **publication** de l'alternative
+  (pull initial), après la détection des tunnels alternatifs, et par la commande
+  défensive `alternative_sync` à l'ouverture des vues de l'alternative.
+- La **validation globale** d'une analyse n'est jamais recopiée : elle reste
+  propre à chaque source.
+
 ## 5. Sélecteur de source dans les vues d'analyse
 
 Altimétrie, Multiride et la fenêtre Communes proposent les onglets/toggle
@@ -89,18 +116,25 @@ points, la géométrie, l'analyse et les statuts de la variante.
 
 ### Altimétrie
 
-- Montées et groupes de tunnels **identiques** à la principale (1 m) :
-  cartes verrouillées (cadenas, « Identique à la trace principale — validation
-  héritée »), bornes figées, exclus du compteur `x/y` et de la proposition
-  d'enregistrement. Les éléments propres restent éditables.
+- Montées et groupes de tunnels **identiques** à la principale :
+  cartes verrouillées (cadenas, validation héritée affichée en lecture seule,
+  « Identique à la trace principale — validation et modifications héritées »),
+  bornes figées, exclus du compteur `x/y`.
+  Les éléments propres restent éditables.
 - La sauvegarde valide l'analyse alternative (`AlternativeMeta`).
 
 ### Multiride
 
 - Détection propre à l'alternative (`alternative/multiride.json`, GPX
   alternatif), gestes et validation variante.
-- L'alternative **n'hérite pas** des fusions/validations de la principale.
-- La validation alternative lève sa propre barrière et revient à l'accueil.
+- Les segments **identiques** reçoivent les **verdicts, bornes et fusions** de
+  la principale et sont verrouillés en conséquence (cadenas, gestes désactivés).
+  Cliquer sur un segment hérité le met en évidence mais **n'ouvre pas** la
+  fenêtre d'action : il n'y a aucun geste à y proposer.
+- Chaque verdict est écrit immédiatement ; quand **tous** les segments de
+  l'alternative sont jugés (hérités compris), la détection est validée
+  automatiquement et sa barrière s'ouvre. Aucune modale de sauvegarde n'est
+  affichée à l'achèvement, à la sortie ou à la bascule de source.
 
 ### Communes
 
@@ -131,8 +165,10 @@ points, la géométrie, l'analyse et les statuts de la variante.
 - Aucune seconde entrée de registre ni fichier plat `*_alt`.
 - Aucune recette d'éditions rejouée à la volée depuis la principale : l'état
   alternatif est une trace de travail complète.
-- Pas d'héritage des passages multiples de la principale : la détection
-  alternative est autonome.
+- Synchronisation **alternative → principale** : elle n'existe pas, la
+  principale fait foi.
+- Propagation de la validation globale des analyses : elle reste propre à
+  chaque source.
 - Le progress de l'édition alternative n'est pas reporté sur la couleur du
   bouton Éditer de Circuit (celle-ci reste celle de la principale).
 

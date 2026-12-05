@@ -103,6 +103,7 @@ pub fn run() {
             gpx_altimetrie::commands::altimetrie_load,
             gpx_altimetrie::commands::altimetrie_preview,
             gpx_altimetrie::commands::altimetrie_save,
+            gpx_altimetrie::commands::altimetrie_save_examination,
             gpx_tunnels::commands::tunnels_load,
             gpx_tunnels::commands::tunnels_requirements,
             gpx_tunnels::commands::tunnels_prepare,

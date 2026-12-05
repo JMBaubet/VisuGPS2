@@ -93,6 +93,16 @@ pub async fn alternative_write_gpx(
         Some("alternative"),
     );
 
+    // Les analyses viennent d'être régénérées : l'état de la principale est
+    // réappliqué (validations, bornes, structures, lissage des tunnels). C'est
+    // ce qui rattrape une modification faite **avant** la création de
+    // l'alternative.
+    let report = sync::push_all(&mode_dir, &trace_id);
+    println!(
+        "[alternative] synchronisation après publication trace={} : {:?}",
+        trace_id, report
+    );
+
     Ok(result)
 }
 

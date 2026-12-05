@@ -54,6 +54,11 @@ const props = defineProps<{
   tracePoints: TracePoint[]
   /** Segment mis en avant (`null` : aucun). */
   selectedSegment: number | null
+  /**
+   * Segments hérités de la principale : leur verdict et leurs bornes sont
+   * verrouillés, aucun popup ne s'ouvre au clic.
+   */
+  sharedSegments: number[]
   /** Emprunt dont les bornes sont en cours d'édition (`null` : aucune édition). */
   editing: MultirideEditTarget | null
 }>()
@@ -141,8 +146,17 @@ function onPassageClick(e: mapboxgl.MapLayerMouseEvent): void {
   // Pendant l'édition, la carte appartient aux poignées : un clic ne doit ni
   // ouvrir un popup ni recadrer la vue sur un autre segment.
   if (props.editing) return
-  showPopupAt(e)
   const segment = e.features?.[0]?.properties?.segment
+  // Segment hérité : rien à afficher — son verdict et ses bornes viennent de la
+  // principale. Le clic le met seulement en évidence.
+  if (
+    typeof segment === 'number' &&
+    props.sharedSegments.includes(segment)
+  ) {
+    emit('select-segment', segment)
+    return
+  }
+  showPopupAt(e)
   if (typeof segment === 'number') emit('select-segment', segment)
 }
 

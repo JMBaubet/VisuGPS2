@@ -654,25 +654,44 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
   }
 
   /**
-   * Bascule le marqueur d'examen d'une montée.
+   * Bascule le marqueur d'examen d'une montée et l'**enregistre aussitôt**.
    *
-   * C'est une **modification en attente**, comme un déplacement de borne : elle
-   * marque l'état modifié et part avec le fichier au prochain enregistrement.
+   * Le marqueur n'attend pas « Valider » : l'icône du circuit avance à chaque
+   * validation individuelle. Le backend persiste le fichier sans poser
+   * `altimetrie_validated` ; les bornes éventuellement éditées suivent.
    * Une montée validée voit ses bornes gelées jusqu'à son invalidation.
    */
-  function toggleClimbValidated(climbId: number): void {
+  async function toggleClimbValidated(
+    traceId: string,
+    climbId: number,
+  ): Promise<void> {
     const current = file.value
-    if (!current) return
+    if (!current || saving.value) return
     const climb = current.climbs.find(entry => entry.id === climbId)
     if (!climb) return
 
-    file.value = {
-      ...current,
-      climbs: current.climbs.map(entry =>
-        entry.id === climbId ? { ...entry, valide: !entry.valide } : entry,
-      ),
+    const climbs = current.climbs.map(entry =>
+      entry.id === climbId ? { ...entry, valide: !entry.valide } : entry,
+    )
+    // Affichage immédiat ; le retour du backend fait foi.
+    file.value = { ...current, climbs }
+    saving.value = true
+    try {
+      file.value = await invoke<AltimetrieFile>(
+        'altimetrie_save_examination',
+        {
+          traceId,
+          climbs: climbs.map(climbToEdit),
+          ...variantArgs(),
+        },
+      )
+      dirty.value = false
+    } catch (error) {
+      file.value = current
+      throw error
+    } finally {
+      saving.value = false
     }
-    dirty.value = true
   }
 
   /**

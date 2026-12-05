@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::gpx_altimetrie::commands::{
     backfill_climb_count, backfill_dplus, detect_impl, detect_impl_variant, generate_status,
-    generate_status_variant, positive_gain, read_raw_points, rebuild_impl, save_impl,
-    save_impl_variant,
+    generate_status_variant, positive_gain, read_raw_points, rebuild_impl,
+    save_examination_impl_variant, save_impl, save_impl_variant,
 };
 use crate::gpx_altimetrie::file;
 use crate::gpx_altimetrie::types::{
@@ -96,9 +96,11 @@ fn seed_registry(mode_dir: &Path, trace_id: &str, validated: bool) {
         communes_status: None,
         altimetrie_validated: validated,
         altimetrie_climb_count: None,
+        altimetrie_validated_climb_count: None,
         altimetrie_dplus_m: None,
         tunnels_status: None,
         tunnels_count: None,
+        tunnels_validated_count: None,
         alternative: None,
     };
     save_registry(&get_traces_path(mode_dir), &[trace]).expect("écriture du registre");
@@ -110,6 +112,10 @@ fn registry_validated(mode_dir: &Path) -> bool {
 
 fn registry_climb_count(mode_dir: &Path) -> Option<u32> {
     load_registry(&get_traces_path(mode_dir))[0].altimetrie_climb_count
+}
+
+fn registry_validated_climb_count(mode_dir: &Path) -> Option<u32> {
+    load_registry(&get_traces_path(mode_dir))[0].altimetrie_validated_climb_count
 }
 
 fn registry_dplus(mode_dir: &Path) -> Option<f64> {
@@ -487,6 +493,117 @@ fn save_marks_the_analysis_validated() {
         Some(1),
         "le nombre de montées sauvegardées doit être persisté"
     );
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn examination_records_markers_without_validating_the_analysis() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-examen";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+    seed_registry(&mode_dir, trace_id, false);
+
+    detect_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-10-19T12:00:00Z",
+    )
+    .expect("détection");
+    assert_eq!(
+        registry_validated_climb_count(&mode_dir),
+        Some(0),
+        "une détection ne valide aucune montée"
+    );
+
+    let mut first = manual_climb(1, 1.0, 2.0);
+    first.valide = true;
+    let second = manual_climb(2, 3.0, 4.0);
+
+    let file = save_examination_impl_variant(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-10-19T12:05:00Z",
+        &[first, second],
+        None,
+    )
+    .expect("enregistrement des marqueurs");
+
+    assert!(
+        !registry_validated(&mode_dir),
+        "l'enregistrement d'un marqueur ne vaut pas validation globale"
+    );
+    assert_eq!(registry_climb_count(&mode_dir), Some(2));
+    assert_eq!(
+        registry_validated_climb_count(&mode_dir),
+        Some(1),
+        "la somme des validations individuelles est persistée"
+    );
+    assert_eq!(file.climbs.iter().filter(|climb| climb.valide).count(), 1);
+
+    let persisted = file::load_file(
+        &file::file_path(&mode_dir, trace_id),
+        trace_id,
+    )
+    .expect("fichier persisté");
+    assert_eq!(
+        persisted.climbs.iter().filter(|climb| climb.valide).count(),
+        1,
+        "le marqueur doit survivre en disque"
+    );
+
+    cleanup(&mode_dir);
+}
+
+#[test]
+fn backfill_restores_validated_climb_count() {
+    let mode_dir = temp_mode_dir();
+    let trace_id = "trace-backfill-examen";
+    let gpx_path = copy_fixture(&mode_dir, trace_id);
+    let params = AltimetrieParams::default();
+    seed_registry(&mode_dir, trace_id, false);
+
+    detect_impl(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-10-19T12:00:00Z",
+    )
+    .expect("détection");
+    let mut first = manual_climb(1, 1.0, 2.0);
+    first.valide = true;
+    let second = manual_climb(2, 3.0, 4.0);
+    save_examination_impl_variant(
+        &mode_dir,
+        trace_id,
+        &gpx_path,
+        "poggio.gpx",
+        &params,
+        "2026-10-19T12:05:00Z",
+        &[first, second],
+        None,
+    )
+    .expect("enregistrement des marqueurs");
+
+    // Simule un registre antérieur aux compteurs.
+    let mut trace = load_registry(&get_traces_path(&mode_dir))[0].clone();
+    trace.altimetrie_climb_count = None;
+    trace.altimetrie_validated_climb_count = None;
+    save_registry(&get_traces_path(&mode_dir), &[trace]).expect("registre");
+
+    backfill_climb_count(&mode_dir);
+
+    assert_eq!(registry_climb_count(&mode_dir), Some(2));
+    assert_eq!(registry_validated_climb_count(&mode_dir), Some(1));
 
     cleanup(&mode_dir);
 }

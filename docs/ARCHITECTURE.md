@@ -922,7 +922,7 @@ L'application permet d'importer des fichiers GPX provenant de plateformes comme 
    - `CircuitsDrawer.vue` : câblage du bouton `mdi-image-plus-outline` sur `importerGpx()`, liste pilotée par le store, filtrée par viewport (`visibleTracesByDistance`), plafonnée au paramètre `Accueil.nbrCircuits.list`.
    - `Circuit.vue` : affiche les statistiques calculées (distance, dénivelé) ; deux lignes d'icônes d'action masquées par opacité hors survol — ligne de titre (Éditer, Groupes, Météo, Visualiser) et ligne Distance/Dénivelé (Anomalies de la source, Passages multiples, Terrain, Communes, Supprimer, Exporter, Info, Affichage, Favoris) ; extension `v-expand-transition` au clic Info (date d'import, source, lien, puis synthèse) ; déclenche le focus carte via `tracesStore.focusedTraceId`. **Icône Éditer** : `mdi-map-marker-path` **orange** tant que `audit_status !== 'clean'` (**barrière 1** — audit requis), `mdi-pencil` sinon. Le bouton **Éditer** appelle `editerCircuit()`, qui **enchaîne les deux barrières** : trace non « clean » → `/audit?traceId=…` (cf. § « Audit GPX » ci-dessous), passages multiples à valider → `/multiride?traceId=…` ; sinon `editionStore.selectTrace` puis vue `editionCamera`. **Indicateur d'avancement de l'édition** : au montage, `Circuit` charge le fichier keyframes du **viewport paramétré** (`Edition.Camera.viewportDefaut`) via `keyframesStore.loadKeyframes` et calcule le ratio de segments verrouillés ; l'icône Éditer est **colorée** selon ce ratio (vert 100 % / ambre > 50 % / orange ≥ 10 % / rouge sinon, mêmes seuils que la toolbar d'édition, qui emploie le jaune au palier > 50 %) et **forcée visible quand l'édition est incomplète** (non verte), même sans survol ; masquée uniquement si **verte et non survolée** ; visible au survol quelle que soit la couleur. **Actions de la seconde rangée** — principe : affichées et actives, ou **absentes** ; plus d'état grisé désactivé :
      - `mdi-map-marker-path` (consultation des anomalies) : rendue seulement si `audit_status === 'clean'` **et** `audit_archived` ; le clic ouvre `/audit?traceId=…` en **consultation** (lecture seule). Sans archive, le bouton est absent.
-     - `mdi-repeat` : `pending` → **jaune**, forcée visible (barrière 2) ; `validated` → verte **seulement si `multiride_complete` est vrai**, jaune si des segments restent à examiner ; `none` → **blanche** au survol, le clic affiche le message bleu « Aucun passage multiple détecté sur cette trace. » ; `null` → **absente**, la détection n'a jamais été jouée.
+     - `mdi-repeat` : segments de la principale sans verdict → **orange foncé**, forcée visible (barrière 2) ; principale complète mais segments de l'alternative sans verdict → **orange clair**, forcée visible, le clic ouvre la source alternative ; les deux complètes → **verte** au survol ; `none` → **blanche** au survol, le clic affiche le message bleu « Aucun passage multiple détecté sur cette trace. » ; `null` → **absente**, la détection n'a jamais été jouée. La complétude par segment (`multiride_complete`, méta alternative comprise) fait foi, et la validation est automatique.
      - `mdi-terrain` : trace non nettoyée → grise, le clic affiche « L'altimétrie n'est disponible qu'après le nettoyage de la trace. » ; trace propre sans sauvegarde utilisateur → **jaune, forcée visible** (validation à mener) ; `altimetrie_validated` → **verte**, au survol ; **blanche** si l'analyse validée ne contient aucune montée (`altimetrie_climb_count = 0`). Le clic ouvre `/altimetrie`.
      - `mdi-city` : cinq états — grise (trace non nettoyée, le clic explique la condition d'accès), jaune (traitement de ce circuit), orange (en attente), verte (détection faite, consultation) et rouge (à lancer) ; seuls le rouge et le vert sont actionnables.
      **Volet Info** : à l'ouverture, `Circuit` appelle `useCircuitInfo().load(traceId)` → commande `get_trace_info`, qui agrège les artefacts sans transférer les archives complètes (profil réduit à ~120 points). Une ligne par catégorie, avec la date à droite : **aller-retours** puis **rond-points** (libellé rouge / jaune / vert selon l'avancement, compteurs traités en vert et non traités en rouge, date de l'archive sur la ligne des rond-points), **modifications manuelles** (icône crayon violette, résumé « N départs · N arrivées · N reroutages » ou « Aucune », hors compteurs AR/RP), **passages multiples** (libellé de la couleur de l'icône, compteurs colorés, date ; **ligne absente** si aucune description de détection n'existe, « Aucune détection » restant affiché quand la détection a été jouée sans portion répétée), **montées** (total global et nombre de fusionnées ; **toute la ligne passe en jaune** tant que l'analyse n'est pas validée, avec « Attente de validation » ; elle reprend sa couleur normale et affiche la date une fois validée). Le **profil d'altitude** n'est affiché que si des montées existent ; les **communes** viennent en dessous. Le **bloc d'audit est omis** pour une trace propre qui n'a jamais eu d'archive (trace `clean` d'origine, `audit.json` absent) : le repli « Audit : Aucune archive » n'apparaît que sur une trace encore à auditer. En **mode debug** (`appStore.isDebug`), l'identifiant de la trace est ajouté en pied avec une icône de copie dans le presse-papiers.
@@ -1448,12 +1448,12 @@ détection lancée depuis la vue, elle, remonte ses erreurs à l'utilisateur.
 |----------|-------------|
 | `multiride_detect(trace_id, params)` | Relit le GPX, rééchantillonne, apparie, assemble et qualifie les emprunts ; écrit `multiride.json` et pose le statut (`none` / `pending`). |
 | `multiride_load(trace_id)` | Relit la description d'une trace (`null` si absente, illisible, d'une version inconnue ou rattachée à une autre trace). |
-| `multiride_validate_segment(trace_id, archive, segment)` | **Approuve** un segment dans son état courant — un vrai passage multiple, rien à changer — et réécrit la description. Refusé sur un segment écarté ; ouvert sur un segment fusionné. |
+| `multiride_validate_segment(trace_id, archive, segment)` | **Approuve** un segment dans son état courant — un vrai passage multiple, rien à changer — et réécrit la description. Refusé sur un segment écarté ; ouvert sur un segment fusionné. Si ce geste laisse **tous** les segments jugés, la détection passe automatiquement à `validated`. |
 | `multiride_merge_segment(trace_id, archive, segment)` | Fusionne un segment avec le précédent, enregistre les emprunts d'avant (`avant_fusion`) et réécrit la description. Refusé quand un des deux camps est écarté. |
 | `multiride_toggle_fp(trace_id, archive, segment)` | Marque ou démarque un segment en faux positif, et réécrit la description. Refusé sur un segment fusionné. |
 | `multiride_undo_segment(trace_id, archive, segment)` | Annule un geste : retire le verdict — approbation, marqueur —, ou réinstalle les emprunts d'avant une fusion. |
 | `multiride_reset(trace_id, archive)` | Rejoue la détection avec les paramètres enregistrés ; la validation tombe, comme pour tout autre geste. |
-| `multiride_validate(trace_id, archive)` | **Point de sortie** : marque l'état `valide` et pose `multiride_status = "validated"`, ce qui lève la barrière. |
+| `multiride_validate(trace_id, archive)` | **Point de sortie explicite** : marque l'état `valide` et pose `multiride_status = "validated"`, ce qui lève la barrière. La vue ne l'appelle plus : la validation est automatique quand tous les segments ont un verdict. |
 
 Chacune des commandes de geste réécrit la description **et repose le statut** :
 un geste invalide la validation de la détection, et la barrière de l'édition
@@ -1873,6 +1873,32 @@ trace principale.
 - Les keyframes alternatifs sont invalidés à chaque publication (géométrie
   potentiellement changée) ; le lissage des tunnels alternatifs les conserve.
 
+### Synchronisation principale → alternative
+
+La principale est la référence : `gpx_alternative/sync.rs` recopie ses
+validations, bornes, suppressions et structures sur les éléments équivalents de
+l'alternative.
+
+- **Identité** : clés d'origine `cl:`/`clm:[…]` (montées), `tn:` (tunnels),
+  `mp:` (emprunts) et `mr:`/`mrm:` (segments Multiride), calculées à la
+  détection et conservées par les éditions. Les fichiers antérieurs retombent
+  sur l'appariement des extrémités à 1 m.
+- **Tombstones** : `deletedOriginKeys` (altimétrie, tunnels) mémorise les clés
+  supprimées dans la principale ; la génération de l'alternative les retire.
+- **Bornes** : projetées par coordonnées sur le GPX cible (segment le plus
+  proche, tolérance 5 m), jamais recopiées en kilomètres.
+- **Structures** : fusions et séparations propagées quand les composants
+  existent ; un élément dont la clé a disparu sans suppression est détaché
+  (clé vide) et redevient éditable.
+- **Tunnels** : la synchronisation rejoue le lissage d'altitude sur le GPX
+  alternatif, régénère l'altimétrie alternative et réapplique ensuite les
+  montées héritées.
+- **Multiride** : verdicts de segment, bornes, fusions et annulations ; la
+  validation globale reste propre à chaque source.
+- **Déclencheurs** : après chaque écriture de la principale, après la
+  publication (pull initial), après la détection des tunnels alternatifs, et
+  via `alternative_sync` à l'ouverture des vues de l'alternative.
+
 ### Flux frontend
 
 - **Audit** : onglets **Principale / Alternative** en tête de colonne sur une
@@ -1888,9 +1914,12 @@ trace principale.
   Quitter la vue avec des modifications non publiées ouvre une modale
   (Rester / Quitter sans publier).
 - **Altimétrie / Multiride** : onglets de source dans le panneau gauche ; la
-  query `?variant=alternative` pilote le chargement de la variante. L'altimétrie
-  appelle `alternative_shared_elements` pour verrouiller les éléments hérités
-  (cadenas, bornes figées, exclus des compteurs et de la proposition).
+  query `?variant=alternative` pilote le chargement de la variante.
+  `alternative_shared_elements` fournit les éléments hérités : cartes verrouillées
+  avec validation en lecture seule côté Altimétrie ; segments Multiride
+  verrouillés (verdicts, bornes, fusion), comptés comme traités dans la
+  proposition. La commande `alternative_sync` est appelée à l'ouverture des vues
+  en mode alternative.
 - **Communes** : sélecteur de source dans la fenêtre de consultation ; résumé et
   ratio calculés sur `AlternativeMeta.distance_m`.
 - **Circuit** : icône d'accès Audit `mdi-source-branch` quand l'alternative est
