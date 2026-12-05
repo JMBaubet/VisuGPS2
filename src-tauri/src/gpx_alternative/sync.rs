@@ -22,6 +22,12 @@ use crate::gpx_altimetrie::types::{
 };
 use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::pipeline::load_gpx_points;
+use crate::gpx_multiride::detection as multiride_detection;
+use crate::gpx_multiride::file as multiride_file;
+use crate::gpx_multiride::identity as multiride_identity;
+use crate::gpx_multiride::types::{
+    segments_all_treated, MultirideArchive, MultiridePassage, MultiridePoint,
+};
 use crate::gpx_tunnels::commands::normalize_tunnels;
 use crate::gpx_tunnels::elevation::{self, TraceAxis};
 use crate::gpx_tunnels::file as tunnels_file;
@@ -57,6 +63,13 @@ pub(crate) struct ClimbSyncStats {
 /// Compteurs de la synchronisation des tunnels.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct TunnelSyncStats {
+    pub updated: u32,
+    pub removed: u32,
+}
+
+/// Compteurs de la synchronisation Multiride.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MultirideSyncStats {
     pub updated: u32,
     pub removed: u32,
 }
@@ -757,6 +770,347 @@ pub(crate) fn push_tunnels_best_effort(mode_dir: &Path, trace_id: &str) {
     }
 }
 
+/// Regroupe des emprunts par numéro de segment.
+fn multiride_groups(
+    passages: &[MultiridePassage],
+) -> std::collections::BTreeMap<usize, Vec<MultiridePassage>> {
+    let mut groups: std::collections::BTreeMap<usize, Vec<MultiridePassage>> =
+        std::collections::BTreeMap::new();
+    for passage in passages {
+        groups.entry(passage.segment).or_default().push(passage.clone());
+    }
+    groups
+}
+
+/// Clé d'un segment à partir de ses emprunts.
+fn multiride_group_key(group: &[MultiridePassage]) -> Option<String> {
+    multiride_identity::segment_key_from_bounds(group)
+}
+
+/// Point de trace (1-based), kilomètre et coordonnée les plus proches d'un km.
+fn nearest_point(
+    points: &[MultiridePoint],
+    distances: &[f64],
+    km: f64,
+) -> Option<(usize, f64, (f64, f64))> {
+    let mut best: Option<(usize, f64, (f64, f64), f64)> = None;
+    for (index, point) in points.iter().enumerate() {
+        let point_km = distances[index] / 1000.0;
+        let delta = (point_km - km).abs();
+        if best.is_none_or(|(_, _, _, current)| delta < current) {
+            best = Some((index + 1, point_km, (point.lat, point.lon), delta));
+        }
+    }
+    best.map(|(index, point_km, coordinate, _)| (index, point_km, coordinate))
+}
+
+/// Projette les bornes d'un emprunt principal sur un emprunt alternatif.
+fn apply_multiride_bounds(
+    passage: &mut MultiridePassage,
+    main: &MultiridePassage,
+    source: (&[(f64, f64)], &[f64]),
+    target: (&[MultiridePoint], &[f64]),
+) -> bool {
+    let Some(start_km) = project_km(source.0, source.1, &target.0.iter().map(|p| (p.lat, p.lon)).collect::<Vec<_>>(), target.1, main.km_entree) else {
+        return false;
+    };
+    let Some(end_km) = project_km(source.0, source.1, &target.0.iter().map(|p| (p.lat, p.lon)).collect::<Vec<_>>(), target.1, main.km_sortie) else {
+        return false;
+    };
+    let Some((start_index, start_actual, start_coord)) =
+        nearest_point(target.0, target.1, start_km)
+    else {
+        return false;
+    };
+    let Some((end_index, end_actual, end_coord)) =
+        nearest_point(target.0, target.1, end_km)
+    else {
+        return false;
+    };
+    if end_index <= start_index || end_actual <= start_actual {
+        return false;
+    }
+    let changed = passage.point_entree != start_index
+        || passage.point_sortie != end_index
+        || (passage.km_entree - start_actual).abs() > 1e-6
+        || (passage.km_sortie - end_actual).abs() > 1e-6;
+    if changed {
+        passage.point_entree = start_index;
+        passage.point_sortie = end_index;
+        passage.km_entree = start_actual;
+        passage.km_sortie = end_actual;
+        passage.longueur_km = end_actual - start_actual;
+        passage.entree = crate::gpx_multiride::types::MultirideLatLon {
+            lat: start_coord.0,
+            lon: start_coord.1,
+        };
+        passage.sortie = crate::gpx_multiride::types::MultirideLatLon {
+            lat: end_coord.0,
+            lon: end_coord.1,
+        };
+    }
+    changed
+}
+
+/// Applique l'état des segments principaux à l'analyse Multiride alternative.
+pub(crate) fn sync_multiride(
+    main: &MultirideArchive,
+    alt: &MultirideArchive,
+    main_points: &[MultiridePoint],
+    alt_points: &[MultiridePoint],
+) -> (Option<Vec<MultiridePassage>>, MultirideSyncStats) {
+    let main_coords: Vec<(f64, f64)> =
+        main_points.iter().map(|point| (point.lat, point.lon)).collect();
+    let alt_coords: Vec<(f64, f64)> =
+        alt_points.iter().map(|point| (point.lat, point.lon)).collect();
+    let main_distances = crate::gpx_alternative::identity::distances_2d(&main_coords);
+    let alt_distances = crate::gpx_alternative::identity::distances_2d(&alt_coords);
+
+    let main_groups = multiride_groups(&main.passages);
+    let main_keys: HashSet<String> =
+        main_groups.values().filter_map(|group| multiride_group_key(group)).collect();
+
+    let mut groups: Vec<Vec<MultiridePassage>> =
+        multiride_groups(&alt.passages).into_values().collect();
+
+    // 1. Séparations : un composite alt dont les composants existent dans la
+    //    principale redevient les segments d'avant fusion.
+    let mut split: Vec<Vec<MultiridePassage>> = Vec::new();
+    for group in groups.drain(..) {
+        let key = multiride_group_key(&group).unwrap_or_default();
+        if !key.is_empty() && !main_keys.contains(&key) {
+            if let Some(snapshot) = group.iter().find_map(|passage| passage.avant_fusion.clone())
+            {
+                let children = multiride_groups(&snapshot);
+                let child_keys: Vec<String> =
+                    children.values().filter_map(|child| multiride_group_key(child)).collect();
+                if child_keys.len() == children.len()
+                    && child_keys.iter().all(|child| main_keys.contains(child))
+                {
+                    split.extend(children.into_values());
+                    continue;
+                }
+            }
+        }
+        split.push(group);
+    }
+    groups = split;
+
+    // 2. Fusions : un composite principal absent de l'alternative, dont les
+    //    composants y figurent, fusionne ces segments.
+    let candidates: Vec<(String, Vec<String>)> = main_groups
+        .values()
+        .filter_map(|group| {
+            let key = multiride_group_key(group)?;
+            if !key.starts_with("mrm:") {
+                return None;
+            }
+            let snapshot = group
+                .iter()
+                .find_map(|passage| passage.avant_fusion.clone())?;
+            let children = multiride_groups(&snapshot);
+            let child_keys: Vec<String> = children
+                .values()
+                .filter_map(|child| multiride_group_key(child))
+                .collect();
+            if child_keys.len() != children.len() {
+                return None;
+            }
+            Some((key, child_keys))
+        })
+        .collect();
+
+    for (merged_key, child_keys) in candidates {
+        let current_keys: HashSet<String> =
+            groups.iter().filter_map(|group| multiride_group_key(group)).collect();
+        if !child_keys.iter().all(|child| current_keys.contains(child)) {
+            continue;
+        }
+        let mut members: Vec<MultiridePassage> = Vec::new();
+        for child in &child_keys {
+            if let Some(index) = groups
+                .iter()
+                .position(|group| multiride_group_key(group).as_deref() == Some(child))
+            {
+                members.extend(groups.remove(index));
+            }
+        }
+        if members.len() < 2 {
+            continue;
+        }
+        members.sort_by(|a, b| a.km_entree.total_cmp(&b.km_entree));
+        let segment = members.iter().map(|passage| passage.segment).min().unwrap_or(1);
+        let valide = members.iter().any(|passage| passage.valide);
+        let faux_positif = members.iter().any(|passage| passage.faux_positif);
+        let snapshot = members.clone();
+        let mut merged = Vec::new();
+        for (index, mut passage) in members.into_iter().enumerate() {
+            passage.segment = segment;
+            passage.passage = index + 1;
+            passage.fusionne = true;
+            passage.valide = valide;
+            passage.faux_positif = faux_positif;
+            passage.bornes_avant = None;
+            passage.avant_fusion = Some(snapshot.clone());
+            passage.segment_key = Some(merged_key.clone());
+            merged.push(passage);
+        }
+        groups.push(merged);
+    }
+
+    // 3. Éléments 1:1, orphelins.
+    for group in &mut groups {
+        let Some(key) = multiride_group_key(group) else {
+            continue;
+        };
+        if key.is_empty() {
+            continue;
+        }
+        let Some(main_group) = main_groups
+            .values()
+            .find(|candidate| multiride_group_key(candidate).as_deref() == Some(key.as_str()))
+        else {
+            // Orphelin : détaché, donc éditable.
+            for passage in group.iter_mut() {
+                passage.origin_key = Some(String::new());
+                passage.segment_key = Some(String::new());
+            }
+            continue;
+        };
+
+        let valide = main_group.iter().any(|passage| passage.valide);
+        let faux_positif = main_group.iter().any(|passage| passage.faux_positif);
+        let fusionne = main_group.iter().any(|passage| passage.fusionne);
+        let main_by_key: HashMap<&str, &MultiridePassage> = main_group
+            .iter()
+            .filter_map(|passage| passage.origin_key.as_deref().map(|k| (k, passage)))
+            .collect();
+
+        for passage in group.iter_mut() {
+            if passage.valide != valide {
+                passage.valide = valide;
+            }
+            if passage.faux_positif != faux_positif {
+                passage.faux_positif = faux_positif;
+            }
+            if passage.fusionne != fusionne {
+                passage.fusionne = fusionne;
+            }
+            if let Some(main_passage) = passage
+                .origin_key
+                .as_deref()
+                .and_then(|key| main_by_key.get(key))
+            {
+                if apply_multiride_bounds(
+                    passage,
+                    main_passage,
+                    (main_coords.as_slice(), main_distances.as_slice()),
+                    (alt_points, alt_distances.as_slice()),
+                ) {
+                }
+            }
+        }
+    }
+
+    // 4. Renumérotation canonique des segments et des emprunts.
+    groups.sort_by(|a, b| {
+        let a_km = a
+            .iter()
+            .map(|passage| passage.km_entree)
+            .fold(f64::INFINITY, f64::min);
+        let b_km = b
+            .iter()
+            .map(|passage| passage.km_entree)
+            .fold(f64::INFINITY, f64::min);
+        a_km.total_cmp(&b_km)
+    });
+    for (segment_index, group) in groups.iter_mut().enumerate() {
+        group.sort_by(|a, b| a.km_entree.total_cmp(&b.km_entree));
+        for (passage_index, passage) in group.iter_mut().enumerate() {
+            passage.segment = segment_index + 1;
+            passage.passage = passage_index + 1;
+        }
+    }
+    let passages: Vec<MultiridePassage> = groups.into_iter().flatten().collect();
+
+    if passages == alt.passages {
+        return (None, MultirideSyncStats::default());
+    }
+    let updated = passages.len().min(u32::MAX as usize) as u32;
+    (Some(passages), MultirideSyncStats { updated, removed: 0 })
+}
+
+/// Synchronise les segments Multiride de la principale vers l'alternative.
+pub(crate) fn push_multiride(
+    mode_dir: &Path,
+    trace_id: &str,
+) -> Result<MultirideSyncStats, String> {
+    let alt_path = multiride_file::file_path_variant(mode_dir, trace_id, Some("alternative"));
+    if !alt_path.exists() {
+        return Ok(MultirideSyncStats::default());
+    }
+    let Some(main_archive) =
+        multiride_file::load_file(&multiride_file::file_path(mode_dir, trace_id), trace_id)
+    else {
+        return Ok(MultirideSyncStats::default());
+    };
+    let Some(mut alt_archive) = multiride_file::load_file(&alt_path, trace_id) else {
+        return Ok(MultirideSyncStats::default());
+    };
+
+    let main_gpx = variant_gpx_path(mode_dir, trace_id, None)?;
+    let alt_gpx = variant_gpx_path(mode_dir, trace_id, Some("alternative"))?;
+    if !main_gpx.exists() || !alt_gpx.exists() {
+        return Ok(MultirideSyncStats::default());
+    }
+    let main_points = multiride_detection::load_points(&main_gpx)?;
+    let alt_points = multiride_detection::load_points(&alt_gpx)?;
+
+    let mut main_archive = main_archive;
+    multiride_identity::assign_keys(&mut main_archive, &main_points);
+    multiride_identity::assign_keys(&mut alt_archive, &alt_points);
+
+    let (next, stats) = sync_multiride(&main_archive, &alt_archive, &main_points, &alt_points);
+    let Some(passages) = next else {
+        return Ok(MultirideSyncStats::default());
+    };
+    let complete = segments_all_treated(&passages);
+    let file = MultirideArchive {
+        updated_at: iso_now(),
+        passages,
+        ..alt_archive
+    };
+    multiride_file::save_file(&alt_path, &file)?;
+    if let Err(error) = update_registry(&get_traces_path(mode_dir), |registry| {
+        if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
+            if let Some(meta) = entry.alternative.as_mut() {
+                meta.multiride_complete = Some(complete);
+            }
+        }
+        Ok(())
+    }) {
+        eprintln!(
+            "[alternative] complétude Multiride non mise à jour ({}): {}",
+            trace_id, error
+        );
+    }
+    println!(
+        "[alternative] multiride synchronisé trace={} ({} emprunts)",
+        trace_id, stats.updated
+    );
+    Ok(stats)
+}
+
+/// Synchronise le Multiride, en absorbant les erreurs.
+pub(crate) fn push_multiride_best_effort(mode_dir: &Path, trace_id: &str) {
+    if let Err(error) = push_multiride(mode_dir, trace_id) {
+        eprintln!(
+            "[alternative] synchronisation du multiride impossible ({}): {}",
+            trace_id, error
+        );
+    }
+}
+
 /// Synchronise tous les éléments hérités (montées pour l'instant).
 pub(crate) fn push_all(mode_dir: &Path, trace_id: &str) -> SyncReport {
     let mut report = SyncReport::default();
@@ -769,6 +1123,16 @@ pub(crate) fn push_all(mode_dir: &Path, trace_id: &str) -> SyncReport {
         }
         Err(error) => eprintln!(
             "[alternative] synchronisation des tunnels impossible ({}): {}",
+            trace_id, error
+        ),
+    }
+    match push_multiride(mode_dir, trace_id) {
+        Ok(stats) => {
+            report.multiride_updated = stats.updated;
+            report.multiride_removed = stats.removed;
+        }
+        Err(error) => eprintln!(
+            "[alternative] synchronisation du multiride impossible ({}): {}",
             trace_id, error
         ),
     }
@@ -1085,5 +1449,213 @@ mod tunnel_tests {
         assert!(tunnels
             .iter()
             .any(|tunnel| tunnel.origin_key.as_deref() == Some("")));
+    }
+}
+
+#[cfg(test)]
+mod multiride_tests {
+    use super::*;
+    use crate::gpx_multiride::types::{
+        MultirideArchive, MultirideLatLon, MultiridePassage, MultiridePoint, MultirideSens,
+    };
+
+    fn points() -> Vec<MultiridePoint> {
+        (0..=40)
+            .map(|index| MultiridePoint {
+                lat: 45.0,
+                lon: 6.0 + index as f64 * 0.000_1,
+            })
+            .collect()
+    }
+
+    fn distances(points: &[MultiridePoint]) -> Vec<f64> {
+        let coords: Vec<(f64, f64)> = points.iter().map(|p| (p.lat, p.lon)).collect();
+        crate::gpx_alternative::identity::distances_2d(&coords)
+    }
+
+    fn passage(
+        points: &[MultiridePoint],
+        distances: &[f64],
+        segment: usize,
+        passage: usize,
+        sens: MultirideSens,
+        entry: usize,
+        exit: usize,
+        origin_key: &str,
+        segment_key: &str,
+        valide: bool,
+    ) -> MultiridePassage {
+        let start = points[entry - 1];
+        let end = points[exit - 1];
+        MultiridePassage {
+            segment,
+            passage,
+            sens,
+            faux_positif: false,
+            point_entree: entry,
+            point_sortie: exit,
+            km_entree: distances[entry - 1] / 1000.0,
+            km_sortie: distances[exit - 1] / 1000.0,
+            longueur_km: (distances[exit - 1] - distances[entry - 1]) / 1000.0,
+            fusionne: false,
+            valide,
+            avant_fusion: None,
+            bornes_avant: None,
+            entree: MultirideLatLon {
+                lat: start.lat,
+                lon: start.lon,
+            },
+            sortie: MultirideLatLon { lat: end.lat, lon: end.lon },
+            origin_key: Some(origin_key.to_string()),
+            segment_key: Some(segment_key.to_string()),
+        }
+    }
+
+    fn archive(passages: Vec<MultiridePassage>) -> MultirideArchive {
+        MultirideArchive {
+            version: 1,
+            trace_id: "trace-test".to_string(),
+            source: "trace.gpx".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            valide: false,
+            params: crate::gpx_multiride::commands::default_multiride_params(),
+            trace_point_count: 41,
+            trace_length_km: 0.3,
+            pas_plafonne: false,
+            passages,
+        }
+    }
+
+    #[test]
+    fn copies_verdicts_and_bounds() {
+        let points = points();
+        let distances = distances(&points);
+        let main = archive(vec![passage(
+            &points,
+            &distances,
+            1,
+            1,
+            MultirideSens::Reference,
+            5,
+            15,
+            "mp:a",
+            "mr:s",
+            true,
+        )]);
+        let alt = archive(vec![passage(
+            &points,
+            &distances,
+            1,
+            1,
+            MultirideSens::Reference,
+            7,
+            17,
+            "mp:a",
+            "mr:s",
+            false,
+        )]);
+
+        let (next, stats) = sync_multiride(&main, &alt, &points, &points);
+        let passages = next.expect("passages modifiés");
+        assert_eq!(stats.updated, 1);
+        assert!(passages[0].valide);
+        assert_eq!(passages[0].km_entree, main.passages[0].km_entree);
+        assert_eq!(passages[0].km_sortie, main.passages[0].km_sortie);
+        assert_eq!(passages[0].point_entree, 5);
+
+        let alt = archive(passages);
+        let (again, _) = sync_multiride(&main, &alt, &points, &points);
+        assert!(again.is_none(), "synchronisation idempotente");
+    }
+
+    #[test]
+    fn merges_children_into_the_main_composite() {
+        let points = points();
+        let distances = distances(&points);
+        let first = passage(
+            &points, &distances, 1, 1, MultirideSens::Reference, 5, 10, "mp:a", "mr:a", false,
+        );
+        let second = passage(
+            &points, &distances, 2, 1, MultirideSens::Reference, 15, 20, "mp:b", "mr:b", false,
+        );
+        let alt = archive(vec![first.clone(), second.clone()]);
+
+        let mut merged_first = first.clone();
+        merged_first.segment = 1;
+        merged_first.fusionne = true;
+        merged_first.valide = true;
+        merged_first.segment_key = Some("mrm:merged".to_string());
+        merged_first.avant_fusion = Some(vec![first, second]);
+        let mut merged_second = merged_first.clone();
+        merged_second.passage = 2;
+        let main = archive(vec![merged_first, merged_second]);
+
+        let (next, _) = sync_multiride(&main, &alt, &points, &points);
+        let passages = next.expect("passages modifiés");
+        assert_eq!(passages.len(), 2);
+        assert!(passages.iter().all(|p| p.segment == 1));
+        assert!(passages.iter().all(|p| p.fusionne));
+        assert!(passages.iter().all(|p| p.valide));
+        assert!(passages
+            .iter()
+            .all(|p| p.segment_key.as_deref() == Some("mrm:merged")));
+    }
+
+    #[test]
+    fn splits_a_composite_when_the_main_has_separate_segments() {
+        let points = points();
+        let distances = distances(&points);
+        let first = passage(
+            &points, &distances, 1, 1, MultirideSens::Reference, 5, 10, "mp:a", "mr:a", false,
+        );
+        let second = passage(
+            &points, &distances, 2, 1, MultirideSens::Reference, 15, 20, "mp:b", "mr:b", false,
+        );
+        let main = archive(vec![first.clone(), second.clone()]);
+
+        let mut merged_first = first.clone();
+        merged_first.fusionne = true;
+        merged_first.segment_key = Some("mrm:merged".to_string());
+        merged_first.avant_fusion = Some(vec![first, second]);
+        let mut merged_second = merged_first.clone();
+        merged_second.passage = 2;
+        let alt = archive(vec![merged_first, merged_second]);
+
+        let (next, _) = sync_multiride(&main, &alt, &points, &points);
+        let passages = next.expect("passages modifiés");
+        assert_eq!(passages.len(), 2);
+        assert!(passages.iter().all(|p| !p.fusionne));
+        let keys: Vec<&str> = passages
+            .iter()
+            .filter_map(|p| p.segment_key.as_deref())
+            .collect();
+        assert!(keys.contains(&"mr:a"));
+        assert!(keys.contains(&"mr:b"));
+    }
+
+    #[test]
+    fn detaches_orphan_segments() {
+        let points = points();
+        let distances = distances(&points);
+        let main = archive(vec![passage(
+            &points, &distances, 1, 1, MultirideSens::Reference, 5, 10, "mp:a", "mr:a", false,
+        )]);
+        let alt = archive(vec![
+            passage(
+                &points, &distances, 1, 1, MultirideSens::Reference, 5, 10, "mp:a", "mr:a", false,
+            ),
+            passage(
+                &points, &distances, 2, 1, MultirideSens::Reference, 15, 20, "mp:x", "mr:x", false,
+            ),
+        ]);
+
+        let (next, _) = sync_multiride(&main, &alt, &points, &points);
+        let passages = next.expect("passages modifiés");
+        let orphan = passages
+            .iter()
+            .find(|p| p.segment == 2)
+            .expect("segment orphelin");
+        assert_eq!(orphan.segment_key.as_deref(), Some(""));
+        assert_eq!(orphan.origin_key.as_deref(), Some(""));
     }
 }

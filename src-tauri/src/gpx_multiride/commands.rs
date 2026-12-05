@@ -139,6 +139,9 @@ pub fn detect_and_save_variant(
         &file::file_path_variant(mode_dir, trace_id, variant),
         &archive,
     )?;
+    // Une détection repose verdicts et structures : l'état de la principale est
+    // réappliqué à l'alternative.
+    crate::gpx_alternative::sync::push_multiride_best_effort(mode_dir, trace_id);
     Ok(archive)
 }
 
@@ -773,7 +776,11 @@ fn save_adjusted_variant(
     variant: Option<&str>,
 ) -> Result<(), String> {
     if variant.is_none() {
-        return save_adjusted(mode_dir, trace_id, archive);
+        save_adjusted(mode_dir, trace_id, archive)?;
+        // Geste sur la principale : l'alternative hérite des verdicts, des
+        // bornes et des fusions.
+        crate::gpx_alternative::sync::push_multiride_best_effort(mode_dir, trace_id);
+        return Ok(());
     }
     validate_variant(variant)?;
     if archive.trace_id != trace_id {
