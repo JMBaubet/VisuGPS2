@@ -43,6 +43,7 @@ use super::adjustments;
 use super::detection;
 use super::editing;
 use super::file;
+use super::identity;
 use super::projection;
 use super::types::{MultirideArchive, MultirideDetectionResult, MultirideParams};
 
@@ -798,7 +799,28 @@ pub async fn multiride_load(
     variant: Option<String>,
 ) -> Result<Option<MultirideArchive>, String> {
     let mode_dir = get_mode_dir(&app)?;
-    Ok(load_impl_variant(&mode_dir, &trace_id, variant.as_deref()))
+    let variant = variant.as_deref();
+    validate_variant(variant)?;
+    let Some(mut archive) = load_impl_variant(&mode_dir, &trace_id, variant) else {
+        return Ok(None);
+    };
+    let path = file::file_path_variant(&mode_dir, &trace_id, variant);
+    // Migration : un fichier antérieur n'a pas de clés d'origine. Elles sont
+    // calculées depuis le GPX et persistées, pour ne pas perdre l'origine
+    // lorsqu'une édition ultérieure déplace une borne.
+    if let Ok(gpx_path) = variant_gpx_path(&mode_dir, &trace_id, variant) {
+        if let Ok(points) = detection::load_points(&gpx_path) {
+            if identity::assign_keys(&mut archive, &points) {
+                if let Err(error) = file::save_file(&path, &archive) {
+                    eprintln!(
+                        "[multiride] clés d'origine non persistées pour {} : {}",
+                        trace_id, error
+                    );
+                }
+            }
+        }
+    }
+    Ok(Some(archive))
 }
 
 /// Implémentation testable de `multiride_load` (sans `AppHandle`).

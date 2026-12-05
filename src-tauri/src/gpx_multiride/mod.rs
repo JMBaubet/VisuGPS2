@@ -31,6 +31,7 @@ pub mod detection;
 pub mod direction;
 pub mod editing;
 pub mod file;
+pub(crate) mod identity;
 pub mod projection;
 pub mod resample;
 pub mod runs;

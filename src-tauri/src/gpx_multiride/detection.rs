@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+use super::identity;
 use super::projection;
 use super::resample;
 use super::runs;
@@ -107,6 +108,8 @@ pub fn detect(
                     lat: sampling.lat[passage.e],
                     lon: sampling.lon[passage.e],
                 },
+                origin_key: None,
+                segment_key: None,
             });
         }
     }
@@ -124,7 +127,7 @@ pub fn detect(
         passages.len()
     );
 
-    Ok(file::build_archive(
+    let mut archive = file::build_archive(
         trace_id,
         source,
         params,
@@ -135,5 +138,8 @@ pub fn detect(
         geom.total / 1000.0,
         sampling.capped,
         passages,
-    ))
+    );
+    // Clés d'origine : calculées ici, sur les points bruts de la détection.
+    identity::assign_keys(&mut archive, &points);
+    Ok(archive)
 }

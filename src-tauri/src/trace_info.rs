@@ -455,6 +455,8 @@ mod tests {
             valide,
             avant_fusion: None,
             bornes_avant: None,
+            origin_key: None,
+            segment_key: None,
             entree: MultirideLatLon {
                 lat: 45.0,
                 lon: 2.0,

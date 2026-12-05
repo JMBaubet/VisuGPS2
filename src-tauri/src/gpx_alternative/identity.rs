@@ -65,6 +65,31 @@ pub(crate) fn composite_key(prefix: &str, children: &[String]) -> Option<String>
     Some(format!("{prefix}m:[{joined}]"))
 }
 
+/// Clé de **groupe** (segment Multiride) : hash de l'ensemble trié des clés de
+/// ses composants. Contrairement à `composite_key`, le résultat est une clé
+/// simple (`mr:…`) et non une liste lisible.
+pub(crate) fn grouped_key(prefix: &str, children: &[String]) -> Option<String> {
+    let mut unique: Vec<&String> = children.iter().filter(|child| !child.is_empty()).collect();
+    unique.sort();
+    unique.dedup();
+    if unique.is_empty() {
+        return None;
+    }
+    let payload = format!(
+        "{}|{}",
+        prefix,
+        unique
+            .iter()
+            .map(|child| child.as_str())
+            .collect::<Vec<_>>()
+            .join("|")
+    );
+    let mut hasher = Sha256::new();
+    hasher.update(payload.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    Some(format!("{prefix}:{}", &digest[..KEY_HEX_LEN]))
+}
+
 /// Composants d'une clé composite, ou `None` si la clé n'en est pas une.
 pub(crate) fn parse_composite(key: &str, prefix: &str) -> Option<Vec<String>> {
     let head = format!("{prefix}m:[");

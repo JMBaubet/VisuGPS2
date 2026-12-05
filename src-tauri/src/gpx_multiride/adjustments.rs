@@ -44,6 +44,7 @@
 
 use std::cmp::Ordering;
 
+use super::identity;
 use super::types::{MultirideArchive, MultiridePassage, MultirideSens};
 
 /// Tolérance de la fusion manuelle (km), **indépendante** du réglage `fuse` de
@@ -291,6 +292,14 @@ pub fn merge_segment(
         // c'est donc l'annulation de la fusion qui la restitue.
         passage.bornes_avant = None;
         passage.avant_fusion = Some(snapshot.clone());
+    }
+
+    // Le segment fusionné est un segment neuf : sa clé est le groupe des clés
+    // des segments d'avant fusion. L'annulation restaure les clés d'origine
+    // depuis le snapshot.
+    let merged_key = identity::merged_segment_key(&snapshot);
+    for passage in &mut merged {
+        passage.segment_key = merged_key.clone();
     }
 
     // Les segments suivants se décalent d'un rang ; leur numérotation interne

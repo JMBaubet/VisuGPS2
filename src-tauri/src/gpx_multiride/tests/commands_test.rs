@@ -163,6 +163,8 @@ fn archive_with_one_passage(mode: &std::path::Path, id: &str) -> MultirideArchiv
             valide: false,
             avant_fusion: None,
             bornes_avant: None,
+            origin_key: None,
+            segment_key: None,
             entree: MultirideLatLon {
                 lat: 45.0,
                 lon: 2.0,

@@ -56,6 +56,8 @@ fn passage(
         valide: false,
         avant_fusion: None,
         bornes_avant: None,
+        origin_key: None,
+        segment_key: None,
         entree: MultirideLatLon {
             lat: 45.0 + (from as f64) * 1e-4,
             lon: 2.0,
@@ -162,6 +164,31 @@ fn set_bounds_keeps_the_first_snapshot_across_edits() {
     let snapshot = find(&twice, 1, 1).bornes_avant.unwrap();
     assert_eq!(snapshot.point_entree, 10);
     assert_eq!(snapshot.point_sortie, 20);
+}
+
+#[test]
+fn set_bounds_preserves_origin_and_segment_keys() {
+    let mut base = reference_case();
+    for (index, passage) in base.passages.iter_mut().enumerate() {
+        passage.origin_key = Some(format!("mp:{index}"));
+        passage.segment_key = Some("mr:segment".to_string());
+    }
+
+    let updated = set_bounds(&base, 1, 1, 8, 24, &measure).unwrap();
+    assert_eq!(
+        find(&updated, 1, 1).origin_key.as_deref(),
+        Some("mp:0"),
+        "l'édition des bornes conserve la clé d'origine"
+    );
+    assert_eq!(
+        find(&updated, 1, 1).segment_key.as_deref(),
+        Some("mr:segment"),
+        "l'édition des bornes conserve la clé de segment"
+    );
+
+    let undone = undo_bounds(&updated, 1).unwrap();
+    assert_eq!(find(&undone, 1, 1).origin_key.as_deref(), Some("mp:0"));
+    assert_eq!(find(&undone, 1, 1).segment_key.as_deref(), Some("mr:segment"));
 }
 
 #[test]

@@ -168,6 +168,12 @@ struct FileFeatureProperties {
     /// l'introduction du champ.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bornes_avant: Option<FileBornesAvant>,
+    /// Clé d'origine de l'emprunt (`mp:…`). Absente d'un fichier antérieur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin_key: Option<String>,
+    /// Clé d'origine du segment (`mr:…` ou `mrm:…`), répétée sur ses emprunts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    segment_key: Option<String>,
 }
 
 /// Bornes d'un emprunt avant édition : indices de points, distances cumulées et
@@ -260,6 +266,8 @@ fn passage_to_feature(passage: &MultiridePassage) -> FileFeature {
                 entree: [saved.entree.lon, saved.entree.lat],
                 sortie: [saved.sortie.lon, saved.sortie.lat],
             }),
+            origin_key: passage.origin_key.clone(),
+            segment_key: passage.segment_key.clone(),
         },
         geometry: FileGeometry {
             kind: "LineString".to_string(),
@@ -315,6 +323,8 @@ fn feature_to_passage(feature: FileFeature) -> MultiridePassage {
             lat: feature.geometry.coordinates[1][1],
             lon: feature.geometry.coordinates[1][0],
         },
+        origin_key: feature.properties.origin_key,
+        segment_key: feature.properties.segment_key,
     }
 }
 

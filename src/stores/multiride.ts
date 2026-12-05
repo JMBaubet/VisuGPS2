@@ -114,6 +114,10 @@ export interface MultiridePassage {
   bornesAvant?: MultirideBornesAvant | null
   entree: MultirideLatLon
   sortie: MultirideLatLon
+  /** Clé d'origine de l'emprunt : identifie l'équivalent dans l'autre trace. */
+  originKey?: string | null
+  /** Clé d'origine du segment, répétée sur ses emprunts. */
+  segmentKey?: string | null
 }
 
 /**

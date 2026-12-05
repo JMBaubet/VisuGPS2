@@ -67,6 +67,8 @@ fn passage(
         valide: false,
         avant_fusion: None,
         bornes_avant: None,
+        origin_key: None,
+        segment_key: None,
         entree: MultirideLatLon {
             lat: 43.77584,
             lon: 7.49912,

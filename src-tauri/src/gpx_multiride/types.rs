@@ -154,6 +154,16 @@ pub struct MultiridePassage {
     pub entree: MultirideLatLon,
     /// Borne de sortie — seconde coordonnée de la géométrie du fichier.
     pub sortie: MultirideLatLon,
+    /// Clé d'origine de l'emprunt (`mp:…`), calculée à la détection sur ses
+    /// points de borne et conservée par l'édition des bornes. Elle identifie
+    /// l'emprunt équivalent dans la trace alternative.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_key: Option<String>,
+    /// Clé d'origine du **segment** (`mr:…`, ou composite `mrm:[…]` après une
+    /// fusion manuelle), répétée sur chacun de ses emprunts. C'est elle qui
+    /// porte les verdicts de segment dans la synchronisation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_key: Option<String>,
 }
 
 // ─── État complet ─────────────────────────────────────────────────────

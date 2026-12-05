@@ -73,6 +73,8 @@ fn passage(
         valide: false,
         avant_fusion: None,
         bornes_avant: None,
+        origin_key: None,
+        segment_key: None,
         entree: MultirideLatLon {
             lat: 45.0,
             lon: 2.0,
@@ -461,6 +463,53 @@ fn merging_clears_the_approval_and_undoing_restores_it() {
     assert!(
         undone.passages.iter().all(|p| p.valide),
         "l'instantané porte l'approbation des deux segments : {undone:?}"
+    );
+}
+
+/// Une fusion reçoit une clé de groupe ; l'annulation restaure les clés des
+/// segments d'avant fusion.
+#[test]
+fn merge_gives_a_group_segment_key_and_undo_restores_the_children() {
+    let mut base = reference_case();
+    for (index, passage) in base.passages.iter_mut().enumerate() {
+        passage.origin_key = Some(format!("mp:{index}"));
+        passage.segment_key = Some(if passage.segment == 1 {
+            "mr:segment-1".to_string()
+        } else {
+            "mr:segment-2".to_string()
+        });
+    }
+
+    let merged = merge_segment(&base, 2).expect("fusion");
+    let merged_key = merged.passages[0]
+        .segment_key
+        .clone()
+        .expect("clé du segment fusionné");
+    assert!(merged_key.starts_with("mrm:"), "clé inattendue : {merged_key}");
+    assert!(
+        merged
+            .passages
+            .iter()
+            .all(|passage| passage.segment_key.as_deref() == Some(merged_key.as_str())),
+        "tous les emprunts du segment fusionné partagent sa clé"
+    );
+    assert!(
+        merged.passages.iter().all(|passage| passage.origin_key.is_some()),
+        "les clés d'emprunt sont conservées par la fusion"
+    );
+
+    let undone = undo_segment(&merged, 1).expect("annulation de la fusion");
+    let mut restored: Vec<String> = undone
+        .passages
+        .iter()
+        .filter_map(|passage| passage.segment_key.clone())
+        .collect();
+    restored.sort();
+    restored.dedup();
+    assert_eq!(
+        restored,
+        vec!["mr:segment-1".to_string(), "mr:segment-2".to_string()],
+        "l'annulation restaure les clés d'avant fusion"
     );
 }
 
