@@ -944,7 +944,7 @@ pub async fn tunnels_detect_hermes(
         );
     }
 
-    commit_hermes_detection_variant_with_points(
+    let mut detection = commit_hermes_detection_variant_with_points(
         &mode_dir,
         &trace_id,
         &response,
@@ -953,7 +953,19 @@ pub async fn tunnels_detect_hermes(
         &params,
         variant,
         Some(&points),
-    )
+    )?;
+    // Une détection remplace l'analyse (validations reposées) : l'état de la
+    // principale est réappliqué, que la détection porte sur la principale ou
+    // sur l'alternative.
+    crate::gpx_alternative::sync::push_tunnels_best_effort(&mode_dir, &trace_id);
+    if variant.is_some() {
+        // L'analyse alternative vient d'être synchronisée sur disque : la
+        // réponse doit refléter l'état hérité, pas celui de la détection brute.
+        if let Some(synced) = load_tunnel_file(&mode_dir, &trace_id, variant) {
+            detection.file = synced;
+        }
+    }
+    Ok(detection)
 }
 
 /// Sauvegarde les tunnels édités et vaut validation opérateur.
@@ -1108,6 +1120,12 @@ pub async fn tunnels_save(
             altimetrie_params,
             variant,
         );
+    }
+
+    if variant.is_none() {
+        // La principale vient d'être sauvegardée : l'alternative hérite de ses
+        // validations, groupes et bornes, et de son lissage d'altitude.
+        crate::gpx_alternative::sync::push_tunnels_best_effort(&mode_dir, &trace_id);
     }
 
     Ok(file)

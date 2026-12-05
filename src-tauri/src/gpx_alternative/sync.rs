@@ -21,6 +21,13 @@ use crate::gpx_altimetrie::types::{
     AltimetrieClimb, AltimetrieClimbEdit, AltimetrieFile, AltimetrieMergedPartEdit,
 };
 use crate::gpx_audit::export::iso_now;
+use crate::gpx_audit::pipeline::load_gpx_points;
+use crate::gpx_tunnels::commands::normalize_tunnels;
+use crate::gpx_tunnels::elevation::{self, TraceAxis};
+use crate::gpx_tunnels::file as tunnels_file;
+use crate::gpx_tunnels::identity as tunnels_identity;
+use crate::gpx_tunnels::pipeline as tunnels_pipeline;
+use crate::gpx_tunnels::types::{Tunnel, TunnelFile};
 use crate::import_gpx::{get_traces_path, update_registry, variant_gpx_path};
 
 use super::identity::parse_composite;
@@ -43,6 +50,13 @@ pub struct SyncReport {
 /// Compteurs de la synchronisation des montées.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClimbSyncStats {
+    pub updated: u32,
+    pub removed: u32,
+}
+
+/// Compteurs de la synchronisation des tunnels.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TunnelSyncStats {
     pub updated: u32,
     pub removed: u32,
 }
@@ -483,9 +497,281 @@ pub(crate) fn push_climbs_best_effort(mode_dir: &Path, trace_id: &str) {
     }
 }
 
+/// Coordonnées `(lat, lon)` d'une liste de points `[lon, lat]` (module Tunnels).
+fn latlon_from_tunnel_points(points: &[[f64; 2]]) -> Vec<(f64, f64)> {
+    points.iter().map(|point| (point[1], point[0])).collect()
+}
+
+/// Applique l'état des tunnels principaux à la liste alternative.
+///
+/// @returns La nouvelle liste si elle a changé, et les compteurs.
+pub(crate) fn sync_tunnels(
+    main: &TunnelFile,
+    alt: &TunnelFile,
+    main_coords: &[(f64, f64)],
+    main_distances: &[f64],
+    alt_coords: &[(f64, f64)],
+    alt_distances: &[f64],
+) -> (Option<Vec<Tunnel>>, TunnelSyncStats) {
+    let main_map: HashMap<String, &Tunnel> = main
+        .tunnels
+        .iter()
+        .filter_map(|tunnel| tunnel.origin_key.clone().map(|key| (key, tunnel)))
+        .collect();
+    let tombstones: HashSet<String> = main.deleted_origin_keys.iter().cloned().collect();
+    let mut tunnels = alt.tunnels.clone();
+    let mut changed = false;
+    let mut removed = 0_u32;
+
+    let mut kept: Vec<Tunnel> = Vec::new();
+    for mut tunnel in tunnels.drain(..) {
+        let Some(key) = tunnel.origin_key.clone() else {
+            kept.push(tunnel);
+            continue;
+        };
+        if key.is_empty() {
+            // Orphelin déjà détaché.
+            kept.push(tunnel);
+            continue;
+        }
+        if let Some(main_tunnel) = main_map.get(&key) {
+            if tunnel.valide != main_tunnel.valide {
+                tunnel.valide = main_tunnel.valide;
+                changed = true;
+            }
+            if tunnel.group_id != main_tunnel.group_id {
+                tunnel.group_id = main_tunnel.group_id.clone();
+                changed = true;
+            }
+            if main_tunnel.end_km > main_tunnel.start_km {
+                if let (Some(start), Some(end)) = (
+                    project_km(
+                        main_coords,
+                        main_distances,
+                        alt_coords,
+                        alt_distances,
+                        main_tunnel.start_km,
+                    ),
+                    project_km(
+                        main_coords,
+                        main_distances,
+                        alt_coords,
+                        alt_distances,
+                        main_tunnel.end_km,
+                    ),
+                ) {
+                    if end > start
+                        && ((tunnel.start_km - start).abs() > 1e-6
+                            || (tunnel.end_km - end).abs() > 1e-6)
+                    {
+                        tunnel.start_km = start;
+                        tunnel.end_km = end;
+                        changed = true;
+                    }
+                }
+            }
+            kept.push(tunnel);
+        } else if tombstones.contains(&key) {
+            removed += 1;
+            changed = true;
+        } else {
+            // Orphelin : détaché, donc éditable dans l'alternative.
+            tunnel.origin_key = Some(String::new());
+            changed = true;
+            kept.push(tunnel);
+        }
+    }
+    tunnels = kept;
+
+    // Un groupe qui tombe sous deux membres n'est plus une fusion.
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for tunnel in &tunnels {
+        if let Some(group) = &tunnel.group_id {
+            *counts.entry(group.clone()).or_insert(0) += 1;
+        }
+    }
+    for tunnel in &mut tunnels {
+        if let Some(group) = tunnel.group_id.as_deref() {
+            if counts.get(group).copied().unwrap_or(0) < 2 {
+                tunnel.group_id = None;
+                changed = true;
+            }
+        }
+    }
+
+    if !changed {
+        return (None, TunnelSyncStats::default());
+    }
+    let updated = tunnels.len().min(u32::MAX as usize) as u32;
+    (Some(tunnels), TunnelSyncStats { updated, removed })
+}
+
+/// Synchronise les tunnels de la principale vers l'alternative.
+///
+/// Recopie validations, groupes et bornes, puis **rejoue le lissage
+/// d'altitude** sur le GPX alternatif et régénère son analyse altimétrique.
+pub(crate) fn push_tunnels(
+    mode_dir: &Path,
+    trace_id: &str,
+) -> Result<TunnelSyncStats, String> {
+    let alt_path = tunnels_file::file_path_variant(mode_dir, trace_id, Some("alternative"));
+    if !alt_path.exists() {
+        return Ok(TunnelSyncStats::default());
+    }
+    let Some(main_file) =
+        tunnels_file::load_file(&tunnels_file::file_path(mode_dir, trace_id), trace_id)
+    else {
+        return Ok(TunnelSyncStats::default());
+    };
+    let Some(alt_file) = tunnels_file::load_file(&alt_path, trace_id) else {
+        return Ok(TunnelSyncStats::default());
+    };
+
+    let main_gpx = variant_gpx_path(mode_dir, trace_id, None)?;
+    let alt_gpx = variant_gpx_path(mode_dir, trace_id, Some("alternative"))?;
+    if !main_gpx.exists() || !alt_gpx.exists() {
+        return Ok(TunnelSyncStats::default());
+    }
+    let main_points = tunnels_pipeline::load_points(&main_gpx)?;
+    let alt_points = tunnels_pipeline::load_points(&alt_gpx)?;
+
+    let mut main_file = main_file;
+    let mut alt_file = alt_file;
+    tunnels_identity::backfill_file(&mut main_file, &main_points);
+    tunnels_identity::backfill_file(&mut alt_file, &alt_points);
+
+    let main_coords = latlon_from_tunnel_points(&main_points);
+    let alt_coords = latlon_from_tunnel_points(&alt_points);
+    let main_distances = crate::gpx_alternative::identity::distances_2d(&main_coords);
+    let alt_distances = crate::gpx_alternative::identity::distances_2d(&alt_coords);
+
+    let (next, stats) = sync_tunnels(
+        &main_file,
+        &alt_file,
+        &main_coords,
+        &main_distances,
+        &alt_coords,
+        &alt_distances,
+    );
+    let Some(tunnels) = next else {
+        return Ok(TunnelSyncStats::default());
+    };
+
+    let total_km = alt_distances.last().copied().unwrap_or(0.0) / 1000.0;
+    let tunnels = normalize_tunnels(tunnels, total_km)?;
+    let axis = TraceAxis::build(load_gpx_points(&alt_gpx)?);
+    let outcome = elevation::recompute(&axis, &alt_file.elevation_backups, &tunnels)?;
+
+    let wrote_gpx = elevation::write_gpx_elevations_variant(
+        mode_dir,
+        trace_id,
+        &alt_gpx,
+        &outcome.updates,
+        Some("alternative"),
+    )?;
+
+    let file = TunnelFile {
+        version: alt_file.version,
+        trace_id: trace_id.to_string(),
+        detected_at: alt_file.detected_at.clone(),
+        updated_at: iso_now(),
+        pbf_files: alt_file.pbf_files.clone(),
+        params: alt_file.params.clone(),
+        tunnels,
+        elevation_backups: outcome.backups,
+        deleted_origin_keys: alt_file.deleted_origin_keys.clone(),
+    };
+    if let Err(error) = tunnels_file::save_file(&alt_path, &file) {
+        if wrote_gpx {
+            let reverse: std::collections::BTreeMap<usize, Option<f64>> = outcome
+                .updates
+                .keys()
+                .map(|index| (*index, axis.points[*index].ele))
+                .collect();
+            if let Err(rollback) = elevation::write_gpx_elevations_variant(
+                mode_dir,
+                trace_id,
+                &alt_gpx,
+                &reverse,
+                Some("alternative"),
+            ) {
+                eprintln!(
+                    "[alternative] rétablissement du GPX alternatif après échec impossible : {}",
+                    rollback
+                );
+            }
+        }
+        return Err(error);
+    }
+
+    let count = crate::gpx_tunnels::types::group_count(&file.tunnels);
+    if let Err(error) = update_registry(&get_traces_path(mode_dir), |registry| {
+        if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
+            if let Some(meta) = entry.alternative.as_mut() {
+                meta.tunnels_count = Some(count);
+            }
+        }
+        Ok(())
+    }) {
+        eprintln!(
+            "[alternative] compteur de tunnels alternatifs non mis à jour ({}): {}",
+            trace_id, error
+        );
+    }
+
+    if wrote_gpx {
+        // Le lissage d'altitude change le GPX : l'analyse altimétrique
+        // alternative doit être régénérée (validations reposées), puis les
+        // montées héritées réappliquées.
+        let params = altimetrie_file::load_file(
+            &altimetrie_file::file_path_variant(mode_dir, trace_id, Some("alternative")),
+            trace_id,
+        )
+        .map(|file| file.params)
+        .unwrap_or_default();
+        crate::gpx_altimetrie::commands::generate_status_variant(
+            mode_dir,
+            trace_id,
+            &alt_gpx,
+            "alternative.gpx",
+            params,
+            Some("alternative"),
+        );
+        push_climbs_best_effort(mode_dir, trace_id);
+    }
+
+    println!(
+        "[alternative] tunnels synchronisés trace={} ({} conservés, {} supprimés)",
+        trace_id, stats.updated, stats.removed
+    );
+    Ok(stats)
+}
+
+/// Synchronise les tunnels, en absorbant les erreurs.
+pub(crate) fn push_tunnels_best_effort(mode_dir: &Path, trace_id: &str) {
+    if let Err(error) = push_tunnels(mode_dir, trace_id) {
+        eprintln!(
+            "[alternative] synchronisation des tunnels impossible ({}): {}",
+            trace_id, error
+        );
+    }
+}
+
 /// Synchronise tous les éléments hérités (montées pour l'instant).
 pub(crate) fn push_all(mode_dir: &Path, trace_id: &str) -> SyncReport {
     let mut report = SyncReport::default();
+    // Les tunnels d'abord : leur lissage régénère l'altimétrie alternative,
+    // que la synchronisation des montées réapplique ensuite.
+    match push_tunnels(mode_dir, trace_id) {
+        Ok(stats) => {
+            report.tunnels_updated = stats.updated;
+            report.tunnels_removed = stats.removed;
+        }
+        Err(error) => eprintln!(
+            "[alternative] synchronisation des tunnels impossible ({}): {}",
+            trace_id, error
+        ),
+    }
     match push_climbs(mode_dir, trace_id) {
         Ok(stats) => {
             report.climbs_updated = stats.updated;
@@ -685,5 +971,119 @@ mod tests {
         let next = next.expect("fichier modifié");
         assert_eq!(next.climbs.len(), 2, "le composite est séparé");
         assert!(next.climbs.iter().all(|climb| !climb.is_merged));
+    }
+}
+
+#[cfg(test)]
+mod tunnel_tests {
+    use super::*;
+    use crate::gpx_tunnels::types::{TunnelFile, TunnelParams};
+
+    fn coords() -> Vec<(f64, f64)> {
+        (0..=40)
+            .map(|index| (45.0, 6.0 + index as f64 * 0.000_1))
+            .collect()
+    }
+
+    fn tunnel(
+        id: &str,
+        start_km: f64,
+        end_km: f64,
+        group: Option<&str>,
+        valide: bool,
+        key: Option<&str>,
+    ) -> Tunnel {
+        Tunnel {
+            id: id.to_string(),
+            way_id: None,
+            way_ids: Vec::new(),
+            name: None,
+            highway: None,
+            tunnel_type: None,
+            start_km,
+            end_km,
+            length_m: (end_km - start_km) * 1000.0,
+            detection_method: "manual".to_string(),
+            max_distance_m: None,
+            max_angle_diff_deg: None,
+            group_id: group.map(str::to_string),
+            valide,
+            origin_key: key.map(str::to_string),
+        }
+    }
+
+    fn file(tunnels: Vec<Tunnel>, tombstones: Vec<&str>) -> TunnelFile {
+        TunnelFile {
+            version: 1,
+            trace_id: "trace-test".to_string(),
+            detected_at: None,
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+            pbf_files: Vec::new(),
+            params: TunnelParams::default(),
+            tunnels,
+            elevation_backups: Vec::new(),
+            deleted_origin_keys: tombstones.into_iter().map(str::to_string).collect(),
+        }
+    }
+
+    #[test]
+    fn copies_validation_group_and_bounds() {
+        let main = file(
+            vec![
+                tunnel("a", 0.05, 0.10, Some("g"), true, Some("tn:a")),
+                tunnel("b", 0.12, 0.18, Some("g"), true, Some("tn:b")),
+            ],
+            Vec::new(),
+        );
+        let alt = file(
+            vec![
+                tunnel("a", 0.06, 0.11, None, false, Some("tn:a")),
+                tunnel("b", 0.13, 0.19, None, false, Some("tn:b")),
+            ],
+            Vec::new(),
+        );
+        let coords = coords();
+        let distances = crate::gpx_alternative::identity::distances_2d(&coords);
+
+        let (next, stats) = sync_tunnels(&main, &alt, &coords, &distances, &coords, &distances);
+        let tunnels = next.expect("liste modifiée");
+        assert_eq!(stats.updated, 2);
+        assert!(tunnels.iter().all(|tunnel| tunnel.valide));
+        assert!(tunnels
+            .iter()
+            .all(|tunnel| tunnel.group_id.as_deref() == Some("g")));
+        assert!((tunnels[0].start_km - 0.05).abs() < 1e-6);
+        assert!((tunnels[0].end_km - 0.10).abs() < 1e-6);
+
+        // Idempotent.
+        let alt = file(tunnels, Vec::new());
+        let (again, _) = sync_tunnels(&main, &alt, &coords, &distances, &coords, &distances);
+        assert!(again.is_none());
+    }
+
+    #[test]
+    fn removes_tombstoned_and_detaches_orphans() {
+        let main = file(
+            vec![tunnel("a", 0.05, 0.10, None, false, Some("tn:a"))],
+            vec!["tn:gone"],
+        );
+        let alt = file(
+            vec![
+                tunnel("a", 0.05, 0.10, None, false, Some("tn:a")),
+                tunnel("gone", 0.12, 0.16, None, false, Some("tn:gone")),
+                tunnel("own", 0.18, 0.22, None, false, Some("tn:orphan")),
+            ],
+            Vec::new(),
+        );
+        let coords = coords();
+        let distances = crate::gpx_alternative::identity::distances_2d(&coords);
+
+        let (next, stats) = sync_tunnels(&main, &alt, &coords, &distances, &coords, &distances);
+        let tunnels = next.expect("liste modifiée");
+        assert_eq!(stats.removed, 1);
+        assert_eq!(tunnels.len(), 2, "le tunnel supprimé est retiré");
+        assert!(tunnels
+            .iter()
+            .any(|tunnel| tunnel.origin_key.as_deref() == Some("")));
     }
 }
