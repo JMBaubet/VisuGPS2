@@ -80,10 +80,11 @@ pub struct AlternativeWriteResult {
 
 /// Éléments de l'alternative **identiques** à ceux de la trace principale.
 ///
-/// L'identité est stricte : les deux extrémités coïncident à **1 m près**, en
-/// coordonnées résolues sur les traces (jamais en kilomètres, qu'un déport en
-/// amont décale). Ces éléments ne sont pas validables depuis l'alternative —
-/// leur validation est héritée de la principale.
+/// L'identité repose sur la **clé d'origine** de chaque élément (calculée à la
+/// détection et conservée par les éditions) ; les fichiers antérieurs, sans
+/// clé, retombent sur l'appariement historique à **1 m près** sur les deux
+/// extrémités. Ces éléments ne sont pas validables depuis l'alternative — leur
+/// validation et leurs modifications sont héritées de la principale.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedElements {
@@ -92,4 +93,6 @@ pub struct SharedElements {
     /// Clés des groupes de tunnels alternatifs partagés (`groupId`, ou `id`
     /// pour un tunnel isolé).
     pub tunnel_group_keys: Vec<String>,
+    /// Clés des segments Multiride alternatifs partagés (`segmentKey`).
+    pub multiride_segment_keys: Vec<String>,
 }

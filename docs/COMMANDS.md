@@ -107,7 +107,7 @@ pub struct ModeInfo {
 | `alternative_open` | `async (app, trace_id: String) -> Result<AlternativeStateView, String>` | Relit l'état alternatif, ou construit la base depuis le GPX principal sur disque (aucune écriture). Refuse une trace principale non `clean`. |
 | `alternative_save_state` | `async (app, trace_id: String, points: Vec<AuditPoint>, edits: Vec<TraceEdit>) -> Result<AlternativeStateView, String>` | Écrit `traces/{trace_id}/alternative/alternative.json` (écriture atomique) et crée/met à jour la méta `alternative` du registre. Refuse d'effacer la dernière modification d'une alternative publiée. |
 | `alternative_write_gpx` | `async (app, trace_id: String) -> Result<AlternativeWriteResult, String>` | Publie `traces/{trace_id}/alternative/alternative.gpx` depuis l'état persisté (entête du GPX principal, marqueur `<alternative>`, sans `.orig`), régénère `trace.geojson`, supprime analyses et keyframes alternatifs et pose `publishedAt`/`publishedStateHash` ainsi que la méta. Refuse une alternative sans modification. |
-| `alternative_shared_elements` | `async (app, trace_id: String) -> Result<SharedElements, String>` | Montées et groupes de tunnels de l'alternative dont les **deux extrémités coïncident à 1 m près** avec ceux de la principale, en coordonnées résolues sur les traces (jamais en kilomètres). Ces éléments sont verrouillés dans la vue Altimétrie/Tunnels de l'alternative : leur validation est héritée de la principale. Lecture seule et tolérante : une analyse absente donne un ensemble vide. |
+| `alternative_shared_elements` | `async (app, trace_id: String) -> Result<SharedElements, String>` | Montées, groupes de tunnels et segments Multiride de l'alternative **identiques** à ceux de la principale. L'appariement utilise la **clé d'origine** de chaque élément (calculée à la détection, conservée par les éditions) ; les fichiers antérieurs sans clé retombent sur la comparaison des **deux extrémités à 1 m près**, en coordonnées résolues sur les traces (jamais en kilomètres). Ces éléments sont verrouillés dans les vues de l'alternative : validation et modifications héritées de la principale. Lecture seule et tolérante : une analyse absente donne un ensemble vide. |
 | `alternative_delete` | `async (app, trace_id: String) -> Result<(), String>` | Supprime le dossier `alternative/` (état, GPX, analyses, keyframes) et la méta du registre. Tolérant si absent. |
 
 **Type `AlternativeStateView`** : `traceId`, `points`, `edits`, `distanceM`,
@@ -119,8 +119,9 @@ publié), `dplusM` (`null` tant que l'altimétrie alternative n'est pas génér�
 et `needsPublish` (`false` après une publication réussie).
 
 **Type `SharedElements`** : `climbIds` (identifiants des montées alternatives
-partagées) et `tunnelGroupKeys` (clés des groupes de tunnels alternatifs
-partagés, `groupId` ou `id` pour un tunnel isolé).
+partagées), `tunnelGroupKeys` (clés des groupes de tunnels alternatifs
+partagés, `groupId` ou `id` pour un tunnel isolé) et `multirideSegmentKeys`
+(clés des segments Multiride alternatifs partagés).
 
 ### Client hermes (`hermes/commands.rs`)
 

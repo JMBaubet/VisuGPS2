@@ -140,6 +140,13 @@ pub(crate) fn assign_keys(archive: &mut MultirideArchive, points: &[MultiridePoi
     changed
 }
 
+/// Clé d'un segment déduite de ses passages : clé existante, sinon calcul depuis
+/// les clés d'emprunt ou, à défaut, depuis les coordonnées portées par le
+/// fichier. Utile à l'appariement, sans avoir à relire le GPX.
+pub(crate) fn segment_key_from_bounds(passages: &[MultiridePassage]) -> Option<String> {
+    resolved_segment_key(passages)
+}
+
 /// Clé de groupe d'un segment fusionné, à partir des snapshots d'avant fusion.
 pub(crate) fn merged_segment_key(snapshot: &[MultiridePassage]) -> Option<String> {
     let mut segments: std::collections::BTreeMap<usize, Vec<MultiridePassage>> =

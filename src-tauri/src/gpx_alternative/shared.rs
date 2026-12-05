@@ -10,13 +10,16 @@
 //! tolérant : une analyse absente ou un GPX illisible donne simplement un
 //! ensemble vide (tous les éléments de l'alternative restent validables).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use crate::gpx_altimetrie::file as altimetrie_file;
 use crate::gpx_altimetrie::types::AltimetrieClimb;
 use crate::gpx_audit::pipeline::load_gpx_points;
 use crate::gpx_audit::types::AuditPoint;
+use crate::gpx_multiride::file as multiride_file;
+use crate::gpx_multiride::identity as multiride_identity;
+use crate::gpx_multiride::types::{MultiridePassage, MultirideSens};
 use crate::gpx_tunnels::file as tunnels_file;
 use crate::gpx_tunnels::types::Tunnel;
 use crate::import_gpx::{haversine, variant_gpx_path};
@@ -70,9 +73,23 @@ pub(crate) fn shared_elements(
         _ => Vec::new(),
     };
 
+    let multiride_segment_keys = match (
+        multiride_file::load_file(
+            &multiride_file::file_path_variant(mode_dir, trace_id, Some("alternative")),
+            trace_id,
+        ),
+        multiride_file::load_file(&multiride_file::file_path(mode_dir, trace_id), trace_id),
+    ) {
+        (Some(alt), Some(main)) => {
+            shared_multiride_segment_keys(&alt.passages, &main.passages)
+        }
+        _ => Vec::new(),
+    };
+
     Ok(SharedElements {
         climb_ids,
         tunnel_group_keys,
+        multiride_segment_keys,
     })
 }
 
@@ -86,9 +103,21 @@ pub(crate) fn shared_climb_ids(
 ) -> Vec<u32> {
     let alt_distances = cumulative_2d(alt_points);
     let main_distances = cumulative_2d(main_points);
+    let main_keys: HashSet<&str> = main_climbs
+        .iter()
+        .filter_map(|climb| climb.origin_key.as_deref())
+        .collect();
     let mut ids = Vec::new();
 
     for alt in alt_climbs {
+        // La clé d'origine prime : elle survit aux modifications de bornes.
+        if let Some(key) = alt.origin_key.as_deref() {
+            if main_keys.contains(key) {
+                ids.push(alt.id);
+                continue;
+            }
+        }
+        // Fichiers antérieurs sans clé : appariement géométrique historique.
         let Some(alt_start) = point_at_km(alt_points, &alt_distances, alt.start_km) else {
             continue;
         };
@@ -126,9 +155,26 @@ pub(crate) fn shared_tunnel_group_keys(
     let alt_distances = cumulative_2d(alt_points);
     let main_distances = cumulative_2d(main_points);
     let main_groups = tunnel_groups(main_tunnels);
+    let main_members = tunnel_group_members(main_tunnels);
+    let main_identities: HashSet<String> = main_groups
+        .iter()
+        .filter_map(|(key, _, _)| group_origin_identity(main_members.get(key)?))
+        .collect();
+    let alt_members = tunnel_group_members(alt_tunnels);
     let mut keys = Vec::new();
 
     for (key, start_km, end_km) in tunnel_groups(alt_tunnels) {
+        // La clé d'origine du groupe prime : elle survit aux modifications.
+        if let Some(identity) = alt_members
+            .get(&key)
+            .and_then(|members| group_origin_identity(members))
+        {
+            if main_identities.contains(&identity) {
+                keys.push(key);
+                continue;
+            }
+        }
+        // Fichiers antérieurs sans clé : enveloppe à 1 m près.
         let Some(alt_start) = point_at_km(alt_points, &alt_distances, start_km) else {
             continue;
         };
@@ -156,6 +202,105 @@ pub(crate) fn shared_tunnel_group_keys(
     keys
 }
 
+/// Clés des segments Multiride alternatifs identiques à un segment principal.
+pub(crate) fn shared_multiride_segment_keys(
+    alt_passages: &[MultiridePassage],
+    main_passages: &[MultiridePassage],
+) -> Vec<String> {
+    let main_groups = passage_segments(main_passages);
+    let main_identities: HashSet<String> = main_groups
+        .values()
+        .filter_map(|members| segment_identity(members))
+        .collect();
+    let alt_groups = passage_segments(alt_passages);
+    let mut keys = Vec::new();
+
+    for members in alt_groups.values() {
+        let identity = segment_identity(members);
+        // Clé d'origine : elle survit aux modifications de bornes.
+        if let Some(key) = identity.as_deref() {
+            if main_identities.contains(key) {
+                keys.push(key.to_string());
+                continue;
+            }
+        }
+        // Fichiers antérieurs sans clé : comparaison géométrique.
+        let matched = main_groups
+            .values()
+            .any(|main_members| segments_match(members, main_members));
+        if matched {
+            if let Some(key) = identity {
+                keys.push(key);
+            }
+        }
+    }
+
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Clé d'un segment à partir de ses emprunts empruntés.
+fn segment_identity(members: &[&MultiridePassage]) -> Option<String> {
+    let owned: Vec<MultiridePassage> = members.iter().map(|passage| (*passage).clone()).collect();
+    multiride_identity::segment_key_from_bounds(&owned)
+}
+
+/// Emprunts groupés par numéro de segment, dans l'ordre.
+fn passage_segments(
+    passages: &[MultiridePassage],
+) -> BTreeMap<usize, Vec<&MultiridePassage>> {
+    let mut segments: BTreeMap<usize, Vec<&MultiridePassage>> = BTreeMap::new();
+    for passage in passages {
+        segments.entry(passage.segment).or_default().push(passage);
+    }
+    segments
+}
+
+/// Rang de lecture d'un sens, pour comparer deux segments indépendamment de
+/// leur numérotation.
+fn sens_rank(sens: MultirideSens) -> u8 {
+    match sens {
+        MultirideSens::Reference => 0,
+        MultirideSens::Aller => 1,
+        MultirideSens::Retour => 2,
+    }
+}
+
+/// Emprunts triés par sens puis par ordre kilométrique.
+fn ordered_passages<'a>(passages: &[&'a MultiridePassage]) -> Vec<&'a MultiridePassage> {
+    let mut sorted = passages.to_vec();
+    sorted.sort_by(|a, b| {
+        sens_rank(a.sens)
+            .cmp(&sens_rank(b.sens))
+            .then(a.km_entree.total_cmp(&b.km_entree))
+            .then(a.km_sortie.total_cmp(&b.km_sortie))
+    });
+    sorted
+}
+
+/// Deux segments sont identiques si leurs emprunts, appariés par sens et par
+/// ordre kilométrique, ont les mêmes bornes à 1 m près.
+fn segments_match(
+    alt: &[&MultiridePassage],
+    main: &[&MultiridePassage],
+) -> bool {
+    if alt.len() != main.len() || alt.is_empty() {
+        return false;
+    }
+    let alt = ordered_passages(alt);
+    let main = ordered_passages(main);
+    alt.iter().zip(main.iter()).all(|(alt, main)| {
+        alt.sens == main.sens
+            && endpoints_match(
+                (alt.entree.lat, alt.entree.lon),
+                (alt.sortie.lat, alt.sortie.lon),
+                (main.entree.lat, main.entree.lon),
+                (main.sortie.lat, main.sortie.lon),
+            )
+    })
+}
+
 /// Regroupe les tunnels par élément logique : `groupId` s'il existe, sinon `id`.
 /// L'enveloppe d'un groupe est le début du premier tronçon et la fin du dernier.
 pub(crate) fn tunnel_groups(tunnels: &[Tunnel]) -> Vec<(String, f64, f64)> {
@@ -175,6 +320,31 @@ pub(crate) fn tunnel_groups(tunnels: &[Tunnel]) -> Vec<(String, f64, f64)> {
         .into_iter()
         .map(|(key, (start, end))| (key, start, end))
         .collect()
+}
+
+/// Membres d'un groupe de tunnels, par clé de groupe (`groupId` ou `id`).
+fn tunnel_group_members(tunnels: &[Tunnel]) -> BTreeMap<String, Vec<&Tunnel>> {
+    let mut groups: BTreeMap<String, Vec<&Tunnel>> = BTreeMap::new();
+    for tunnel in tunnels {
+        let key = tunnel
+            .group_id
+            .clone()
+            .unwrap_or_else(|| tunnel.id.clone());
+        groups.entry(key).or_default().push(tunnel);
+    }
+    groups
+}
+
+/// Identité d'un groupe de tunnels : hash de l'ensemble de ses clés d'origine.
+///
+/// `None` si un membre n'a pas de clé (fichier antérieur) : l'appariement
+/// retombe alors sur l'enveloppe géométrique.
+fn group_origin_identity(members: &[&Tunnel]) -> Option<String> {
+    let keys: Vec<String> = members
+        .iter()
+        .map(|tunnel| tunnel.origin_key.clone())
+        .collect::<Option<Vec<_>>>()?;
+    super::identity::grouped_key("tg", &keys)
 }
 
 /// Teste l'identité de deux tronçons : début ↔ début et fin ↔ fin à 1 m près.

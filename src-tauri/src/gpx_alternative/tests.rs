@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::gpx_altimetrie::types::AltimetrieClimb;
 use crate::gpx_audit::export::iso_now;
 use crate::gpx_audit::types::{AuditPoint, EditKind, EditUndo, TraceEdit};
+use crate::gpx_multiride::types::{MultirideLatLon, MultiridePassage, MultirideSens};
 use crate::gpx_tunnels::types::Tunnel;
 use crate::import_gpx::{
     alternative_dir, get_traces_path, load_registry, save_registry, update_registry, variant_dir,
@@ -709,3 +710,112 @@ fn shared_elements_returns_empty_without_analyses() {
     assert!(shared.climb_ids.is_empty());
     assert!(shared.tunnel_group_keys.is_empty());
 }
+
+fn mr_passage(
+    segment: usize,
+    sens: MultirideSens,
+    entry: (f64, f64),
+    exit: (f64, f64),
+    origin_key: Option<&str>,
+    segment_key: Option<&str>,
+) -> MultiridePassage {
+    MultiridePassage {
+        segment,
+        passage: 1,
+        sens,
+        faux_positif: false,
+        point_entree: 1,
+        point_sortie: 2,
+        km_entree: 0.0,
+        km_sortie: 1.0,
+        longueur_km: 1.0,
+        fusionne: false,
+        valide: false,
+        avant_fusion: None,
+        bornes_avant: None,
+        entree: MultirideLatLon {
+            lat: entry.0,
+            lon: entry.1,
+        },
+        sortie: MultirideLatLon {
+            lat: exit.0,
+            lon: exit.1,
+        },
+        origin_key: origin_key.map(str::to_string),
+        segment_key: segment_key.map(str::to_string),
+    }
+}
+
+#[test]
+fn multiride_segments_are_shared_by_origin_key() {
+    let alt = vec![mr_passage(
+        1,
+        MultirideSens::Reference,
+        (45.0, 6.0),
+        (45.0, 6.1),
+        Some("mp:a"),
+        Some("mr:same"),
+    )];
+    // Bornes déplacées : la géométrie ne coïncide plus, la clé reste égale.
+    let main = vec![mr_passage(
+        1,
+        MultirideSens::Reference,
+        (45.0, 6.001),
+        (45.0, 6.101),
+        Some("mp:a"),
+        Some("mr:same"),
+    )];
+
+    assert_eq!(
+        shared::shared_multiride_segment_keys(&alt, &main),
+        vec!["mr:same".to_string()],
+        "la clé d'origine prime sur la géométrie"
+    );
+}
+
+#[test]
+fn multiride_segments_without_keys_fall_back_to_geometry() {
+    let alt = vec![mr_passage(
+        1,
+        MultirideSens::Reference,
+        (45.0, 6.0),
+        (45.0, 6.1),
+        None,
+        None,
+    )];
+    let main = vec![mr_passage(
+        1,
+        MultirideSens::Reference,
+        (45.0, 6.0),
+        (45.0, 6.1),
+        None,
+        None,
+    )];
+
+    let shared = shared::shared_multiride_segment_keys(&alt, &main);
+    assert_eq!(shared.len(), 1, "appariement géométrique de secours");
+    assert!(shared[0].starts_with("mr:"));
+}
+
+#[test]
+fn multiride_segments_that_differ_are_not_shared() {
+    let alt = vec![mr_passage(
+        1,
+        MultirideSens::Reference,
+        (45.0, 6.0),
+        (45.0, 6.1),
+        Some("mp:a"),
+        Some("mr:a"),
+    )];
+    let main = vec![mr_passage(
+        1,
+        MultirideSens::Reference,
+        (45.5, 6.5),
+        (45.5, 6.6),
+        Some("mp:b"),
+        Some("mr:b"),
+    )];
+
+    assert!(shared::shared_multiride_segment_keys(&alt, &main).is_empty());
+}
+
