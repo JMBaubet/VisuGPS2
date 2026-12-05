@@ -27,6 +27,23 @@ function variantArgs(variant: TraceVariant): { variant?: TraceVariant } {
   return variant === 'alternative' ? { variant: 'alternative' } : {}
 }
 
+/** Rapport de synchronisation d'un ratio de keyframes. */
+export interface KeyframeAspectSyncReport {
+  aspect: ViewportAspect
+  available: boolean
+  changed: boolean
+  inheritedKeyframes: number
+  inheritedLocks: number
+  displacedKeyframes: number
+}
+
+/** Rapport de synchronisation des keyframes alternatives. */
+export interface KeyframeSyncReport {
+  raccordM: number
+  changed: boolean
+  aspects: KeyframeAspectSyncReport[]
+}
+
 /** Déduit le ratio d'écran d'un jeu keyframes à partir de son viewport. */
 function aspectOfSet(set: KeyframeSet): ViewportAspect {
   return set.viewport.width === VIEWPORTS_BY_ASPECT['4:3'].width ? '4:3' : '16:9'
@@ -106,9 +123,27 @@ export const useKeyframesStore = defineStore('keyframes', () => {
     })
   }
 
+  /**
+   * Aligne les keyframes de l'alternative sur ceux de la principale, hors
+   * zones de raccord, et hérite de leurs verrous de validation.
+   *
+   * La commande est idempotente : relancer avec la même distance de raccord ne
+   * réécrit rien. Les keyframes détachés (`localOverride`) sont préservés.
+   */
+  async function syncInheritedKeyframes(
+    traceId: string,
+    raccordM: number,
+  ): Promise<KeyframeSyncReport> {
+    return invoke<KeyframeSyncReport>('alternative_sync_keyframes', {
+      traceId,
+      raccordM,
+    })
+  }
+
   return {
     loadKeyframes,
     saveKeyframes,
     clearKeyframes,
+    syncInheritedKeyframes,
   }
 })

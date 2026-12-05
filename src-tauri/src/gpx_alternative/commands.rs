@@ -6,6 +6,7 @@
 use crate::gpx_audit::types::{AuditPoint, TraceEdit};
 
 use super::export;
+use super::keyframes::{self, KeyframeMappingReport, KeyframeSyncReport};
 use super::shared;
 use super::state;
 use super::sync;
@@ -129,4 +130,38 @@ pub async fn alternative_sync(
 ) -> Result<SyncReport, String> {
     let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
     Ok(sync::push_all(&mode_dir, &trace_id))
+}
+
+/// Cartographie (lecture seule) les portions de trace communes à la principale
+/// et à l'alternative, à l'échelle des keyframes.
+///
+/// Chaque segment de keyframe principal est apparié en coordonnées sur le GPX
+/// alternatif ; les plages de raccord autour des divergences sont retirées.
+/// Sert de diagnostic pour l'héritage des keyframes, sans aucune écriture.
+#[tauri::command]
+pub async fn alternative_keyframe_mapping(
+    app: tauri::AppHandle,
+    trace_id: String,
+    raccord_m: u32,
+) -> Result<KeyframeMappingReport, String> {
+    let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
+    keyframes::mapping_report(&mode_dir, &trace_id, raccord_m)
+}
+
+/// Aligne les keyframes de l'alternative sur ceux de la principale, hors zones
+/// de raccord, et hérite de leurs verrous de validation.
+///
+/// La caméra et le verrou des keyframes principaux sont recopiés aux distances
+/// cumulées de l'alternative. Les keyframes propres remplacés sont conservés
+/// dans `displacedKeyframes` ; ceux détachés par l'opérateur (`localOverride`)
+/// sont préservés. Idempotente : relancer avec la même distance de raccord ne
+/// réécrit rien.
+#[tauri::command]
+pub async fn alternative_sync_keyframes(
+    app: tauri::AppHandle,
+    trace_id: String,
+    raccord_m: u32,
+) -> Result<KeyframeSyncReport, String> {
+    let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
+    keyframes::sync_keyframes(&mode_dir, &trace_id, raccord_m)
 }

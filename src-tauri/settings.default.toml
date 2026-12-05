@@ -51,7 +51,7 @@ groups = ["Accueil", "Carte.Favoris", "Carte.Traces", "Carte.Clusters", "Commune
 [_meta.views.editionCamera]
 label = "Édition"
 icon = "mdi-camera"
-groups = ["Edition.Generation", "Edition.Camera", "Edition.Playback", "Edition.Couleurs"]
+groups = ["Edition.Generation", "Edition.Camera", "Edition.Playback", "Edition.Couleurs", "Edition.Alternative"]
 
 [_meta.views.audit]
 label = "Audit GPX"
@@ -170,6 +170,10 @@ icon = "mdi-play-speed"
 [_meta.groups."Edition.Couleurs"]
 label = "Édition — Couleurs"
 icon = "mdi-palette"
+
+[_meta.groups."Edition.Alternative"]
+label = "Édition — Alternative"
+icon = "mdi-source-branch"
 
 [_meta.groups."Audit.Consolidation"]
 label = "Audit — Consolidation"
@@ -718,6 +722,27 @@ max = 20
 step = 1
 unit = "px"
 icon = "mdi-format-line-weight"
+
+[Edition.Alternative.raccordM]
+description = "Distance de raccord principale ↔ alternative (m)"
+documentation = """
+Autour de chaque **séparation** et **jonction** entre la trace principale et son
+alternative, distance de part et d'autre sur laquelle les keyframes de
+l'alternative restent les siens : leur caméra n'est pas alignée sur celle de la
+principale, et leurs segments restent à valider à la main.
+
+Hors de cette zone, les keyframes de la principale sont recopiés sur
+l'alternative avec leur verrou de validation. La zone doit couvrir au moins un
+espacement de keyframes (gap minimal) pour éviter une discontinuité de cap au
+raccord.
+"""
+type = "int"
+default = 1000
+min = 200
+max = 5000
+step = 50
+unit = "m"
+icon = "mdi-vector-intersection"
 
 # ---------------------------------------------------------------------------
 # AUDIT GPX — Paramètres d'analyse et de routage

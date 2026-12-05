@@ -8,7 +8,10 @@
         - rangée 2 (alignée avec la zone avancement) : km0 / Play-Pause / dernier point.
     -->
     <!-- Graphe SVG d'avancement (occupe le reste de la largeur) -->
-    <ProgressGraph class="graph-flex" />
+    <ProgressGraph
+      class="graph-flex"
+      @request-inherited-unlock="emit('request-inherited-unlock', $event)"
+    />
 
     <div class="controls-col">
       <!-- Rangée 1 : navigation entre Points de RdV (icônes vertes, comme les ticks RdV) -->
@@ -118,6 +121,11 @@ import { useEditionStore } from '../../stores/edition'
 import ProgressGraph from './ProgressGraph.vue'
 
 const editionStore = useEditionStore()
+
+/** Relaie la demande de détachement d'un segment hérité vers EditionCamera. */
+const emit = defineEmits<{
+  (e: 'request-inherited-unlock', fromDistanceM: number): void
+}>()
 
 /** Distance en dessous de laquelle on considère qu'on est sur un RdV (m). */
 const ROLLOVER_EPSILON_M = 0.5

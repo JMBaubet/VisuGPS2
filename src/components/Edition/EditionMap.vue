@@ -68,6 +68,11 @@ const keyframesStore = useKeyframesStore()
 // Instance Mapbox partagée avec les widgets d'édition (CameraEditor).
 const { map: mapRef } = useEditionMap()
 
+/** Demande le détachement confirmé d'un segment hérité (géré par EditionCamera). */
+const emit = defineEmits<{
+  (e: 'request-inherited-unlock', fromDistanceM: number): void
+}>()
+
 // --- Références ---
 
 const mapContainer = ref<HTMLDivElement | null>(null)
@@ -277,6 +282,61 @@ function otherAspect(aspect: ViewportAspect): ViewportAspect {
 let terrainGridBuilding = false
 
 /**
+ * Distance de raccord (m) entre la principale et l'alternative, lue dans les
+ * paramètres de la vue. Défaut 1000 m, bornée comme le schéma.
+ */
+function alternativeRaccordM(): number {
+  const raw = settingsStore.settings.find(
+    setting => setting.path === 'Edition.Alternative.raccordM',
+  )?.value
+  const value = Number(raw ?? 1000)
+  if (!Number.isFinite(value)) return 1000
+  return Math.min(5000, Math.max(200, Math.round(value)))
+}
+
+/**
+ * Aligne les keyframes de l'alternative sur ceux de la principale (hors zones
+ * de raccord) et recharge le ratio actif si le fichier a changé.
+ *
+ * La synchronisation lit les fichiers sur disque : le jeu courant est d'abord
+ * enregistré pour ne pas perdre une modification en attente. Sans alternative
+ * (source principale) ou en cas d'échec, l'appel ne fait rien de visible.
+ */
+async function syncAlternativeInheritance(): Promise<void> {
+  if (editionStore.selectedVariant !== 'alternative') return
+  const traceId = editionStore.selectedTraceId
+  if (!traceId) return
+
+  // La synchronisation lit les fichiers sur disque : on vide d'abord les
+  // sauvegardes en attente (y compris un ancien ratio), puis on enregistre le
+  // jeu courant pour ne pas perdre une modification récente.
+  await editionStore.flushPendingSave()
+  const current = editionStore.keyframeSet
+  if (current) {
+    try {
+      await keyframesStore.saveKeyframes(current, 'alternative')
+    } catch (error) {
+      console.warn('[EditionMap] Sauvegarde avant héritage échouée :', error)
+    }
+  }
+
+  try {
+    const report = await keyframesStore.syncInheritedKeyframes(
+      traceId,
+      alternativeRaccordM(),
+    )
+    const active = report.aspects.find(
+      aspect => aspect.aspect === editionStore.viewportAspect,
+    )
+    if (active?.changed) {
+      await ensureAspectKeyframes(editionStore.viewportAspect, { active: true })
+    }
+  } catch (error) {
+    console.warn("[EditionMap] Héritage des keyframes de l'alternative échoué :", error)
+  }
+}
+
+/**
  * S'assure que la grille fine du terrain est (ou sera) construite, puis régénère
  * les ratios dont la génération de session n'a pas pu en bénéficier.
  *
@@ -287,7 +347,7 @@ let terrainGridBuilding = false
 function scheduleTerrainRegeneration(): void {
   if (!map || !loadedFeature || editionStore.keyframeAlgorithm !== 'frustum') return
   if (terrainGridReady) {
-    regeneratePendingAspects()
+    void regeneratePendingAspects()
     return
   }
   if (terrainGridBuilding) return // déjà en cours — le callback purgera les attentes
@@ -295,21 +355,25 @@ function scheduleTerrainRegeneration(): void {
   void buildTerrainGrid(() => {
     terrainGridBuilding = false
     if (editionStore.keyframeAlgorithm === 'frustum') {
-      regeneratePendingAspects()
+      void regeneratePendingAspects()
     }
   })
 }
 
 /** (Re)génère les ratios en attente de la grille fine, puis les purge. */
-function regeneratePendingAspects(): void {
+async function regeneratePendingAspects(): Promise<void> {
   const pending = [...aspectsPendingTerrain]
   aspectsPendingTerrain.clear()
+  if (pending.length === 0) return
   for (const aspect of pending) {
-    void ensureAspectKeyframes(aspect, {
+    await ensureAspectKeyframes(aspect, {
       active: aspect === editionStore.viewportAspect,
       force: true,
     })
   }
+  // La régénération remplace le fichier alternatif : l'héritage doit être
+  // réappliqué (les copies de la principale ne survivent pas à une génération).
+  await syncAlternativeInheritance()
 }
 
 // --- Animation (lecture) ---
@@ -362,8 +426,17 @@ async function initializeMap(token: string) {
 
   // Mode validation : un clic sur la carte (ou la touche Entrée dans
   // EditionCamera) signale un « problème » sur le segment courant (il reste
-  // déverrouillé). Inactif hors validation.
-  map.on('click', () => editionStore.markValidationClick())
+  // déverrouillé). Inactif hors validation. Sur un segment hérité, le clic
+  // demande une confirmation de détachement au lieu de le déverrouiller.
+  map.on('click', () => {
+    if (!editionStore.validationMode) return
+    const from = editionStore.currentSegmentFromDistance
+    if (from !== null && editionStore.isSegmentInherited(from)) {
+      emit('request-inherited-unlock', from)
+      return
+    }
+    editionStore.markValidationClick()
+  })
 
   map.on('load', async () => {
     if (!map) return
@@ -501,11 +574,20 @@ async function loadSelectedTrace() {
   const activeAspect = editionStore.viewportAspect
   const kf = await ensureAspectKeyframes(activeAspect, { active: true })
   if (!kf) return
-  void ensureAspectKeyframes(otherAspect(activeAspect), { active: false })
+  if (editionStore.selectedVariant === 'alternative') {
+    // L'héritage a besoin des deux ratios sur disque : on attend le second,
+    // puis on aligne l'alternative sur la principale.
+    await ensureAspectKeyframes(otherAspect(activeAspect), { active: false })
+    await syncAlternativeInheritance()
+  } else {
+    void ensureAspectKeyframes(otherAspect(activeAspect), { active: false })
+  }
 
   // Curseur jaune (cercle GL). Position initiale au premier keyframe.
-  if (kf.keyframes.length > 0) {
-    const start = kf.keyframes[0].traceur
+  // Le jeu est relu dans le store : l'héritage a pu le remplacer.
+  const activeSet = editionStore.keyframeSet
+  if (activeSet && activeSet.keyframes.length > 0) {
+    const start = activeSet.keyframes[0].traceur
     markerCoords = [start.lng, start.lat]
     updateMarkerSource()
     editionReady = true
@@ -618,11 +700,13 @@ async function ensureAspectKeyframes(
  */
 watch(
   [() => editionStore.keyframeAlgorithm, () => editionStore.minKeyframeGapM],
-  () => {
+  async () => {
     if (!editionReady || !loadedFeature) return
     const active = editionStore.viewportAspect
-    void ensureAspectKeyframes(active, { active: true, force: true })
-    void ensureAspectKeyframes(otherAspect(active), { active: false, force: true })
+    await ensureAspectKeyframes(active, { active: true, force: true })
+    await ensureAspectKeyframes(otherAspect(active), { active: false, force: true })
+    // Une régénération efface les copies héritées : les réappliquer.
+    await syncAlternativeInheritance()
     // Si la grille fine n'est pas (encore) prête, ces régénérations auront eu
     // lieu sans le relief : les rattraper quand elle le sera.
     scheduleTerrainRegeneration()
@@ -636,11 +720,38 @@ watch(
  */
 watch(
   () => editionStore.viewportAspect,
-  (aspect, previous) => {
+  async (aspect, previous) => {
     if (!editionReady || !loadedFeature || aspect === previous) return
-    void ensureAspectKeyframes(aspect, { active: true })
-    void ensureAspectKeyframes(otherAspect(aspect), { active: false })
+    await ensureAspectKeyframes(aspect, { active: true })
+    await ensureAspectKeyframes(otherAspect(aspect), { active: false })
+    // Le ratio qui vient d'être chargé/généré reçoit son héritage.
+    await syncAlternativeInheritance()
     scheduleTerrainRegeneration()
+  },
+)
+
+/**
+ * Bascule de source décidée depuis la toolbar (principale ↔ alternative) :
+ * recharge la géométrie, les points et les keyframes de la nouvelle source,
+ * remet la vue en écran vierge, puis la révèle une fois la carte au départ.
+ * La géométrie du store est déjà invalidée par la publication ; les keyframes
+ * de chaque source vivent dans leurs fichiers respectifs.
+ */
+let variantLoadId = 0
+
+watch(
+  () => editionStore.selectedVariant,
+  async () => {
+    if (!editionReady || !map) return
+    const loadId = ++variantLoadId
+    editionReady = false
+    editionStore.editionViewReady = false
+    stopAnimation()
+    cancelSeekAnimation()
+    await loadSelectedTrace()
+    // Une bascule intervient pendant le chargement : sa propre passe révèlera.
+    if (loadId !== variantLoadId) return
+    scheduleReveal()
   },
 )
 

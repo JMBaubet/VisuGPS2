@@ -14,11 +14,12 @@
  * Garde-fou : si aucune trace n'est sélectionnée (par exemple après un
  * rechargement direct de /edition-camera), on redirige vers l'accueil.
  */
-import { onMounted, onUnmounted, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import { useSettingsStore } from '../stores/settings'
 import { useTracesStore } from '../stores/traces'
+import type { TraceVariant } from '../stores/traces'
 import { useEditionStore } from '../stores/edition'
 import { useUiStore } from '../stores/ui'
 import EditionMap from '../components/Edition/EditionMap.vue'
@@ -28,6 +29,7 @@ import PlaybackControls from '../components/Edition/PlaybackControls.vue'
 import TelemetryHud from '../components/Edition/TelemetryHud.vue'
 import HeadingChangesPanel from '../components/Edition/HeadingChangesPanel.vue'
 import CameraEditor from '../components/Edition/CameraEditor.vue'
+import InheritedUnlockDialog from '../components/Edition/InheritedUnlockDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 
 const router = useRouter()
@@ -36,6 +38,74 @@ const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
 const editionStore = useEditionStore()
 const ui = useUiStore()
+
+/** Segment hérité en attente de confirmation de détachement (m), ou null. */
+const pendingInheritedUnlock = ref<number | null>(null)
+
+/** Ouvre la confirmation de détachement d'un segment hérité. */
+function requestInheritedUnlock(fromDistanceM: number): void {
+  pendingInheritedUnlock.value = fromDistanceM
+}
+
+/** Confirme le détachement : le segment devient propre à l'alternative. */
+function confirmInheritedUnlock(): void {
+  if (pendingInheritedUnlock.value === null) return
+  editionStore.overrideInheritedSegment(pendingInheritedUnlock.value)
+  pendingInheritedUnlock.value = null
+}
+
+/**
+ * Bascule la source éditée sans quitter la vue (switch de la toolbar).
+ *
+ * Les mêmes barrières qu'à l'entrée en édition s'appliquent à la source
+ * visée : audit pour la principale, complétude Multiride pour la principale
+ * comme pour l'alternative — une barrière ouverte redirige vers la vue qui la
+ * lève. Sinon `selectTrace` remet la vue en écran vierge et EditionMap
+ * recharge la géométrie et les keyframes de la nouvelle source.
+ */
+function switchVariant(target: TraceVariant): void {
+  if (target === editionStore.selectedVariant) return
+  // Vue encore en écran vierge : une bascule maintenant laisserait le
+  // chargement en cours appliquer des fichiers de l'autre source.
+  if (!editionStore.editionViewReady) return
+  const trace = tracesStore.traces.find(t => t.id === editionStore.selectedTraceId)
+  if (!trace) return
+
+  if (target === 'alternative') {
+    const alternative = trace.alternative
+    if (!alternative?.published_at) {
+      ui.showWarning("Aucun GPX alternatif publié n'est disponible.")
+      return
+    }
+    if (
+      alternative.multiride_status != null &&
+      alternative.multiride_status !== 'none' &&
+      alternative.multiride_complete !== true
+    ) {
+      router.replace({
+        name: 'multiride',
+        query: { traceId: trace.id, variant: 'alternative' },
+      })
+      return
+    }
+  } else {
+    if (trace.audit_status !== 'clean') {
+      router.replace({ name: 'audit', query: { traceId: trace.id } })
+      return
+    }
+    if (
+      trace.multiride_status != null &&
+      trace.multiride_status !== 'none' &&
+      trace.multiride_complete !== true
+    ) {
+      router.replace({ name: 'multiride', query: { traceId: trace.id } })
+      return
+    }
+  }
+
+  editionStore.pause()
+  editionStore.selectTrace(trace.id, target)
+}
 
 onMounted(async () => {
   // Garde-fou : pas de trace sélectionnée → retour à l'accueil.
@@ -181,9 +251,16 @@ function onEditionKeydown(event: KeyboardEvent) {
     case 'NumpadEnter':
       // En mode validation : Entrée = clic carte — le segment courant est
       // déverrouillé dans tous les cas (mémorisé + déverrouillé s'il était
-      // verrouillé). Sans effet hors validation.
+      // verrouillé). Sur un segment hérité, une confirmation est demandée.
       if (!editionStore.validationMode) break
       event.preventDefault()
+      {
+        const from = editionStore.currentSegmentFromDistance
+        if (from !== null && editionStore.isSegmentInherited(from)) {
+          requestInheritedUnlock(from)
+          break
+        }
+      }
       editionStore.markValidationClick()
       break
     case 'ArrowRight':
@@ -209,7 +286,10 @@ onUnmounted(() => {
 <template>
   <v-app :theme="appStore.theme" class="h-screen w-screen">
     <v-layout>
-      <EditionToolbar @open-settings="appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen" />
+      <EditionToolbar
+        @open-settings="appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen"
+        @switch-variant="switchVariant"
+      />
 
       <!--
         v-main en colonne flex : la zone carte occupe toute la place
@@ -223,7 +303,7 @@ onUnmounted(() => {
                masquée tant que `editionViewReady` est false ; un spinner centré
                est affiché à la place. Les overlays et le bandeau de lecture ne
                sont montés qu'à la révélation. -->
-          <EditionMap />
+          <EditionMap @request-inherited-unlock="requestInheritedUnlock" />
           <div v-if="!editionStore.editionViewReady" class="edition-loading">
             <div class="edition-loading-inner">
               <v-progress-circular :size="70" :width="7" color="primary" indeterminate />
@@ -237,13 +317,23 @@ onUnmounted(() => {
             <CameraEditor />
           </template>
         </div>
-        <PlaybackControls v-if="editionStore.editionViewReady" />
+        <PlaybackControls
+          v-if="editionStore.editionViewReady"
+          @request-inherited-unlock="requestInheritedUnlock"
+        />
       </v-main>
 
       <!-- Panneau Paramètres (comme sur l'Accueil) : catégories de la vue active
            uniquement — pas de sections système (prop `show-system`). -->
       <SettingsDrawer :show-system="false" />
     </v-layout>
+
+    <InheritedUnlockDialog
+      :model-value="pendingInheritedUnlock !== null"
+      :distance-m="pendingInheritedUnlock"
+      @confirm="confirmInheritedUnlock"
+      @cancel="pendingInheritedUnlock = null"
+    />
   </v-app>
 </template>
 

@@ -107,6 +107,50 @@ publication, d'où `needsPublish` sans dépendre de l'horloge), `points`
 - La **validation globale** d'une analyse n'est jamais recopiée : elle reste
   propre à chaque source.
 
+## 4ter. Héritage des keyframes
+
+Les keyframes de l'alternative sont une génération **indépendante** : même sur
+une portion de géométrie strictement identique, l'algorithme frustum (global)
+peut placer ses points ailleurs. L'alternative hérite donc des keyframes de la
+principale sur les **parties communes**, hors **zone de raccord**.
+
+- **Appariement** : chaque segment entre deux keyframes principales est
+  échantillonné (25 m) et projeté en coordonnées sur le GPX alternatif
+  (tolérance 1 m). La projection suit la **progression locale** attendue, ce qui
+  évite de choisir une occurrence antérieure dans un amas de points quasi
+  dupliqués (arrêt, gigue GPS). Un segment qui n'est commun qu'en partie — le
+  dernier avant une divergence — conserve son **préfixe commun** : les keyframes
+  situés avant la séparation restent héritables. Les plages communes contiguës
+  sont fusionnées.
+- **Zone de raccord** : `Edition.Alternative.raccordM` (défaut 1 000 m, bornes
+  200–5 000) est retirée à chaque extrémité **intérieure** d'une plage
+  (séparation, jonction). Dans cette zone, les keyframes propres à
+  l'alternative sont conservés, non verrouillés : la caméra de la principale y
+  a été pensée pour une autre suite (cap et espacement).
+- **Copie** : hors zone, les keyframes principaux sont recopiés aux distances
+  cumulées de l'alternative (le suffixe est décalé par le bloc édité), caméra
+  comprise (y compris les retouches manuelles) ; `traceur` prend la position et
+  l'altitude alternatives ; `marks` restent locales. Le verrou n'est recopié
+  que si le segment sortant est entièrement retenu — le keyframe terminal d'une
+  plage est donc copié mais non verrouillé.
+- **Autorité de la principale** : sur une partie commune, la principale fait
+  foi. Un verrou posé localement sur un keyframe propre de l'alternative est
+  remplacé par le keyframe et le verrou de la principale. Seul un keyframe
+  **détaché** (`localOverride`) survit.
+- **Provenance** : `inherited` + `inheritedFromDistance` sur un keyframe copié.
+  Les keyframes propres remplacés sont conservés dans `displacedKeyframes` :
+  changer `raccordM` les restaure hors des plages.
+- **Détachement** : un segment hérité n'est pas déverrouillable directement.
+  Double-clic (timeline), Entrée ou clic carte en mode validation ouvrent une
+  confirmation ; après accord, le keyframe devient propre (`localOverride`),
+  déverrouillé et éditable, et la synchronisation suivante ne le réécrit plus.
+- **Déclenchement** : `alternative_sync_keyframes` à l'ouverture de l'édition
+  caméra de l'alternative, au changement de ratio ViewPort et après une
+  régénération (grille de relief, algorithme, gap). Les deux ratios sont
+  indépendants.
+- Les verrous hérités **comptent comme validés** dans l'avancement (icône
+  Circuit, bouton ViewPort, seuil Audit).
+
 ## 5. Sélecteur de source dans les vues d'analyse
 
 Altimétrie, Multiride et la fenêtre Communes proposent les onglets/toggle
@@ -146,8 +190,13 @@ points, la géométrie, l'analyse et les statuts de la variante.
 - Trace alternative publiée :
   - l'icône d'accès Audit devient `mdi-source-branch` (mêmes couleurs,
     navigation et verrou) ;
-  - le bouton Éditer ouvre un menu **« Éditer la trace principale » /
-    « Éditer la trace alternative »** ;
+  - le bouton Éditer n'ouvre plus de choix : il ouvre la source dont l'édition
+    caméra reste à faire — la principale tant qu'elle n'est pas complète
+    (100 % des segments verrouillés pour le viewport paramétré), sinon
+    l'alternative publiée tant qu'elle reste incomplète, la principale quand
+    les deux sont complètes. Les barrières Audit / Multiride de la source
+    visée s'appliquent comme avant (redirection vers `/audit?traceId=…` ou
+    `/multiride?traceId=…&variant=alternative`) ;
   - le volet Info ajoute une ligne **« Trace alternative »** (distance, D+
     lissé, « D+ — » si l'altimétrie manque).
 - L'alternative a ses propres `alternative/keyframes_{169,43}.json`. L'édition
@@ -156,7 +205,15 @@ points, la géométrie, l'analyse et les statuts de la variante.
   - applique la barrière Multiride de l'alternative
     (`/multiride?traceId=…&variant=alternative`) ;
   - n'applique aucune barrière d'audit ni d'altimétrie ;
-  - titre suffixé « · alternative ».
+  - affiche la source dans la toolbar par les libellés **Trace principale**
+    (vert quand active) et **Trace alternative** (violet quand active) de part
+    et d'autre d'un switch ; sans alternative, seul le libellé vert
+    « Trace principale » apparaît.
+- La toolbar de l'édition caméra porte un **switch Alternative** quand un GPX
+  alternatif est publié : la bascule recharge la géométrie et les keyframes de
+  l'autre source sans quitter la vue (écran vierge puis révélation, comme à
+  l'ouverture). Les barrières de la source visée s'appliquent : une barrière
+  ouverte redirige vers `/audit` ou `/multiride`.
 - Une publication invalide les keyframes alternatifs (géométrie changée) ; le
   lissage des tunnels alternatifs les conserve (coordonnées inchangées).
 
@@ -170,7 +227,9 @@ points, la géométrie, l'analyse et les statuts de la variante.
 - Propagation de la validation globale des analyses : elle reste propre à
   chaque source.
 - Le progress de l'édition alternative n'est pas reporté sur la couleur du
-  bouton Éditer de Circuit (celle-ci reste celle de la principale).
+  bouton Éditer de Circuit (celle-ci reste celle de la principale). Il décide
+  en revanche de la source ouverte au clic et maintient le bouton visible tant
+  qu'une édition reste à faire.
 
 ## 8. Vérifications
 

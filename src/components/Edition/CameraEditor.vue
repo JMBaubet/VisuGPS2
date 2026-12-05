@@ -7,13 +7,20 @@
 
       <!-- Bloc droit : switch Cible (à gauche) + sliders Pitch/Zoom (à droite) -->
       <div class="right-stack">
-        <!-- Badge verrou : le keyframe borde un segment verrouillé (non modifiable) -->
+        <!-- Badge verrou : le keyframe borde un segment verrouillé (non modifiable).
+             Icône de branche quand le segment est hérité de la trace principale. -->
         <div
           v-if="isCurrentKeyframeLocked"
           class="lock-badge"
-          title="Keyframe verrouillé (segment validé) — non modifiable"
+          :title="
+            isCurrentKeyframeInherited
+              ? 'Validé sur la trace principale — hérité (détachement par confirmation)'
+              : 'Keyframe verrouillé (segment validé) — non modifiable'
+          "
         >
-          <v-icon size="small">mdi-lock</v-icon>
+          <v-icon size="small">
+            {{ isCurrentKeyframeInherited ? 'mdi-source-branch' : 'mdi-lock' }}
+          </v-icon>
         </div>
 
         <!-- Switch mode visée (hors du bloc sliders pour ne pas être étiré) -->
@@ -233,6 +240,11 @@ const isCurrentKeyframeLocked = computed(() => {
   const kf = currentKeyframe.value
   return kf ? editionStore.isKeyframeLocked(kf.distance_from_start_m) : false
 })
+
+/** `true` si le keyframe courant est hérité de la trace principale. */
+const isCurrentKeyframeInherited = computed(
+  () => currentKeyframe.value?.inherited === true,
+)
 
 /** `true` si le segment courant (hors RdV) est verrouillé : ajout bloqué. */
 const isCurrentSegmentLocked = computed(() => {

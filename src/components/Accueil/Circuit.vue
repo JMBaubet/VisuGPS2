@@ -39,38 +39,12 @@
           audit restant), même sans survol ; masquée uniquement si verte et
           non survolée ; visible au survol quelle que soit la couleur.
         -->
-        <!-- Avec une trace alternative publiée, Éditer ouvre un menu : la
-             source éditée est choisie explicitement. La couleur du bouton
-             reste celle de la progression de la trace principale. -->
-        <v-menu v-if="hasAlternative && !needsAudit" location="bottom end">
-          <template #activator="{ props: menuProps }">
-            <v-btn
-              v-bind="menuProps"
-              class="action-btn"
-              :class="{ 'action-btn--hidden': !(isEditionIncomplete || isHovering) }"
-              icon="mdi-pencil"
-              :color="editColor"
-              variant="text"
-              density="comfortable"
-              size="small"
-              :title="pencilTitle"
-            />
-          </template>
-          <v-list density="compact">
-            <v-list-item
-              prepend-icon="mdi-map-marker-path"
-              title="Éditer la trace principale"
-              @click="editerCircuit"
-            />
-            <v-list-item
-              prepend-icon="mdi-source-branch"
-              title="Éditer la trace alternative"
-              @click="editerAlternative"
-            />
-          </v-list>
-        </v-menu>
+        <!-- Avec une trace alternative publiée, la source ne se choisit plus
+             ici : Éditer ouvre celle dont l'édition caméra reste à faire
+             (principale d'abord, alternative ensuite) et la bascule s'opère
+             depuis la toolbar de l'édition. La couleur du bouton reste celle
+             de la progression de la trace principale. -->
         <v-btn
-          v-else
           class="action-btn"
           :class="{ 'action-btn--hidden': !(isEditionIncomplete || isHovering) }"
           :icon="needsAudit ? 'mdi-map-marker-path' : 'mdi-pencil'"
@@ -834,12 +808,40 @@ const isAltimetriePending = computed(
  */
 const lockRatio = ref(0)
 
+/**
+ * Ratio de verrouillage des keyframes **alternatifs** (même viewport
+ * paramétré), ou `null` tant qu'il n'a pas été lu. Il ne colore pas l'icône
+ * Éditer (la couleur reste celle de la principale) : il choisit la source
+ * ouverte au clic et maintient le bouton visible quand l'alternative reste à
+ * éditer.
+ */
+const alternativeLockRatio = ref<number | null>(null)
+
 /** Ratio viewport paramétré (`Edition.Camera.viewportDefaut`) utilisé pour l'édition. */
 const viewportAspect = ref<ViewportAspect>('16:9')
 
+/** Lit les keyframes alternatifs du viewport paramétré (sans effet sans GPX publié). */
+async function loadAlternativeLockRatio(): Promise<void> {
+  if (!hasAlternative.value) return
+  try {
+    alternativeLockRatio.value = await loadEditionRatio(
+      props.trace.id,
+      [viewportAspect.value],
+      'alternative',
+    )
+  } catch (e) {
+    console.warn(
+      `[Circuit] État d'édition alternative indisponible pour ${props.trace.id} :`,
+      e,
+    )
+    alternativeLockRatio.value = 0
+  }
+}
+
 /**
  * Charge le fichier keyframes du viewport paramétré et calcule le ratio de
- * verrouillage des segments (segments verrouillés / segments totaux).
+ * verrouillage des segments (segments verrouillés / segments totaux), pour la
+ * principale puis pour l'alternative publiée.
  */
 onMounted(async () => {
   try {
@@ -850,6 +852,7 @@ onMounted(async () => {
     console.warn(`[Circuit] État d'édition indisponible pour ${props.trace.id} :`, e)
     lockRatio.value = 0
   }
+  await loadAlternativeLockRatio()
 })
 
 /**
@@ -886,12 +889,23 @@ const needsAudit = computed(() => props.trace.audit_status !== 'clean')
  * l'icône mdi-repeat de la seconde rangée qui en porte le signal.
  */
 const isEditionIncomplete = computed(
-  () => lockRatio.value < 1 || needsAudit.value,
+  () =>
+    lockRatio.value < 1 ||
+    needsAudit.value ||
+    (hasAlternative.value &&
+      alternativeLockRatio.value !== null &&
+      alternativeLockRatio.value < 1),
 )
 
-/** Tooltip de l'icône Éditer (barrière d'audit, ou avancement du verrouillage). */
+/** Tooltip de l'icône Éditer (barrière d'audit, source ouverte, avancement). */
 const pencilTitle = computed(() => {
   if (needsAudit.value) return 'Auditer la trace (anomalies détectées)'
+  const altIncomplete =
+    hasAlternative.value && (alternativeLockRatio.value ?? 1) < 1
+  if (lockRatio.value >= 1 && altIncomplete) {
+    const pct = Math.round((alternativeLockRatio.value ?? 0) * 100)
+    return `Éditer la trace alternative — édition incomplète (${pct} % des segments verrouillés)`
+  }
   const pct = Math.round(lockRatio.value * 100)
   const vp = viewportAspect.value
   return lockRatio.value >= 1
@@ -1488,23 +1502,44 @@ function copierViaExecCommand(value: string): void {
 }
 
 /**
- * Sélectionne la trace puis navigue vers la vue adaptée :
- * - trace non « clean » → vue d'audit (`/audit?traceId=…`) : la trace contient
- *   des anomalies (aller-retours, boucles giratoires) et n'est **pas candidate**
- *   à l'édition caméra tant qu'elles ne sont pas traitées et validées ;
- * - trace dont les passages multiples ne sont pas validés → vue des passages
- *   multiples (`/multiride?traceId=…`), qui lève la seconde barrière ;
- * - sinon → édition caméra (`/edition-camera`).
+ * Ouvre l'édition caméra à partir du bouton Éditer.
  *
- * Les deux barrières s'enchaînent : l'audit d'abord, les passages multiples
- * ensuite. La trace est désignée par la **query** de la route : plus de store
- * intermédiaire (Livrable 5 §7.1).
+ * La source ne se choisit plus ici : la **principale d'abord**, tant que son
+ * édition caméra n'est pas complète (tous les segments verrouillés pour le
+ * viewport paramétré) — ses barrières d'audit et de passages multiples
+ * s'appliquent comme avant. Une fois la principale complète, le clic poursuit
+ * sur l'**alternative** publiée si son édition reste à faire ; si les deux
+ * sont complètes, la principale est ouverte. La bascule entre les deux sources
+ * se fait ensuite depuis la toolbar de l'édition caméra.
  */
-function editerCircuit() {
+async function editerCircuit() {
   if (needsAudit.value) {
     router.push({ name: 'audit', query: { traceId: props.trace.id } })
     return
   }
+
+  if (lockRatio.value < 1) {
+    openMainEdition()
+    return
+  }
+
+  if (hasAlternative.value) {
+    if (alternativeLockRatio.value === null) await loadAlternativeLockRatio()
+    if ((alternativeLockRatio.value ?? 1) < 1) {
+      openAlternativeEdition()
+      return
+    }
+  }
+
+  openMainEdition()
+}
+
+/**
+ * Ouvre l'édition caméra de la **trace principale** : la barrière des passages
+ * multiples redirige vers `/multiride?traceId=…` tant que des segments restent
+ * sans verdict (l'audit a déjà été levé par l'appelant).
+ */
+function openMainEdition() {
   if (mainMultiridePending.value) {
     router.push({ name: 'multiride', query: { traceId: props.trace.id } })
     return
@@ -1520,7 +1555,7 @@ function editerCircuit() {
  * redirige vers la vue des passages multiples, source alternative. Aucune
  * barrière d'audit ni d'altimétrie (l'alternative dérive d'une trace propre).
  */
-function editerAlternative() {
+function openAlternativeEdition() {
   const alternative = props.trace.alternative
   if (!alternative?.published_at) return
   if (

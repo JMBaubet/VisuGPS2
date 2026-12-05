@@ -2,7 +2,7 @@
   <div
     v-if="editionStore.hasKeyframes"
     class="distance-hud"
-    :class="{ 'mode-validation': editionStore.validationMode }"
+    :style="validationStyle"
   >
     <span class="distance-current">{{ currentKm }}</span>
     <span class="distance-sep">/</span>
@@ -17,7 +17,8 @@
  *
  * Overlay en haut au centre, fond semi-transparent sombre (~80 %). La distance
  * parcourue est en orange (#FF9800), la distance totale en blanc atténué.
- * En **mode validation**, le fond passe en **bleu**.
+ * En **mode validation**, le fond prend la couleur de la source éditée : vert
+ * pour la trace principale, violet pour l'alternative.
  *
  * Masqué tant qu'aucun jeu de keyframes n'est chargé.
  */
@@ -28,6 +29,18 @@ const editionStore = useEditionStore()
 
 const currentKm = computed(() => editionStore.currentDistanceKm.toFixed(2))
 const totalKm = computed(() => editionStore.totalDistanceKm.toFixed(2))
+
+/** Fond du mode validation, à la couleur de la source éditée. */
+const validationStyle = computed(() =>
+  editionStore.validationMode
+    ? {
+        background:
+          editionStore.selectedVariant === 'alternative'
+            ? 'rgba(186, 104, 200, 0.85)'
+            : 'rgba(76, 175, 80, 0.85)',
+      }
+    : {},
+)
 </script>
 
 <style scoped>
@@ -49,10 +62,7 @@ const totalKm = computed(() => editionStore.totalDistanceKm.toFixed(2))
   white-space: nowrap;
 }
 
-/* Mode validation : fond bleu. */
-.distance-hud.mode-validation {
-  background: rgba(33, 150, 243, 0.85);
-}
+/* Mode validation : fond coloré par la source éditée (style inline). */
 
 
 .distance-current {

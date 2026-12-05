@@ -6,12 +6,8 @@
       de la zone de rendu, sans avoir à gérer quatre bandeaux.
       pointer-events: none pour ne pas bloquer la carte en dessous.
     -->
-    <div
-      class="viewport-rect"
-      :class="{ 'mode-validation': editionStore.validationMode }"
-      :style="rectStyle"
-    >
-      <span class="viewport-label">{{ viewportLabel }}</span>
+    <div class="viewport-rect" :style="rectStyle">
+      <span class="viewport-label" :style="labelStyle">{{ viewportLabel }}</span>
     </div>
   </div>
 </template>
@@ -24,7 +20,8 @@
  *   - rectangle au ratio sélectionné (`editionStore.viewportAspect`), le plus
  *     grand possible, centré
  *   - calque semi-transparent noir (~70 %) à l'extérieur du rectangle
- *   - trait blanc fin (2 px) sur les bords
+ *   - trait blanc fin (2 px) sur les bords, vert ou violet en mode validation
+ *     selon la source éditée (principale / alternative)
  *
  * Purement informatif : ce composant ne modifie pas le rendu MapBox. Il
  * s'affiche par-dessus la carte (z-index supérieur) et laisse passer les
@@ -61,9 +58,25 @@ const viewportLabel = computed(() => {
 })
 
 /**
+ * Couleur du repère de validation : vert pour la trace principale, violet pour
+ * la trace alternative — la même charte que le libellé de source de la toolbar.
+ */
+const validationColor = computed(() =>
+  editionStore.selectedVariant === 'alternative' ? '#BA68C8' : '#4CAF50',
+)
+
+/** Libellé assorti à la bordure en mode validation, blanc sinon. */
+const labelStyle = computed(() =>
+  editionStore.validationMode ? { color: validationColor.value } : {},
+)
+
+/**
  * Dimensions du rectangle (ratio sélectionné) le plus grand tenant dans le
  * conteneur. Si le conteneur est plus « large » que le ratio, on est limité par
  * la hauteur ; sinon par la largeur.
+ *
+ * En **mode validation**, la bordure prend la couleur de la source éditée :
+ * vert pour la trace principale, violet pour l'alternative.
  */
 const rectStyle = computed(() => {
   const w = containerWidth.value
@@ -85,10 +98,12 @@ const rectStyle = computed(() => {
     rectH = rectW / ratio
   }
 
-  return {
+  const style: Record<string, string> = {
     width: `${rectW}px`,
     height: `${rectH}px`,
   }
+  if (editionStore.validationMode) style.borderColor = validationColor.value
+  return style
 })
 
 function measure() {
@@ -148,13 +163,8 @@ onUnmounted(() => {
   box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.7);
 }
 
-/* Mode validation : cadre bleu (et libellé assorti). */
-.viewport-rect.mode-validation {
-  border-color: #2196F3;
-}
-.viewport-rect.mode-validation .viewport-label {
-  color: #2196F3;
-}
+/* Mode validation : bordure et libellé colorés par la source éditée
+   (vert principale / violet alternative) — posés en style inline. */
 
 /* Étiquette discrète en haut à gauche du rectangle. */
 .viewport-label {

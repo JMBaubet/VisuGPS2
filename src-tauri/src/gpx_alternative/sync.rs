@@ -101,10 +101,40 @@ fn nearest_km(
     target: (f64, f64),
     preferred_km: Option<f64>,
 ) -> Option<(f64, f64)> {
+    nearest_km_bounded(points, distances, target, preferred_km, None)
+}
+
+/// Projette une coordonnée en n'acceptant que les kilomètres **au moins
+/// égaux** à `min_km`.
+///
+/// Utilisée par l'héritage des keyframes : une portion commune de la trace
+/// progresse toujours le long de l'axe, même quand la trace repasse au même
+/// endroit (aller-retour). La borne écarte les copies antérieures et garde la
+/// projection monotone.
+pub(crate) fn nearest_km_after(
+    points: &[(f64, f64)],
+    distances: &[f64],
+    target: (f64, f64),
+    preferred_km: Option<f64>,
+    min_km: f64,
+) -> Option<(f64, f64)> {
+    nearest_km_bounded(points, distances, target, preferred_km, Some(min_km))
+}
+
+fn nearest_km_bounded(
+    points: &[(f64, f64)],
+    distances: &[f64],
+    target: (f64, f64),
+    preferred_km: Option<f64>,
+    min_km: Option<f64>,
+) -> Option<(f64, f64)> {
     if points.is_empty() || distances.len() != points.len() {
         return None;
     }
     if points.len() == 1 {
+        if min_km.is_some_and(|min| distances[0] / 1000.0 + 1e-9 < min) {
+            return None;
+        }
         return Some((
             distances[0] / 1000.0,
             crate::import_gpx::haversine(target.0, target.1, points[0].0, points[0].1),
@@ -115,6 +145,7 @@ fn nearest_km(
     let meters_per_deg_lon = 111_320.0 * target.0.to_radians().cos().abs().max(0.01);
     let mut best: Option<(f64, f64)> = None;
     let mut candidates: Vec<(f64, f64)> = Vec::new();
+    let accepted = |km: f64| min_km.is_none_or(|min| km + 1e-9 >= min);
 
     for index in 0..points.len() - 1 {
         let (lat0, lon0) = points[index];
@@ -135,10 +166,10 @@ fn nearest_km(
         let py = ay + dy * t;
         let distance = (px * px + py * py).sqrt();
         let km = (distances[index] + t * (distances[index + 1] - distances[index])) / 1000.0;
-        if best.is_none_or(|(_, current)| distance < current) {
+        if accepted(km) && best.is_none_or(|(_, current)| distance < current) {
             best = Some((km, distance));
         }
-        if distance <= PROJECTION_TOLERANCE_M {
+        if accepted(km) && distance <= PROJECTION_TOLERANCE_M {
             candidates.push((distance, km));
         }
     }

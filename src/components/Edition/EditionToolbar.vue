@@ -4,6 +4,36 @@
       {{ traceName }}
     </v-app-bar-title>
 
+    <!--
+      Source éditée : le libellé actif est vert (trace principale) ou violet
+      (trace alternative). Le switch central n'existe qu'avec un GPX alternatif
+      publié ; sans alternative, seul « Trace principale » est affiché.
+    -->
+    <div class="d-flex align-center ml-4">
+      <span
+        class="source-label"
+        :class="{ 'source-label--main': !isAlternative }"
+      >
+        Trace principale
+      </span>
+      <v-switch
+        v-if="hasAlternative"
+        v-model="alternativeEnabled"
+        class="mx-2"
+        color="purple-lighten-2"
+        density="compact"
+        hide-details
+        :disabled="!editionStore.editionViewReady"
+      />
+      <span
+        v-if="hasAlternative"
+        class="source-label"
+        :class="{ 'source-label--alternative': isAlternative }"
+      >
+        Trace alternative
+      </span>
+    </div>
+
     <v-spacer />
 
     <!--
@@ -57,7 +87,13 @@
  * Barre d'outils supérieure de la vue d'édition caméra.
  *
  * Semi-transparente par-dessus la carte, elle expose :
- *   - le titre de la trace éditée
+ *   - le titre de la trace éditée et les **libellés de source** de part et
+ *     d'autre du switch : « Trace principale » (vert quand elle est active) et
+ *     « Trace alternative » (violet quand elle est active) ;
+ *   - un **switch** central quand un GPX alternatif est publié : bascule
+ *     la source éditée sans quitter la vue (la vue se recharge sur l'autre
+ *     trace, avec sa géométrie et ses keyframes) ; sans alternative, seul le
+ *     libellé « Trace principale » est affiché ;
  *   - le bouton **ViewPort** : **flip-flop** entre 16:9 et 4:3 — icône
  *     `mdi-monitor` (16:9) / `mdi-monitor-small` (4:3), chaque ratio exploite
  *     son propre fichier keyframes et son cadre ; **couleur** = avancement du
@@ -75,22 +111,37 @@ import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
 import { useEditionStore } from '../../stores/edition'
 import { useTracesStore } from '../../stores/traces'
+import type { TraceVariant } from '../../stores/traces'
 
 /** Ouvre le panneau Paramètres de la vue (reçu par EditionCamera). */
-const emit = defineEmits<{ (e: 'open-settings'): void }>()
+const emit = defineEmits<{
+  (e: 'open-settings'): void
+  (e: 'switch-variant', target: TraceVariant): void
+}>()
 
 const appStore = useAppStore()
 const editionStore = useEditionStore()
 const tracesStore = useTracesStore()
 
-/** Nom de la trace éditée, lu depuis le store des traces. */
-const traceName = computed(() => {
-  const id = editionStore.selectedTraceId
-  const base =
-    tracesStore.traces.find(t => t.id === id)?.name ?? 'Édition caméra'
-  return editionStore.selectedVariant === 'alternative'
-    ? `${base} · alternative`
-    : base
+/** Trace éditée, lue depuis le store des traces. */
+const editedTrace = computed(() =>
+  tracesStore.traces.find(t => t.id === editionStore.selectedTraceId),
+)
+
+/** Nom de la trace éditée. */
+const traceName = computed(() => editedTrace.value?.name ?? 'Édition caméra')
+
+/** `true` quand un GPX alternatif publié existe : le switch est proposé. */
+const hasAlternative = computed(() => !!editedTrace.value?.alternative?.published_at)
+
+/** `true` quand c'est l'alternative qui est éditée. */
+const isAlternative = computed(() => editionStore.selectedVariant === 'alternative')
+
+/** Bascule de source (v-switch) : émet le changement, la vue applique le garde. */
+const alternativeEnabled = computed({
+  get: () => isAlternative.value,
+  set: (enabled: boolean) =>
+    emit('switch-variant', enabled ? 'alternative' : 'main'),
 })
 
 // --- Bouton ViewPort : ratio (icône) + avancement du verrouillage (couleur) ---
@@ -152,4 +203,26 @@ function onViewportFlip() {
   backdrop-filter: blur(4px);
 }
 
+/* Libellés de source : neutres au repos, colorés quand leur source est active. */
+.source-label {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  opacity: 0.55;
+  color: rgb(var(--v-theme-on-surface));
+}
+
+/* Trace principale active : vert. */
+.source-label--main {
+  color: #4CAF50;
+  opacity: 1;
+  font-weight: 600;
+}
+
+/* Trace alternative active : violet. */
+.source-label--alternative {
+  color: #BA68C8;
+  opacity: 1;
+  font-weight: 600;
+}
 </style>

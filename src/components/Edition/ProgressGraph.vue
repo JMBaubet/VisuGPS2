@@ -48,6 +48,26 @@
           </g>
 
           <!--
+            Segments **hérités** de la trace principale : même emplacement que
+            le trait rouge, en cyan. Double-clic = détachement confirmé.
+          -->
+          <g class="zone-rdv-inherited">
+            <rect
+              v-for="(s, idx) in inheritedSegmentRects"
+              :key="'inherited-' + idx"
+              :x="s.x"
+              :y="lockBarY"
+              :width="s.width"
+              :height="lockBarHeight"
+              fill="#26C6DA"
+            >
+              <title>
+                Validé sur la trace principale — hérité (double-clic pour détacher)
+              </title>
+            </rect>
+          </g>
+
+          <!--
             Changements de cap : bande colorée **entre deux ticks consécutifs**,
             pour **tous** les segments. Couleur = sens (teal horaire /
             deep-purple anti-horaire) ; **épaisseur** = intensité du taux
@@ -245,6 +265,11 @@ import {
 } from '../../algorithms/headingChanges'
 
 const editionStore = useEditionStore()
+
+/** Demande le détachement confirmé d'un segment hérité (géré par EditionCamera). */
+const emit = defineEmits<{
+  (e: 'request-inherited-unlock', fromDistanceM: number): void
+}>()
 
 // --- Références ---
 
@@ -530,6 +555,23 @@ const unlockedSegmentRects = computed(() => {
     }))
 })
 
+/** Trait cyan des segments hérités **et validés** sur la principale. */
+const inheritedSegmentRects = computed(() =>
+  editionStore.headingChanges
+    .filter(
+      h =>
+        editionStore.isSegmentInherited(h.fromDistanceM) &&
+        editionStore.isSegmentLocked(h.fromDistanceM),
+    )
+    .map(h => ({
+      x: h.fromDistanceM * PX_PER_METER + RDV_WIDTH / 2,
+      width: Math.max(
+        0,
+        (h.toDistanceM - h.fromDistanceM) * PX_PER_METER - RDV_WIDTH,
+      ),
+    })),
+)
+
 /** Largeur (px) du trait bleu des segments signalés (Entrée / clic carte). */
 const MARK_WIDTH = 2
 
@@ -722,6 +764,11 @@ function onTimelineDblClick(event: MouseEvent) {
   const dist = timelineXToDistance(x)
   const seg = findSegmentAt(dist)
   if (!seg) return
+  // Un segment hérité ne se bascule pas directement : confirmation explicite.
+  if (editionStore.isSegmentInherited(seg.fromDistanceM)) {
+    emit('request-inherited-unlock', seg.fromDistanceM)
+    return
+  }
   editionStore.toggleSegmentLock(seg.fromDistanceM)
 }
 

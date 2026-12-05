@@ -821,3 +821,588 @@ fn multiride_segments_that_differ_are_not_shared() {
     assert!(shared::shared_multiride_segment_keys(&alt, &main).is_empty());
 }
 
+
+// ─── Cartographie des portions communes (héritage des keyframes) ─────
+
+use super::keyframes::{self, KeyframeAxis};
+
+/// Ligne droite est-ouest, un point tous les `step_deg`.
+fn straight_line(lat: f64, lon_start: f64, count: usize, step_deg: f64) -> Vec<(f64, f64)> {
+    (0..count)
+        .map(|index| (lat, lon_start + index as f64 * step_deg))
+        .collect()
+}
+
+/// Distances des keyframes principales choisies aux indices donnés.
+fn keyframe_distances_at(axis: &KeyframeAxis, indices: &[usize]) -> Vec<f64> {
+    indices.iter().map(|&index| axis.distances[index]).collect()
+}
+
+#[test]
+fn keyframe_mapping_finds_prefix_and_suffix_with_offset() {
+    let main_coords = straight_line(45.0, 6.0, 21, 0.001);
+    let mut alt_coords = straight_line(45.0, 6.0, 7, 0.001);
+    alt_coords.extend([
+        (45.002, 6.007),
+        (45.002, 6.008),
+        (45.002, 6.009),
+        (45.002, 6.010),
+        (45.002, 6.011),
+    ]);
+    alt_coords.extend(straight_line(45.0, 6.008, 13, 0.001));
+
+    let main = KeyframeAxis::from_coords(main_coords);
+    let alt = KeyframeAxis::from_coords(alt_coords);
+    let distances = keyframe_distances_at(&main, &[0, 3, 6, 9, 12, 15, 18, 20]);
+    let common = keyframes::common_ranges(&main, &alt, &distances);
+
+    assert_eq!(common.len(), 2, "préfixe puis suffixe, séparés par le détour");
+
+    // Préfixe : les six premiers points, communs des deux côtés.
+    let prefix = &common[0];
+    assert!(prefix.main_start_m.abs() < 0.01);
+    assert!((prefix.main_end_m - main.distances[6]).abs() < 0.01);
+    assert!(prefix.alt_start_m.abs() < 0.01);
+    assert!((prefix.alt_end_m - alt.distances[6]).abs() < 0.01);
+
+    // Suffixe : même géométrie, mais kilométrage décalé par le détour.
+    let suffix = &common[1];
+    assert!((suffix.main_start_m - main.distances[9]).abs() < 0.01);
+    assert!((suffix.main_end_m - main.distances[20]).abs() < 0.01);
+    assert!((suffix.alt_start_m - alt.distances[13]).abs() < 0.01);
+    assert!((suffix.alt_end_m - alt.distances[24]).abs() < 0.01);
+    assert!(
+        suffix.alt_start_m > suffix.main_start_m + 300.0,
+        "le détour décale le suffixe de plus de 300 m"
+    );
+}
+
+#[test]
+fn keyframe_retention_removes_only_interior_boundaries() {
+    let common = vec![
+        keyframes::KeyframeRange {
+            main_start_m: 0.0,
+            main_end_m: 500.0,
+            alt_start_m: 0.0,
+            alt_end_m: 500.0,
+        },
+        keyframes::KeyframeRange {
+            main_start_m: 800.0,
+            main_end_m: 1500.0,
+            alt_start_m: 1000.0,
+            alt_end_m: 1700.0,
+        },
+    ];
+
+    let retained = keyframes::retain_ranges(&common, 1700.0, 100.0);
+    assert_eq!(retained.len(), 2);
+
+    // Début de trace : pas de rognage ; fin intérieure : rognage de 100 m.
+    assert!((retained[0].alt_start_m - 0.0).abs() < 0.01);
+    assert!((retained[0].alt_end_m - 400.0).abs() < 0.01);
+
+    // Jonction intérieure : rognage de 100 m ; fin de trace : pas de rognage.
+    assert!((retained[1].alt_start_m - 1100.0).abs() < 0.01);
+    assert!((retained[1].alt_end_m - 1700.0).abs() < 0.01);
+}
+
+#[test]
+fn keyframe_mapping_prefers_forward_copy_on_out_and_back() {
+    let main_coords = straight_line(45.0, 6.0, 11, 0.001);
+    let mut alt_coords = main_coords.clone();
+    alt_coords.extend(main_coords.iter().rev().copied());
+
+    let main = KeyframeAxis::from_coords(main_coords);
+    let alt = KeyframeAxis::from_coords(alt_coords);
+    let distances = keyframe_distances_at(&main, &[0, 5, 10]);
+    let common = keyframes::common_ranges(&main, &alt, &distances);
+
+    assert_eq!(common.len(), 1);
+    assert!(
+        (common[0].alt_end_m - alt.distances[10]).abs() < 1.0,
+        "la projection doit rester sur la copie aller, pas sur le retour"
+    );
+    assert!(common[0].alt_end_m < alt.distances[21] * 0.6);
+}
+
+#[test]
+fn keyframe_mapping_rejects_shifted_geometry() {
+    let main_coords = straight_line(45.0, 6.0, 11, 0.001);
+    let mut alt_coords = main_coords.clone();
+    alt_coords[5].0 += 0.00002; // ~2,2 m au nord
+
+    let main = KeyframeAxis::from_coords(main_coords);
+    let alt = KeyframeAxis::from_coords(alt_coords);
+    let distances = keyframe_distances_at(&main, &[0, 3, 7, 10]);
+    let common = keyframes::common_ranges(&main, &alt, &distances);
+
+    assert_eq!(
+        common.len(),
+        2,
+        "préfixe commun jusqu'au point décalé, puis suffixe"
+    );
+    assert!(
+        common[0].main_end_m > main.distances[3] + 1.0,
+        "le préfixe commun du segment à cheval est conservé jusqu'au point décalé"
+    );
+    assert!(common[0].main_end_m < main.distances[5]);
+    assert!((common[1].main_start_m - main.distances[7]).abs() < 0.01);
+}
+
+/// GPX minimal (sans métadonnées ni timestamps) pour les tests de fichiers.
+fn gpx_xml(points: &[(f64, f64)]) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx version=\"1.1\" creator=\"test\" xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg>",
+    );
+    for (lat, lon) in points {
+        xml.push_str(&format!(
+            "<trkpt lat=\"{lat:.7}\" lon=\"{lon:.7}\"><ele>10.0</ele></trkpt>"
+        ));
+    }
+    xml.push_str("</trkseg></trk></gpx>");
+    xml
+}
+
+#[test]
+fn keyframe_mapping_report_reads_variant_files() {
+    let mode = test_mode_dir("kf_report");
+    seed(&mode, "clean");
+
+    let main_coords = straight_line(45.0, 6.0, 11, 0.001);
+    let mut alt_coords = main_coords.clone();
+    alt_coords[5].0 += 0.00002;
+
+    let main_axis = KeyframeAxis::from_coords(main_coords.clone());
+    let alt_axis = KeyframeAxis::from_coords(alt_coords.clone());
+
+    std::fs::write(mode.join("traces").join("id-1").join("trace.gpx"), gpx_xml(&main_coords))
+        .expect("GPX principal");
+    let alt_gpx = variant_gpx_path(&mode, "id-1", Some("alternative")).expect("chemin GPX alt");
+    std::fs::create_dir_all(alt_gpx.parent().expect("parent")).expect("dossier alt");
+    std::fs::write(&alt_gpx, gpx_xml(&alt_coords)).expect("GPX alternatif");
+
+    let main_distances = keyframe_distances_at(&main_axis, &[0, 3, 7, 10]);
+    let alt_distances = keyframe_distances_at(&alt_axis, &[0, 3, 7, 10]);
+    let main_keyframes = serde_json::json!({
+        "trace_id": "id-1",
+        "total_distance_m": main_axis.distances[10],
+        "total_duration_ms": main_axis.distances[10] * 4.0,
+        "viewport": { "width": 1920, "height": 1080 },
+        "sample_rate_m": 1000,
+        "keyframes": main_distances
+            .iter()
+            .map(|distance| serde_json::json!({ "distance_from_start_m": distance }))
+            .collect::<Vec<_>>(),
+    });
+    let alt_keyframes = serde_json::json!({
+        "trace_id": "id-1",
+        "total_distance_m": alt_axis.distances[10],
+        "total_duration_ms": alt_axis.distances[10] * 4.0,
+        "viewport": { "width": 1920, "height": 1080 },
+        "sample_rate_m": 1000,
+        "keyframes": alt_distances
+            .iter()
+            .map(|distance| serde_json::json!({ "distance_from_start_m": distance }))
+            .collect::<Vec<_>>(),
+    });
+
+    let main_path =
+        variant_keyframes_path(&mode, "id-1", "16:9", None).expect("chemin keyframes principal");
+    let alt_path = variant_keyframes_path(&mode, "id-1", "16:9", Some("alternative"))
+        .expect("chemin keyframes alternatif");
+    std::fs::create_dir_all(alt_path.parent().expect("parent")).expect("dossier alt");
+    std::fs::write(&main_path, serde_json::to_string(&main_keyframes).expect("JSON"))
+        .expect("keyframes principal");
+    std::fs::write(&alt_path, serde_json::to_string(&alt_keyframes).expect("JSON"))
+        .expect("keyframes alternatif");
+
+    let report = keyframes::mapping_report(&mode, "id-1", 100).expect("rapport");
+    assert_eq!(report.raccord_m, 100);
+    assert_eq!(report.aspects.len(), 2);
+
+    let wide = &report.aspects[0];
+    assert_eq!(wide.aspect, "16:9");
+    assert!(wide.available);
+    assert_eq!(wide.main_keyframes, 4);
+    assert_eq!(wide.alt_keyframes, 4);
+    assert_eq!(wide.common_ranges.len(), 2);
+    assert_eq!(wide.retained_ranges.len(), 2);
+
+    let narrow = &report.aspects[1];
+    assert_eq!(narrow.aspect, "4:3");
+    assert!(!narrow.available, "aucun fichier 4:3 écrit");
+}
+
+#[test]
+fn keyframe_mapping_report_tolerates_missing_sources() {
+    let mode = test_mode_dir("kf_missing");
+    let report = keyframes::mapping_report(&mode, "id-1", 100).expect("rapport");
+    assert_eq!(report.raccord_m, 100);
+    assert_eq!(report.aspects.len(), 2);
+    assert!(report.aspects.iter().all(|aspect| !aspect.available));
+    assert!(report.aspects.iter().all(|aspect| aspect.common_ranges.is_empty()));
+}
+
+// ─── Héritage effectif des keyframes ────────────────────────────────
+
+/// Écrit un mode de test avec une principale et une alternative : préfixe
+/// commun, détour, suffixe commun. Retourne les axes et les distances des
+/// keyframes principales.
+fn build_keyframe_sync_scene(mode: &Path) -> (KeyframeAxis, KeyframeAxis) {
+    let main_coords = straight_line(45.0, 6.0, 21, 0.001);
+    let mut alt_coords = straight_line(45.0, 6.0, 7, 0.001);
+    alt_coords.extend([
+        (45.002, 6.007),
+        (45.002, 6.008),
+        (45.002, 6.009),
+        (45.002, 6.010),
+        (45.002, 6.011),
+    ]);
+    alt_coords.extend(straight_line(45.0, 6.008, 13, 0.001));
+
+    let main = KeyframeAxis::from_coords(main_coords.clone());
+    let alt = KeyframeAxis::from_coords(alt_coords.clone());
+
+    // GPX des deux sources.
+    let trace = mode.join("traces").join("id-1");
+    std::fs::create_dir_all(&trace).expect("dossier de trace");
+    std::fs::write(trace.join("trace.gpx"), gpx_xml(&main_coords)).expect("GPX principal");
+    let alt_gpx = variant_gpx_path(mode, "id-1", Some("alternative")).expect("chemin GPX alt");
+    std::fs::create_dir_all(alt_gpx.parent().expect("parent")).expect("dossier alt");
+    std::fs::write(&alt_gpx, gpx_xml(&alt_coords)).expect("GPX alternatif");
+
+    // Keyframes principales : 8 points, verrous sur le préfixe et le suffixe.
+    let indices = [0usize, 3, 6, 9, 12, 15, 18, 20];
+    let locked = [true, true, false, true, true, true, true, false];
+    let main_keyframes = indices
+        .iter()
+        .zip(locked)
+        .map(|(&index, locked)| {
+            let distance = main.distances[index];
+            serde_json::json!({
+                "time_ms": distance * 4.0,
+                "distance_from_start_m": distance,
+                "cam": {
+                    "lng": main.coords[index].1,
+                    "lat": main.coords[index].0,
+                    "zoom": 16.0,
+                    "bearing": 100.0 + index as f64,
+                    "pitch": 60.0,
+                },
+                "traceur": {
+                    "lng": main.coords[index].1,
+                    "lat": main.coords[index].0,
+                    "altitude": 10.0 + index as f64,
+                },
+                "locked": locked,
+                "marks": [distance],
+            })
+        })
+        .collect::<Vec<_>>();
+    let main_root = serde_json::json!({
+        "trace_id": "id-1",
+        "total_distance_m": main.distances[20],
+        "total_duration_ms": main.distances[20] * 4.0,
+        "viewport": { "width": 1920, "height": 1080 },
+        "sample_rate_m": 1000,
+        "keyframes": main_keyframes,
+    });
+
+    // Keyframes alternatives : un point tous les deux sommets, sans verrou.
+    let alt_indices: Vec<usize> = (0..=24).step_by(2).collect();
+    let alt_keyframes = alt_indices
+        .iter()
+        .map(|&index| {
+            let distance = alt.distances[index];
+            serde_json::json!({
+                "time_ms": distance * 4.0,
+                "distance_from_start_m": distance,
+                "cam": {
+                    "lng": alt.coords[index].1,
+                    "lat": alt.coords[index].0,
+                    "zoom": 16.0,
+                    "bearing": 900.0 + index as f64,
+                    "pitch": 60.0,
+                },
+                "traceur": {
+                    "lng": alt.coords[index].1,
+                    "lat": alt.coords[index].0,
+                    "altitude": 10.0 + index as f64,
+                },
+            })
+        })
+        .collect::<Vec<_>>();
+    let alt_root = serde_json::json!({
+        "trace_id": "id-1",
+        "total_distance_m": *alt.distances.last().expect("total alt"),
+        "total_duration_ms": alt.distances.last().expect("total alt") * 4.0,
+        "viewport": { "width": 1920, "height": 1080 },
+        "sample_rate_m": 1000,
+        "keyframes": alt_keyframes,
+    });
+
+    let main_path =
+        variant_keyframes_path(mode, "id-1", "16:9", None).expect("chemin keyframes principal");
+    let alt_path = variant_keyframes_path(mode, "id-1", "16:9", Some("alternative"))
+        .expect("chemin keyframes alternatif");
+    std::fs::create_dir_all(alt_path.parent().expect("parent")).expect("dossier alt");
+    std::fs::write(&main_path, serde_json::to_string_pretty(&main_root).expect("JSON"))
+        .expect("keyframes principal");
+    std::fs::write(&alt_path, serde_json::to_string_pretty(&alt_root).expect("JSON"))
+        .expect("keyframes alternatif");
+
+    (main, alt)
+}
+
+fn alt_keyframes_root(mode: &Path) -> serde_json::Value {
+    let path = variant_keyframes_path(mode, "id-1", "16:9", Some("alternative"))
+        .expect("chemin keyframes alternatif");
+    let content = std::fs::read_to_string(&path).expect("keyframes alternatifs");
+    serde_json::from_str(&content).expect("JSON keyframes alternatifs")
+}
+
+fn write_alt_keyframes_root(mode: &Path, root: &serde_json::Value) {
+    let path = variant_keyframes_path(mode, "id-1", "16:9", Some("alternative"))
+        .expect("chemin keyframes alternatif");
+    std::fs::write(&path, serde_json::to_string_pretty(root).expect("JSON"))
+        .expect("écriture keyframes alternatifs");
+}
+
+fn find_inherited_from(root: &serde_json::Value, main_distance: f64) -> Option<serde_json::Value> {
+    root.get("keyframes")?
+        .as_array()?
+        .iter()
+        .find(|keyframe| {
+            keyframe
+                .get("inheritedFromDistance")
+                .and_then(serde_json::Value::as_f64)
+                .is_some_and(|distance| (distance - main_distance).abs() < 0.01)
+        })
+        .cloned()
+}
+
+fn keyframe_distance(keyframe: &serde_json::Value) -> f64 {
+    keyframe
+        .get("distance_from_start_m")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(f64::NAN)
+}
+
+#[test]
+fn keyframe_sync_inherits_cameras_and_locks_outside_raccord() {
+    let mode = test_mode_dir("kf_sync_inherit");
+    seed(&mode, "clean");
+    let (main, _alt) = build_keyframe_sync_scene(&mode);
+
+    let report = keyframes::sync_keyframes(&mode, "id-1", 100).expect("synchronisation");
+    assert!(report.changed);
+    let wide = &report.aspects[0];
+    assert_eq!(wide.aspect, "16:9");
+    assert!(wide.available);
+    assert!(wide.changed);
+    assert!(wide.inherited_keyframes > 0);
+    assert!(wide.displaced_keyframes > 0);
+    assert!(!report.aspects[1].available, "aucun fichier 4:3");
+
+    let root = alt_keyframes_root(&mode);
+    assert_eq!(
+        root.get("inheritanceRaccordM").and_then(serde_json::Value::as_u64),
+        Some(100)
+    );
+
+    // Premier keyframe : caméra principale, verrou hérité (segment 0→3 retenu).
+    let first = find_inherited_from(&root, main.distances[0]).expect("copie du km 0");
+    assert_eq!(first.get("inherited").and_then(serde_json::Value::as_bool), Some(true));
+    assert_eq!(first.get("locked").and_then(serde_json::Value::as_bool), Some(true));
+    assert!(
+        (first["cam"]["bearing"].as_f64().expect("bearing") - 100.0).abs() < 0.001,
+        "la caméra de la principale est recopiée"
+    );
+    assert!(first.get("marks").is_none(), "les marques restent locales");
+
+    // Keyframe terminal du préfixe : copié mais non verrouillé (zone tampon).
+    let boundary = find_inherited_from(&root, main.distances[3]).expect("copie de frontière");
+    assert_ne!(
+        boundary.get("locked").and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+
+    // Suffixe : même keyframe principal, distance alternative décalée et verrou.
+    let suffix = find_inherited_from(&root, main.distances[12]).expect("copie du suffixe");
+    assert_eq!(suffix.get("locked").and_then(serde_json::Value::as_bool), Some(true));
+    let suffix_distance = keyframe_distance(&suffix);
+    assert!(suffix_distance > main.distances[12] + 100.0);
+    assert!(
+        (suffix["time_ms"].as_f64().expect("time") - suffix_distance * 4.0).abs() < 0.001
+    );
+
+    // Les keyframes propres remplacés sont conservés, sans provenance d'héritage.
+    let displaced = root["displacedKeyframes"]
+        .as_array()
+        .expect("displacedKeyframes");
+    assert!(!displaced.is_empty());
+    assert!(displaced.iter().all(|keyframe| keyframe.get("inherited").is_none()));
+
+    // Idempotence stricte : aucun réécriture à paramètres constants.
+    let before = std::fs::read_to_string(
+        variant_keyframes_path(&mode, "id-1", "16:9", Some("alternative"))
+            .expect("chemin"),
+    )
+    .expect("lecture");
+    let second = keyframes::sync_keyframes(&mode, "id-1", 100).expect("seconde synchronisation");
+    assert!(!second.changed);
+    let after = std::fs::read_to_string(
+        variant_keyframes_path(&mode, "id-1", "16:9", Some("alternative"))
+            .expect("chemin"),
+    )
+    .expect("lecture");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn keyframe_sync_preserves_a_local_override() {
+    let mode = test_mode_dir("kf_sync_override");
+    seed(&mode, "clean");
+    let (main, _alt) = build_keyframe_sync_scene(&mode);
+    keyframes::sync_keyframes(&mode, "id-1", 100).expect("première synchronisation");
+
+    let mut root = alt_keyframes_root(&mode);
+    let target = find_inherited_from(&root, main.distances[12]).expect("copie du suffixe");
+    let target_distance = keyframe_distance(&target);
+    for keyframe in root["keyframes"].as_array_mut().expect("keyframes") {
+        if (keyframe_distance(keyframe) - target_distance).abs() < 0.01 {
+            let object = keyframe.as_object_mut().expect("objet");
+            object.remove("inherited");
+            object.remove("inheritedFromDistance");
+            object.remove("locked");
+            object.insert("localOverride".to_string(), serde_json::json!(true));
+        }
+    }
+    write_alt_keyframes_root(&mode, &root);
+
+    keyframes::sync_keyframes(&mode, "id-1", 100).expect("seconde synchronisation");
+    let root = alt_keyframes_root(&mode);
+
+    let at_target: Vec<&serde_json::Value> = root["keyframes"]
+        .as_array()
+        .expect("keyframes")
+        .iter()
+        .filter(|keyframe| (keyframe_distance(keyframe) - target_distance).abs() < 0.5)
+        .collect();
+    assert_eq!(at_target.len(), 1, "aucun doublon au même endroit");
+    assert_eq!(
+        at_target[0]
+            .get("localOverride")
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    assert!(at_target[0].get("inherited").is_none());
+    assert!(
+        find_inherited_from(&root, main.distances[12]).is_none(),
+        "le keyframe détaché n'est pas réhérité"
+    );
+}
+
+#[test]
+fn keyframe_sync_restores_displaced_when_raccord_grows() {
+    let mode = test_mode_dir("kf_sync_raccord");
+    seed(&mode, "clean");
+    build_keyframe_sync_scene(&mode);
+
+    keyframes::sync_keyframes(&mode, "id-1", 100).expect("raccord 100");
+    let root_100 = alt_keyframes_root(&mode);
+    let displaced_100 = root_100["displacedKeyframes"]
+        .as_array()
+        .expect("displaced 100")
+        .clone();
+    assert!(!displaced_100.is_empty());
+
+    let report = keyframes::sync_keyframes(&mode, "id-1", 500).expect("raccord 500");
+    assert!(report.changed, "changer le raccord réécrit le fichier");
+    let root_500 = alt_keyframes_root(&mode);
+    assert_eq!(
+        root_500
+            .get("inheritanceRaccordM")
+            .and_then(serde_json::Value::as_u64),
+        Some(500)
+    );
+    let displaced_500 = root_500["displacedKeyframes"]
+        .as_array()
+        .expect("displaced 500");
+    assert!(
+        displaced_500.len() < displaced_100.len(),
+        "un tampon plus large restaure des keyframes propres"
+    );
+
+    // Une distance remise dans les keyframes actifs est bien un keyframe propre.
+    let restored_distance = keyframe_distance(&displaced_100[0]);
+    let restored = root_500["keyframes"]
+        .as_array()
+        .expect("keyframes")
+        .iter()
+        .find(|keyframe| (keyframe_distance(keyframe) - restored_distance).abs() < 0.5)
+        .expect("keyframe restauré");
+    assert!(restored.get("inherited").is_none());
+}
+
+#[test]
+fn keyframe_sync_tolerates_missing_sources() {
+    let mode = test_mode_dir("kf_sync_missing");
+    let report = keyframes::sync_keyframes(&mode, "id-1", 100).expect("synchronisation");
+    assert!(!report.changed);
+    assert!(report.aspects.iter().all(|aspect| !aspect.available));
+    assert!(report.aspects.iter().all(|aspect| !aspect.changed));
+}
+
+#[test]
+fn keyframe_sync_supersedes_a_locked_own_keyframe_on_common_part() {
+    let mode = test_mode_dir("kf_sync_locked_own");
+    seed(&mode, "clean");
+    let (main, _alt) = build_keyframe_sync_scene(&mode);
+
+    // Un keyframe propre verrouillé sur une partie commune : la principale fait
+    // foi, il est mis de côté et remplacé par les keyframes de la principale.
+    let mut root = alt_keyframes_root(&mode);
+    let mut superseded_distance = 0.0;
+    for keyframe in root["keyframes"].as_array_mut().expect("keyframes") {
+        let distance = keyframe_distance(keyframe);
+        if (100.0..250.0).contains(&distance) {
+            superseded_distance = distance;
+            let object = keyframe.as_object_mut().expect("objet");
+            object.insert("locked".to_string(), serde_json::json!(true));
+            object.insert("marks".to_string(), serde_json::json!([distance]));
+        }
+    }
+    assert!(superseded_distance > 0.0, "keyframe propre de test trouvé");
+    write_alt_keyframes_root(&mode, &root);
+
+    keyframes::sync_keyframes(&mode, "id-1", 100).expect("synchronisation");
+    let root = alt_keyframes_root(&mode);
+
+    let at_target: Vec<&serde_json::Value> = root["keyframes"]
+        .as_array()
+        .expect("keyframes")
+        .iter()
+        .filter(|keyframe| {
+            (keyframe_distance(keyframe) - superseded_distance).abs() < 0.5
+        })
+        .collect();
+    assert!(
+        at_target.is_empty(),
+        "le keyframe propre verrouillé est remplacé, pas conservé"
+    );
+    assert!(
+        root["displacedKeyframes"]
+            .as_array()
+            .expect("displaced")
+            .iter()
+            .any(|keyframe| {
+                (keyframe_distance(keyframe) - superseded_distance).abs() < 0.5
+            }),
+        "le keyframe remplacé est conservé dans displacedKeyframes"
+    );
+
+    // Le keyframe principal le plus proche dans la plage est, lui, hérité.
+    let inherited = find_inherited_from(&root, main.distances[3]).expect("copie de la principale");
+    assert!(keyframe_distance(&inherited) > 100.0);
+}

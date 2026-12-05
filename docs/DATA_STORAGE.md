@@ -199,6 +199,21 @@ Chaque keyframe porte deux champs optionnels :
   pose (plusieurs possibles). **Persistés** : réaffichés à la réouverture de la
   vue, supprimés quand le segment est verrouillé.
 Verrous et marques sont réinitialisés à la régénération des keyframes.
+
+Les fichiers de l'**alternative** portent en plus, après la synchronisation
+d'héritage (`alternative_sync_keyframes`) :
+- sur un keyframe copié : `inherited: true`, `inheritedFromDistance` (distance
+  du keyframe principal d'origine) et, si le segment est validé, `locked` ;
+- sur un keyframe détaché par l'opérateur : `localOverride: true` (plus de
+  `inherited`, verrou levé) — il n'est plus réécrit par la synchronisation ;
+- à la racine : `displacedKeyframes[]` (keyframes propres remplacés dans les
+  plages héritées — y compris ceux qui portaient un verrou local, la principale
+  faisant foi — conservés pour rendre un changement de raccord réversible) et
+  `inheritanceRaccordM` (distance de raccord appliquée, m).
+
+Ces champs sont ignorés par le fichier de la principale et rétrocompatibles :
+le backend traite le JSON de manière transparente (`serde_json::Value`).
+Chaque clé optionnelle inconnue traverse le round-trip front sans être perdue.
 Le backend traite le JSON de manière transparente (`serde_json::Value`), sans validation structurelle côté Rust.
 Écriture atomique (tmp + rename). Le dossier de la trace est créé automatiquement à la première sauvegarde.
 
@@ -279,7 +294,11 @@ quatre commandes `altimetrie_*` et les commandes keyframes acceptent
 — le sous-dossier fait foi — et la méta alternative reçoit
 `altimetrieValidated`, `altimetrieClimbCount` et `dplusM`, sans toucher aux
 champs de la principale. Les keyframes alternatifs vivent dans
-`alternative/keyframes_169.json` / `keyframes_43.json`.
+`alternative/keyframes_169.json` / `keyframes_43.json`. À l'ouverture de
+l'édition caméra de l'alternative, `alternative_sync_keyframes` aligne les
+parties communes sur ceux de la principale **hors zone de raccord**
+(`Edition.Alternative.raccordM`) et y recopie leurs verrous ; les keyframes
+propres remplacés sont conservés dans `displacedKeyframes`.
 
 `alternative/tunnels.json` suit la même règle : `tunnels_save` en variante
 applique le lissage au **GPX alternatif**, met à jour `gpxHash` et la distance

@@ -379,6 +379,19 @@ export const useEditionStore = defineStore('edition', () => {
   }
 
   /**
+   * `true` si le segment partant de `fromDistanceM` est **hérité** de la trace
+   * principale (partie commune hors zone de raccord). Un tel segment est
+   * verrouillé et n'est pas déverrouillable sans détachement explicite.
+   */
+  function isSegmentInherited(fromDistanceM: number): boolean {
+    return (
+      keyframeSet.value?.keyframes.find(
+        keyframe => keyframe.distance_from_start_m === fromDistanceM,
+      )?.inherited === true
+    )
+  }
+
+  /**
    * `true` si le keyframe à `distanceM` **borde** un segment verrouillé (il est
    * le `from` d'un segment verrouillé, ou le `to` du segment précédent). Un tel
    * keyframe n'est pas modifiable.
@@ -477,19 +490,42 @@ export const useEditionStore = defineStore('edition', () => {
 
   /** Timer de debounce de la sauvegarde automatique. */
   let saveTimer: ReturnType<typeof setTimeout> | null = null
+  /** Sauvegarde en attente, avec sa source figée au moment de la programmation. */
+  let pendingSave: { set: KeyframeSet; variant: TraceVariant } | null = null
 
   /** Sauvegarde le jeu de keyframes courant sur disque (best-effort, debounce). */
   function scheduleSave() {
     const set = keyframeSet.value
     if (!set) return
+    // La variante est figée ici : une bascule principale ↔ alternative avant
+    // l'échéance ne doit pas écrire ce jeu dans le fichier de l'autre source.
+    pendingSave = { set, variant: selectedVariant.value }
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
-      void useKeyframesStore()
-        .saveKeyframes(set, selectedVariant.value)
-        .catch(() => {
-          // Échec best-effort : silencieux (la sauvegarde initiale l'est aussi).
-        })
+      void flushPendingSave()
     }, 300)
+  }
+
+  /**
+   * Écrit immédiatement la sauvegarde debouncée en attente, si elle existe.
+   *
+   * Utile avant une opération qui relit les fichiers sur disque (héritage des
+   * keyframes) : une modification récente ne doit pas être écrasée par une
+   * écriture plus ancienne arrivée après coup.
+   */
+  async function flushPendingSave(): Promise<void> {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    const pending = pendingSave
+    pendingSave = null
+    if (!pending) return
+    try {
+      await useKeyframesStore().saveKeyframes(pending.set, pending.variant)
+    } catch {
+      // Échec best-effort : silencieux (la sauvegarde initiale l'est aussi).
+    }
   }
 
   /** Sélectionne un keyframe (par sa distance) pour l'édition. */
@@ -526,6 +562,8 @@ export const useEditionStore = defineStore('edition', () => {
   function saveKeyframes() {
     const set = keyframeSet.value
     if (!set) return
+    // Ne pas perdre une sauvegarde en attente sur l'autre ratio.
+    void flushPendingSave()
     void useKeyframesStore()
       .saveKeyframes(set, selectedVariant.value)
       .catch(() => {
@@ -536,8 +574,11 @@ export const useEditionStore = defineStore('edition', () => {
   /**
    * Insère un keyframe à la distance donnée.
    *
-   * Si `cam`/`traceur` ne sont pas fournis, ils sont interpolés depuis les
-   * keyframes voisins (l'insertion ne modifie donc pas la trajectoire).
+   * La caméra est interpolée depuis les keyframes voisins (l'insertion ne
+   * modifie pas la trajectoire de la caméra) ; le **traceur** est prélevé sur
+   * la trace réelle à cette distance, et non interpolé en corde entre deux
+   * keyframes — sinon un keyframe ajouté au milieu d'un long segment se
+   * retrouve hors de la trace.
    * Si un keyframe existe déjà à cette distance, la demande est ignorée.
    */
   function addKeyframe(
@@ -554,24 +595,46 @@ export const useEditionStore = defineStore('edition', () => {
     const insertSeg = findSegment(kfs, distanceM * MS_PER_METER)
     if (isSegmentLocked(insertSeg.prev.distance_from_start_m)) return
 
-    // Interpolation depuis les voisins si valeurs non fournies.
+    // Interpolation depuis les voisins si valeurs non fournies. La position
+    // (caméra et traceur) est prélevée sur la **trace réelle** : interpoller
+    // entre deux keyframes éloignés placerait le point sur une corde, hors de
+    // la trace. L'orientation, le zoom et le pitch restent interpolés.
     let resolvedCam = cam
     let resolvedTraceur = traceur
     if (!resolvedCam || !resolvedTraceur) {
       const time = distanceM * MS_PER_METER
       const seg = findSegment(kfs, time)
-      if (!resolvedCam) resolvedCam = interpolateCam(seg)
+      const sampled =
+        tracePolyline.value.length > 0
+          ? samplePolylineAt(tracePolyline.value, distanceM)
+          : null
+      if (!resolvedCam) {
+        const interpolated = interpolateCam(seg)
+        resolvedCam = sampled
+          ? { ...interpolated, lng: sampled.lng, lat: sampled.lat }
+          : interpolated
+      }
       if (!resolvedTraceur) {
-        const prev = seg.prev.traceur
-        const next = seg.next.traceur
-        resolvedTraceur = {
-          lng: prev.lng + (next.lng - prev.lng) * seg.ratio,
-          lat: prev.lat + (next.lat - prev.lat) * seg.ratio,
-          altitude:
-            prev.altitude !== null && next.altitude !== null
-              ? prev.altitude + (next.altitude - prev.altitude) * seg.ratio
-              : null,
-        }
+        resolvedTraceur = sampled
+          ? {
+              lng: sampled.lng,
+              lat: sampled.lat,
+              altitude: sampled.altitude,
+            }
+          : {
+              // Repli sans polyligne : interpolation entre les voisins.
+              lng: seg.prev.traceur.lng +
+                (seg.next.traceur.lng - seg.prev.traceur.lng) * seg.ratio,
+              lat: seg.prev.traceur.lat +
+                (seg.next.traceur.lat - seg.prev.traceur.lat) * seg.ratio,
+              altitude:
+                seg.prev.traceur.altitude !== null &&
+                seg.next.traceur.altitude !== null
+                  ? seg.prev.traceur.altitude +
+                    (seg.next.traceur.altitude - seg.prev.traceur.altitude) *
+                      seg.ratio
+                  : null,
+            }
       }
     }
 
@@ -791,6 +854,9 @@ export const useEditionStore = defineStore('edition', () => {
     if (!validationMode.value) return
     const d = currentSegmentFromDistance.value
     if (d === null) return
+    // Un segment hérité reste verrouillé : le détachement passe par une
+    // confirmation explicite (`overrideInheritedSegment`).
+    if (isSegmentInherited(d)) return
     const set = keyframeSet.value
     const kf = set?.keyframes.find(k => k.distance_from_start_m === d)
     if (!set || !kf) return
@@ -826,6 +892,9 @@ export const useEditionStore = defineStore('edition', () => {
    * (contrairement à l'Entrée / clic carte).
    */
   function unlockSegment(fromDistanceM: number) {
+    // Un segment hérité ne se déverrouille pas directement : il doit d'abord
+    // être détaché de la principale (action confirmée).
+    if (isSegmentInherited(fromDistanceM)) return
     validationClicks.add(fromDistanceM)
     const set = keyframeSet.value
     if (!set) return
@@ -839,6 +908,24 @@ export const useEditionStore = defineStore('edition', () => {
   function toggleSegmentLock(fromDistanceM: number) {
     if (isSegmentLocked(fromDistanceM)) unlockSegment(fromDistanceM)
     else lockSegment(fromDistanceM)
+  }
+
+  /**
+   * **Détache** un segment hérité de la trace principale, après confirmation
+   * de l'opérateur : il devient propre à l'alternative (déverrouillé et
+   * éditable) et la synchronisation suivante ne le réécrase plus.
+   */
+  function overrideInheritedSegment(fromDistanceM: number): void {
+    const set = keyframeSet.value
+    const kf = set?.keyframes.find(
+      keyframe => keyframe.distance_from_start_m === fromDistanceM,
+    )
+    if (!set || !kf || kf.inherited !== true) return
+    kf.inherited = false
+    delete kf.inheritedFromDistance
+    kf.locked = false
+    kf.localOverride = true
+    saveKeyframes()
   }
 
   // En validation : quand le curseur quitte un segment —
@@ -1023,11 +1110,14 @@ export const useEditionStore = defineStore('edition', () => {
     markValidationClick,
     toggleSegmentLock,
     isSegmentLocked,
+    isSegmentInherited,
+    overrideInheritedSegment,
     isKeyframeLocked,
     // Actions : édition keyframes
     selectKeyframe,
     updateKeyframe,
     saveKeyframes,
+    flushPendingSave,
     addKeyframe,
     removeKeyframe,
     // Actions : lecture

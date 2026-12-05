@@ -64,6 +64,24 @@ export interface Keyframe {
    * Réinitialisés quand le jeu est régénéré.
    */
   marks?: number[]
+  /**
+   * Keyframe **hérité** de la trace principale (partie commune, hors zone de
+   * raccord) : la caméra et le verrou viennent de la principale. `true` =
+   * recopié par la synchronisation ; absent sur les keyframes propres à
+   * l'alternative.
+   */
+  inherited?: boolean
+  /**
+   * Distance cumulée (m) sur la **principale** du keyframe d'origine, pour un
+   * keyframe hérité. Permet de retrouver sa provenance.
+   */
+  inheritedFromDistance?: number
+  /**
+   * Keyframe **détaché** par l'opérateur : il n'est plus ni hérité ni
+   * réécrit par la synchronisation suivante. Posé après confirmation sur un
+   * segment hérité.
+   */
+  localOverride?: boolean
 }
 
 /** Jeu complet de keyframes pour une trace. */
@@ -74,6 +92,14 @@ export interface KeyframeSet {
   viewport: { width: number; height: number }
   sample_rate_m: number
   keyframes: Keyframe[]
+  /**
+   * Keyframes propres à l'alternative mis de côté dans les plages héritées,
+   * conservés par la synchronisation d'héritage (fichier de l'alternative).
+   * Absent du fichier de la principale.
+   */
+  displacedKeyframes?: Keyframe[]
+  /** Distance de raccord (m) ayant produit le fichier alternatif. */
+  inheritanceRaccordM?: number
 }
 
 // --- Paramètres ---

@@ -8,6 +8,7 @@
 pub mod commands;
 mod export;
 pub(crate) mod identity;
+pub(crate) mod keyframes;
 mod shared;
 pub(crate) mod sync;
 pub(crate) mod state;
