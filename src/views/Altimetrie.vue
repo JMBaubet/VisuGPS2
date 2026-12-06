@@ -50,6 +50,7 @@
         @delete="onDeleteClimb"
         @split="onSplitClimb"
         @merge="onMergeClimb"
+        @merge-adjacent="onMergeAdjacentClimb"
         @validate="onValidateClimb"
         @create="onCreateRequested"
         @select-tunnel="onSelectTunnelFromList"
@@ -1310,6 +1311,40 @@ async function onMergeClimb(id: number): Promise<void> {
   }
   try {
     await altimetrieStore.mergeClimb(traceId.value, id)
+  } catch (error) {
+    const message =
+      typeof error === 'string' ? error : 'Fusion des montées impossible.'
+    ui.showError(message)
+  }
+}
+
+/**
+ * Fusionne une montée avec la **précédente** de la liste.
+ *
+ * Même garde que la refusion d'un groupe : une montée héritée de la principale
+ * ne se modifie pas depuis l'alternative — ici, la fusion toucherait aussi la
+ * montée voisine, d'où le contrôle sur les deux.
+ */
+async function onMergeAdjacentClimb(id: number): Promise<void> {
+  if (!traceId.value) return
+  const climbs = altimetrieStore.climbs
+  const index = climbs.findIndex(climb => climb.id === id)
+  const previous = index > 0 ? climbs[index - 1] : null
+  if (!previous) return
+  if (isSharedClimb(id) || isSharedClimb(previous.id)) {
+    ui.showInfo(
+      'Montée identique à la trace principale : elle ne se modifie pas depuis l’alternative.',
+    )
+    return
+  }
+  if (creating.value) {
+    ui.showWarning(
+      "Terminez ou annulez la création de montée avant de modifier la liste.",
+    )
+    return
+  }
+  try {
+    await altimetrieStore.mergeWithPreviousClimb(traceId.value, id)
   } catch (error) {
     const message =
       typeof error === 'string' ? error : 'Fusion des montées impossible.'
