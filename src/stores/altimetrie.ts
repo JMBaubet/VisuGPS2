@@ -610,6 +610,73 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     selectedClimbId.value = mergedId
   }
 
+  /**
+   * Fusionne une montée avec la **précédente** de la liste.
+   *
+   * Même logique que la fusion de tunnels : la montée fusionnée conserve les
+   * bornes des deux montées comme `mergedParts`, ce qui la rend **séparable**
+   * ensuite. Réservée aux montées non séparées — un membre d'un groupe séparé
+   * se refusionne par `mergeClimb`. Une montée validée peut être fusionnée : le
+   * résultat repart à `valide = false`, comme les membres d'un tunnel fusionné.
+   *
+   * Édition de proposition : `preview` met à jour l'analyse sans écrire le
+   * fichier, la sauvegarde reste explicite.
+   */
+  async function mergeWithPreviousClimb(
+    traceId: string,
+    climbId: number,
+  ): Promise<void> {
+    const current = file.value
+    if (!current) return
+
+    const index = current.climbs.findIndex(climb => climb.id === climbId)
+    if (index <= 0) return
+
+    const target = current.climbs[index]
+    const previous = current.climbs[index - 1]
+    if (!target || !previous) return
+    if (target.isSeparated || previous.isSeparated) return
+
+    /** Parties d'une montée : ses sous-montées, ou sa propre bornée. */
+    const partsOf = (climb: AltimetrieClimb): AltimetrieMergedPartEdit[] =>
+      climb.mergedParts && climb.mergedParts.length > 0
+        ? climb.mergedParts.map(part => ({
+            startKm: part.startKm,
+            endKm: part.endKm,
+            originKey: part.originKey ?? null,
+          }))
+        : [
+            {
+              startKm: climb.startKm,
+              endKm: climb.endKm,
+              originKey: climb.originKey ?? null,
+            },
+          ]
+
+    const mergedId = previous.id
+    const merged: AltimetrieClimbEdit = {
+      id: mergedId,
+      startKm: previous.startKm,
+      endKm: target.endKm,
+      isMerged: true,
+      isSeparated: false,
+      groupId: null,
+      mergedParts: [...partsOf(previous), ...partsOf(target)],
+      fallback: false,
+      // Une fusion crée un élément neuf : à examiner.
+      valide: false,
+      originKey: null,
+    }
+
+    const edits = current.climbs
+      .filter(climb => climb.id !== previous.id && climb.id !== target.id)
+      .map(climbToEdit)
+    edits.push(merged)
+
+    await preview(traceId, edits)
+    selectedClimbId.value = mergedId
+  }
+
   /** Crée une montée manuelle entre deux kilomètres. */
   async function createClimb(
     traceId: string,
@@ -764,6 +831,7 @@ export const useAltimetrieStore = defineStore('altimetrie', () => {
     deleteClimb,
     splitClimb,
     mergeClimb,
+    mergeWithPreviousClimb,
     createClimb,
     selectClimb,
     toggleClimbValidated,
