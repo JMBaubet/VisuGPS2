@@ -41,6 +41,7 @@
         :tunnel-notice="tunnelNotice"
         :can-create-tunnel="tunnelCreationAvailable"
         :merge-gap-m="mergeGapM"
+        :climb-merge-gap-m="climbMergeGapM"
         :shared-climb-ids="sharedClimbIds"
         :shared-tunnel-keys="sharedTunnelKeys"
         @update:active-tab="onTabChange"
@@ -435,6 +436,10 @@ const creationKind = computed<'climb' | 'tunnel' | null>(() =>
 )
 const mergeGapM = computed(() =>
   settingNumber('Tunnels.Detection.mergeGap', 100),
+)
+/** Écart maximal pour proposer la fusion d'une montée avec la précédente. */
+const climbMergeGapM = computed(() =>
+  settingNumber('Altimetrie.Detection.ecartFusion', 250),
 )
 const tunnelPending = computed(() =>
   traceId.value ? tunnelsStore.isPending(traceId.value, variant.value) : false,

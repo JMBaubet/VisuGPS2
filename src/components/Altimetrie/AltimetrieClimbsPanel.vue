@@ -59,10 +59,13 @@
               :total-distance-m="totalDistanceM"
               :selected="climb.id === selectedId"
               :locked="sharedClimbIds.includes(climb.id)"
+              :can-merge-adjacent="canMergeWithPrevious(climb)"
+              :previous-gap-m="previousClimbGapM(climb)"
               @click="emit('select', climb.id)"
               @delete="emit('delete', climb.id)"
               @split="emit('split', climb.id)"
               @merge="emit('merge', climb.id)"
+              @merge-adjacent="emit('merge-adjacent', climb.id)"
               @validate="emit('validate', climb.id)"
             />
           </template>
@@ -236,6 +239,8 @@ const props = defineProps<{
   /** Le widget de profil sait créer un tunnel (étape suivante). */
   canCreateTunnel: boolean
   mergeGapM: number
+  /** Écart maximal pour proposer la fusion d'une montée avec la précédente. */
+  climbMergeGapM: number
   /** Montées de l'alternative identiques à la principale (validation héritée). */
   sharedClimbIds: number[]
   /** Clés des groupes de tunnels partagés (`groupId`, ou id du tunnel isolé). */
@@ -249,6 +254,8 @@ const emit = defineEmits<{
   delete: [id: number]
   split: [id: number]
   merge: [id: number]
+  /** Fusion avec la montée précédente de la liste. */
+  'merge-adjacent': [id: number]
   /** Bascule le marqueur d'examen d'une montée. */
   validate: [id: number]
   create: []
@@ -300,6 +307,34 @@ function previousGapM(group: TunnelGroup): number | null {
 function canMerge(group: TunnelGroup): boolean {
   const gap = previousGapM(group)
   return gap !== null && gap >= 0 && gap <= props.mergeGapM
+}
+
+/** Écart en mètres avec la montée précédente, ou `null` pour la première. */
+function previousClimbGapM(climb: AltimetrieClimb): number | null {
+  const index = props.climbs.findIndex(candidate => candidate.id === climb.id)
+  if (index <= 0) return null
+  return (climb.startKm - props.climbs[index - 1].endKm) * 1000
+}
+
+/**
+ * Fusion avec la montée précédente proposée si l'écart est positif et sous le
+ * seuil. Réservée aux montées non séparées (un groupe séparé se refusionne par
+ * l'action de groupe) et hors montées héritées de la principale — la fusion
+ * modifierait aussi la montée voisine.
+ */
+function canMergeWithPrevious(climb: AltimetrieClimb): boolean {
+  if (climb.isSeparated) return false
+  const index = props.climbs.findIndex(candidate => candidate.id === climb.id)
+  if (index <= 0) return false
+  const previous = props.climbs[index - 1]
+  if (
+    props.sharedClimbIds.includes(climb.id) ||
+    props.sharedClimbIds.includes(previous.id)
+  ) {
+    return false
+  }
+  const gap = (climb.startKm - previous.endKm) * 1000
+  return gap >= 0 && gap <= props.climbMergeGapM
 }
 
 async function revealCard(selector: string): Promise<void> {

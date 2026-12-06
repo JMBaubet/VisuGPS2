@@ -22,19 +22,20 @@
         v-if="climb.isMerged"
         size="x-small"
         variant="tonal"
-        color="info"
+        color="orange"
         class="ml-1"
+        title="Montée issue d'une fusion — séparable"
       >
         fusionnée
       </v-chip>
       <v-btn
         v-if="canSplit && !locked"
-        icon="mdi-call-merge"
+        icon="mdi-call-split"
         size="x-small"
         variant="text"
-        color="info"
+        color="success"
         class="ml-1"
-        title="Séparer les montées séparées"
+        title="Séparer les sous-montées (groupe)"
         @click.stop="emit('split')"
       />
 
@@ -42,20 +43,31 @@
         v-if="climb.isSeparated"
         size="x-small"
         variant="tonal"
-        color="orange"
+        color="success"
         class="ml-1"
+        title="Membre d'un groupe de sous-montées"
       >
         séparée
       </v-chip>
       <v-btn
         v-if="canMerge && !locked"
-        icon="mdi-call-split"
+        icon="mdi-call-merge"
         size="x-small"
         variant="text"
         color="orange"
         class="ml-1"
-        title="Fusionner les sous-montées"
+        title="Refusionner les sous-montées du groupe"
         @click.stop="emit('merge')"
+      />
+      <v-btn
+        v-if="canMergeAdjacent && !locked"
+        icon="mdi-call-merge"
+        size="x-small"
+        variant="text"
+        color="orange"
+        class="ml-1"
+        :title="mergeAdjacentTitle"
+        @click.stop="emit('merge-adjacent')"
       />
 
       <v-spacer />
@@ -189,7 +201,13 @@
 /**
  * Carte d'une montée : mini-profil de la trace complète, bornes surlignées et
  * métriques essentielles (vallée, longueur, dénivelé, pente moyenne et pente
- * maximale relevée sur les segments minimaux du profil).
+ * maximale sur une fenêtre glissante de 50 m).
+ *
+ * Deux fusions distinctes, signalées par la couleur :
+ * - **orange** : la fusion — avec la montée précédente (icône proposée quand
+ *   l'écart est sous le seuil) ou la refusion des sous-montées d'un groupe ;
+ * - **vert** : l'appartenance à un groupe séparé (pastille et action de
+ *   séparation).
  *
  * La représentation graphique est un SVG léger : la trace est sous-échantillonnée
  * à ~90 points, la montée est peinte dans la couleur de sa catégorie de pente.
@@ -209,6 +227,10 @@ const props = defineProps<{
   selected: boolean
   /** Montée identique à la principale : validation héritée, bornes figées. */
   locked: boolean
+  /** Fusion avec la montée précédente proposée (écart sous le seuil). */
+  canMergeAdjacent: boolean
+  /** Écart en mètres avec la montée précédente, ou `null` pour la première. */
+  previousGapM: number | null
 }>()
 
 const emit = defineEmits<{
@@ -216,6 +238,8 @@ const emit = defineEmits<{
   delete: []
   split: []
   merge: []
+  /** Fusion avec la montée précédente de la liste. */
+  'merge-adjacent': []
   /** Bascule le marqueur d'examen (et le gel des bornes). */
   validate: []
 }>()
@@ -228,7 +252,7 @@ const totalDistance = computed(() =>
 const categoryColor = computed(() => colorForSlope(props.climb.avgSlopePct))
 const categoryLabel = computed(() => labelForSlope(props.climb.avgSlopePct))
 
-/** Maximum des pentes des segments minimaux (points consécutifs du profil). */
+/** Maximum des pentes calculé sur une fenêtre glissante de 50 m. */
 const maxSlopePct = computed(() =>
   maxMinimalSlopeForClimb(props.climb, props.profile),
 )
@@ -242,6 +266,14 @@ const canSplit = computed(
 /** Un membre d'un groupe séparé peut être refusionné avec ses voisins. */
 const canMerge = computed(
   () => props.climb.isSeparated && props.climb.groupId != null,
+)
+
+/** Infobulle de la fusion avec la montée précédente. */
+const mergeAdjacentTitle = computed(
+  () =>
+    `Fusionner avec la montée précédente (écart ${Math.round(
+      props.previousGapM ?? 0,
+    )} m)`,
 )
 
 /** Trace complète sous-échantillonnée, en coordonnées du viewBox 100×26. */
