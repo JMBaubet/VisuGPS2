@@ -156,12 +156,12 @@
           size="small"
           color="error"
           variant="text"
-          :disabled="isStartKeyframe || isCurrentKeyframeLocked"
+          :disabled="isStartKeyframe || isCurrentKeyframeDeleteLocked"
           :title="
             isStartKeyframe
               ? 'Le point de départ (km 0) ne peut pas être supprimé'
-              : isCurrentKeyframeLocked
-                ? 'Keyframe verrouillé — suppression impossible'
+              : isCurrentKeyframeDeleteLocked
+                ? 'Keyframe bordant un segment validé — suppression impossible'
                 : 'Supprimer ce point de RdV'
           "
           @click="removeKeyframeHere"
@@ -233,10 +233,17 @@ const isStartKeyframe = computed(() => {
 })
 
 /**
- * `true` si le keyframe courant borde un segment **verrouillé** : il n'est pas
- * modifiable (sliders, compas, mode Cible, Undo/Supprimer désactivés).
+ * `true` si la **caméra** du keyframe courant est figée : le segment qui en
+ * part est validé (ou le keyframe est hérité). Les widgets d'édition sont
+ * alors désactivés, quel que soit l'état du segment précédent.
  */
 const isCurrentKeyframeLocked = computed(() => {
+  const kf = currentKeyframe.value
+  return kf ? editionStore.isKeyframeCamLocked(kf.distance_from_start_m) : false
+})
+
+/** `true` si le keyframe courant borde un segment verrouillé : non supprimable. */
+const isCurrentKeyframeDeleteLocked = computed(() => {
   const kf = currentKeyframe.value
   return kf ? editionStore.isKeyframeLocked(kf.distance_from_start_m) : false
 })

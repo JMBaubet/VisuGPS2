@@ -392,9 +392,25 @@ export const useEditionStore = defineStore('edition', () => {
   }
 
   /**
+   * `true` si la **caméra** du keyframe à `distanceM` est figée.
+   *
+   * Seul le segment qui **part** de ce keyframe compte : la validation porte
+   * sur la portion suivante, donc retoucher le point de RdV pour corriger un
+   * segment invalide reste possible quel que soit l'état du segment précédent.
+   * Un keyframe hérité reste figé : il est recopié depuis la principale à la
+   * prochaine synchronisation (le détachement passe par `overrideInheritedSegment`).
+   */
+  function isKeyframeCamLocked(distanceM: number): boolean {
+    const kfs = keyframeSet.value?.keyframes ?? []
+    const idx = kfs.findIndex(k => k.distance_from_start_m === distanceM)
+    if (idx === -1) return false
+    return kfs[idx].locked === true || kfs[idx].inherited === true
+  }
+
+  /**
    * `true` si le keyframe à `distanceM` **borde** un segment verrouillé (il est
-   * le `from` d'un segment verrouillé, ou le `to` du segment précédent). Un tel
-   * keyframe n'est pas modifiable.
+   * le `from` d'un segment verrouillé, ou le `to` du segment précédent) : le
+   * supprimer effacerait la validation d'une portion voisine.
    */
   function isKeyframeLocked(distanceM: number): boolean {
     const kfs = keyframeSet.value?.keyframes ?? []
@@ -550,8 +566,9 @@ export const useEditionStore = defineStore('edition', () => {
       k => k.distance_from_start_m === distanceM,
     )
     if (!kf) return
-    // Verrouillage : un keyframe bordant un segment verrouillé n'est pas modifiable.
-    if (isKeyframeLocked(distanceM)) return
+    // Verrouillage : la caméra d'un keyframe dont le segment sortant est validé
+    // n'est pas modifiable (l'état du segment précédent n'entre pas en compte).
+    if (isKeyframeCamLocked(distanceM)) return
     Object.assign(kf.cam, updates)
   }
 
@@ -1112,6 +1129,7 @@ export const useEditionStore = defineStore('edition', () => {
     isSegmentLocked,
     isSegmentInherited,
     overrideInheritedSegment,
+    isKeyframeCamLocked,
     isKeyframeLocked,
     // Actions : édition keyframes
     selectKeyframe,
