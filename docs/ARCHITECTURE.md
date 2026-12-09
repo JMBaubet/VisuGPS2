@@ -340,6 +340,7 @@ src/
 │   ├── app.ts        # Store applicatif (thème, displays, modes d'exécution)
 │   ├── settings.ts   # Store des paramètres de configuration
 │   ├── tailscale.ts  # Store du pilotage Tailscale (statut, démarrage, sortie)
+│   ├── remote.ts     # Store de la télécommande (état serveur, messages, instantané)
 │   ├── traces.ts     # Store des traces GPX importées
 │   ├── keyframes.ts  # Store de persistance des keyframes (loadKeyframes, saveKeyframes, clearKeyframes)
 │   ├── edition.ts    # Store de la vue d'édition caméra (trace, lecture, keyframes)
@@ -392,6 +393,7 @@ src/
 │   │   ├── CircuitAltitudeProfile.vue # Sparkline du profil d'altitude avec les montées surlignées (volet Info)
 │   │   ├── Map.vue              # Carte Mapbox GL (clusters, favoris, traces affichées, focus, aperçu OSM)
 │   │   ├── OsmStatusButton.vue  # Icône d'état OSM de la toolbar (usb/map-legend, infobulle)
+│   │   ├── RemoteStatusButton.vue # Icône « Télécommande » de la toolbar (couleur = état de la liaison)
 │   │   ├── AppBar.vue
 │   │   ├── ModeExecutionCard.vue
 │   │   ├── SettingsDrawer.vue   # Drawer de paramètres (dynamique, piloté par [_meta])
@@ -506,7 +508,8 @@ src-tauri/
 - `gpx_altimetrie/` : Module Altimétrie (profil, segments de pente, montées) — 6 fichiers : `types.rs`, `params.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Altimétrie » ci-dessous.
 - `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails, lissage d'altitude) — `types.rs`, `geometry.rs`, `elevation.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `hermes.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
 - `osm/` : Gestion partagée des données OSM — `types.rs`, `params.rs`, `inventory.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au même §.
-- `tailscale/` : Pilotage du client Tailscale local (statut, `up`, `down`) — `types.rs`, `cli.rs`, `commands.rs`, `mod.rs`, plus `tests.rs`. Le CLI est découvert aux emplacements d'installation connus (macOS : bundle, Homebrew, `PATH` ; Windows : `Program Files`, `PATH`) et exécuté côté Rust (`tokio::process`), sans plugin `shell` ni permission supplémentaire. La sonde lit `BackendState` dans `status --json`.
+- `tailscale/` : Pilotage du client Tailscale local (statut, `up`, `down`) — `types.rs`, `cli.rs`, `commands.rs`, `mod.rs`, plus `tests.rs`. Le CLI est découvert aux emplacements d'installation connus (macOS : bundle, Homebrew, `PATH` ; Windows : `Program Files`, `PATH`) et exécuté côté Rust (`tokio::process`), sans plugin `shell` ni permission supplémentaire. La sonde lit `BackendState` dans `status --json`. `peers.rs` extrait l'IP du poste et les pairs du tailnet pour l'appairage de la télécommande.
+- `remote/` : Serveur HTTP de la télécommande (Axum) — `types.rs`, `config.rs`, `qr.rs`, `server.rs`, `commands.rs`, `mod.rs`, plus `tests.rs`. Il sert la page device statique de `src-tauri/remote/` (embarquée via `rust-embed`), le flux SSE descendant, les messages montants et le QR d'appairage. Liste blanche de 5 adresses, heartbeat 2 s, `remote.json` dans le dossier du mode. Détails dans `docs/SPEC_TELECOMMANDE.md`.
 - `trace_info.rs` : Agrégation **en lecture seule** (`get_trace_info`) pour le volet Info de la carte — compteurs d'audit (AR, RP et modifications manuelles), segments Multiride, montées Altimétrie avec profil sous-échantillonné, communes distinctes. Aucun fichier n'est écrit ; chaque bloc est `None` si son artefact manque.
 
 **Capacités Tauri** :

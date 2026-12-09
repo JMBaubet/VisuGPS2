@@ -26,6 +26,7 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 ├── OPE/                         # Mode "OPE" (toujours présent, non supprimable)
 │   ├── config.toml              # Surcharges utilisateur en PROD
 │   ├── config-dev.toml          # Surcharges utilisateur en DEV
+│   ├── remote.json              # Télécommande : port, liste blanche, auto_start
 │   ├── traces.json              # Registre des traces importées (Vec<TraceMetadata>)
 │   └── traces/                  # **Un dossier par trace** (le dossier est le discriminant)
 │       └── {trace_id}/
@@ -43,6 +44,7 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 └── EVAL_xxx/                    # Un dossier par mode d'évaluation créé
     ├── config.toml
     ├── config-dev.toml
+    ├── remote.json
     ├── traces.json
     └── traces/{trace_id}/
         ├── {filename}.gpx
@@ -1006,6 +1008,30 @@ hermes.
 > présente dans `config.toml` / `config-dev.toml` devient donc **orpheline** et sans effet : le
 > routage OpenRouteService réclame une ressaisie des deux clés (les valeurs restent lisibles en
 > clair dans le fichier de surcharge, elles n'y sont pas supprimées).
+
+### `remote.json` — Télécommande
+
+Fichier propre au mode actif, écrit au premier réglage depuis la fenêtre **Télécommande**
+(icône `mdi-remote` de la toolbar Accueil) :
+
+```json
+{
+  "port": 17890,
+  "authorized_ips": ["100.64.1.2"],
+  "auto_start": true
+}
+```
+
+- `port` : port d'écoute du serveur Axum (1024–65535, défaut **17890**). Un port occupé fait
+  échouer le redémarrage et l'ancien service est remis en route.
+- `authorized_ips` : liste blanche, **5 adresses maximum**, IPv4/IPv6 canonisées
+  (IPv4-mapped déplié, doublons supprimés). Vide ⇒ toutes les routes `/api/*` répondent 403.
+  En **mode debug**, le loopback reste accepté pour tester la page depuis un navigateur du poste.
+- `auto_start` : démarre le serveur au lancement de l'application (défaut `true`).
+
+Un fichier absent ou illisible retombe silencieusement sur les défauts. Les fichiers
+`remote.json` ne sont pas migrés entre modes : chaque mode d'exécution a sa propre liste blanche
+et son propre port.
 
 ### `settings.default.toml` — Schéma de paramètres
 

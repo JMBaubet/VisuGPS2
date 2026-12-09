@@ -47,7 +47,7 @@ simple peut se contenter du `PRD.md`, une feature algorithmique ajoutera
 | etiquettes         | 🔵 Prototype validé  | [dossier](./etiquettes/)          | [prototype](./etiquettes/prototype/)          | —           |
 | passages-multiples | ✅ Livrée            | [dossier](./passages-multiples/)  | [prototype](./passages-multiples/prototype/)  | 17 sep 2026 |
 | verification-gpx   | ✅ Livrée            | [dossier](./verification-gpx/)    | [prototype](./verification-gpx/prototype/)    | 16 sep 2026 |
-| telecommande       | 💡 Idée              | [dossier](./telecommande/)        | [prototype](./telecommande/prototype/)        | —           |
+| telecommande       | 🟡 En implémentation | [dossier](./RemoteTailscale/)     | —                                             | —           |
 
 ### Statuts
 
