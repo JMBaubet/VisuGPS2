@@ -15,7 +15,7 @@ que relayer les messages au frontend Vue, qui applique les commandes au store
 
 ```
 Téléphone (navigateur)                Desktop Tauri
-┌──────────────────┐   HTTP Tailscale  ┌──────────────────────────────┐
+┌──────────────────┐  HTTPS (TLS)      ┌──────────────────────────────┐
 │ page HTML/JS      │ ──POST message──▶│ Axum /api/message             │
 │ EventSource SSE   │◀─SSE app_state───│ broadcast + état miroir       │
 │ heartbeat 2 s     │ ──POST beat─────▶│ horodatage device             │
@@ -216,7 +216,11 @@ les pairs Tailscale, port, devices connectés, légende des couleurs).
 
 ## 9. Sécurité et limites
 
-- Transport : WireGuard de Tailscale (HTTP en clair sur le tailnet).
+- Transport : WireGuard de Tailscale, **HTTP ou HTTPS**. En HTTPS, le
+  certificat Let's Encrypt est émis par `tailscale cert` pour le nom MagicDNS
+  du poste (`remote-tls/`, renouvelé à 60 jours) ; repli HTTP avec
+  avertissement si l'émission échoue. Détails :
+  `docs/SPEC_HTTPS_TELECOMMANDE.md`.
 - Filtrage par adresse de connexion ; aucune authentification par jeton.
 - Le serveur s'arrête avec l'application : le device perd la liaison.
 - Pas de flux vidéo du rendu Mapbox : la page device est un panneau de
@@ -225,8 +229,10 @@ les pairs Tailscale, port, devices connectés, légende des couleurs).
   écoute du port.
 - **Écran allumé** : la page demande `navigator.wakeLock.request('screen')` au
   chargement et au retour de visibilité, avec réessai au premier appui.
-  L'API exige un contexte sécurisé (HTTPS ou localhost) : sur le HTTP du
-  tailnet, elle peut être indisponible ; l'échec est silencieux.
+  L'API exige un **contexte sécurisé** : le Wake Lock n'est actif qu'en HTTPS.
+  La fenêtre Télécommande affiche l'état HTTPS, l'expiration du certificat et
+  un bouton **Renouveler** ; un avertissement signale que le Wake Lock reste
+  inactif tant que la page n'est pas servie en HTTPS.
 
 ## 10. Recette
 

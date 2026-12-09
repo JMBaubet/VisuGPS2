@@ -26,7 +26,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 ├── OPE/                         # Mode "OPE" (toujours présent, non supprimable)
 │   ├── config.toml              # Surcharges utilisateur en PROD
 │   ├── config-dev.toml          # Surcharges utilisateur en DEV
-│   ├── remote.json              # Télécommande : port, liste blanche, auto_start
+│   ├── remote.json              # Télécommande : port, liste blanche, auto_start, https
+│   ├── remote-tls/              # Certificat Let's Encrypt (Tailscale) + clé privée
 │   ├── traces.json              # Registre des traces importées (Vec<TraceMetadata>)
 │   └── traces/                  # **Un dossier par trace** (le dossier est le discriminant)
 │       └── {trace_id}/
@@ -45,6 +46,7 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
     ├── config.toml
     ├── config-dev.toml
     ├── remote.json
+    ├── remote-tls/
     ├── traces.json
     └── traces/{trace_id}/
         ├── {filename}.gpx
@@ -1018,7 +1020,8 @@ Fichier propre au mode actif, écrit au premier réglage depuis la fenêtre **T�
 {
   "port": 17890,
   "authorized_ips": ["100.64.1.2"],
-  "auto_start": true
+  "auto_start": true,
+  "https": true
 }
 ```
 
@@ -1028,10 +1031,30 @@ Fichier propre au mode actif, écrit au premier réglage depuis la fenêtre **T�
   (IPv4-mapped déplié, doublons supprimés). Vide ⇒ toutes les routes `/api/*` répondent 403.
   En **mode debug**, le loopback reste accepté pour tester la page depuis un navigateur du poste.
 - `auto_start` : démarre le serveur au lancement de l'application (défaut `true`).
+- `https` : tenter de servir en TLS avec un certificat Tailscale (défaut `true`). En cas
+  d'échec (HTTPS non activé, Tailscale arrêté), repli automatique en HTTP et avertissement
+  dans la fenêtre Télécommande.
 
 Un fichier absent ou illisible retombe silencieusement sur les défauts. Les fichiers
 `remote.json` ne sont pas migrés entre modes : chaque mode d'exécution a sa propre liste blanche
 et son propre port.
+
+### `remote-tls/` — Certificat HTTPS de la télécommande
+
+Sous-dossier du mode actif, créé à la première émission :
+
+```
+remote-tls/
+├── remote.crt   # certificat Let's Encrypt (nom <machine>.<tailnet>.ts.net)
+├── remote.key   # clé privée (droits 0600 sur Unix)
+└── remote.dns   # nom MagicDNS pour lequel le certificat a été émis
+```
+
+- Émis par `tailscale cert` (CLI du poste) ; valable **environ 90 jours**.
+- Renouvelé par l'application après **60 jours** (démarrage, contrôle périodique toutes les
+  12 h, ou bouton « Renouveler »).
+- Le marqueur `remote.dns` force une réémission si la machine est renommée.
+- La clé privée ne quitte jamais le poste ; ne jamais la copier sur un téléphone.
 
 ### `settings.default.toml` — Schéma de paramètres
 
