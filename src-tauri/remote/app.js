@@ -425,17 +425,40 @@ function renderCompass(bearing) {
 
 // --- Gestes ----------------------------------------------------------------
 
+/** Réinitialise un pad Pitch/Zoom à sa valeur par défaut (double-tap). */
+function resetPadValue(kind) {
+  const edition = editionState()
+  const target = Number(
+    kind === 'pitch' ? edition?.defaultPitch : edition?.defaultZoom,
+  )
+  if (Number.isFinite(target)) {
+    state.local[kind] = target
+    state.local.until[kind] = Date.now() + LOCAL_GRACE_MS
+    if (kind === 'pitch') $('btn-pitch').textContent = `${Math.round(target)}°`
+    else $('btn-zoom').textContent = target.toFixed(1)
+  }
+  act(kind === 'pitch' ? 'reset_pitch' : 'reset_zoom')
+}
+
 function bindVerticalSlider(kind, min, max, sensitivity) {
   const track = $(`${kind}-track`)
   let pointer = null
   let lastY = 0
   let value = min
+  let startX = 0
+  let startY = 0
+  let moved = false
+  let lastTapAt = 0
+  let lastTapX = 0
+  let lastTapY = 0
 
   track.addEventListener('pointerdown', (event) => {
     if (isLocked()) return
     pointer = event.pointerId
     track.setPointerCapture(pointer)
-    lastY = event.clientY
+    lastY = startY = event.clientY
+    startX = event.clientX
+    moved = false
     value = Number(currentKeyframe()?.[kind]) || min
     state.dragging[kind] = true
     event.preventDefault()
@@ -443,6 +466,9 @@ function bindVerticalSlider(kind, min, max, sensitivity) {
 
   track.addEventListener('pointermove', (event) => {
     if (pointer === null || event.pointerId !== pointer) return
+    if (!moved && Math.hypot(event.clientX - startX, event.clientY - startY) >= 4) {
+      moved = true
+    }
     const dy = lastY - event.clientY
     if (dy === 0) return
     lastY = event.clientY
@@ -460,17 +486,30 @@ function bindVerticalSlider(kind, min, max, sensitivity) {
     event.preventDefault()
   })
 
-  const end = (event) => {
+  const end = (event, cancelled = false) => {
     if (pointer === null) return
     pointer = null
     state.dragging[kind] = false
+    if (!moved && !cancelled) {
+      // Double-tap : retour à la valeur par défaut (60° / 16.0).
+      const now = Date.now()
+      const near = Math.hypot(event.clientX - lastTapX, event.clientY - lastTapY) < 40
+      if (now - lastTapAt < 300 && near) {
+        resetPadValue(kind)
+        lastTapAt = 0
+      } else {
+        lastTapAt = now
+        lastTapX = event.clientX
+        lastTapY = event.clientY
+      }
+    }
     if (track.hasPointerCapture?.(event.pointerId)) {
       track.releasePointerCapture(event.pointerId)
     }
   }
-  track.addEventListener('pointerup', end)
-  track.addEventListener('pointercancel', end)
-  track.addEventListener('lostpointercapture', end)
+  track.addEventListener('pointerup', (event) => end(event))
+  track.addEventListener('pointercancel', (event) => end(event, true))
+  track.addEventListener('lostpointercapture', (event) => end(event, true))
 }
 
 function bindCompass() {
@@ -655,3 +694,39 @@ document.addEventListener(
   },
   { passive: false },
 )
+
+// --- Wake Lock : garder l'écran allumé ---
+// Nécessite un contexte sécurisé (HTTPS ou localhost) : sur HTTP, l'API est
+// absente ou le verrou est refusé — l'échec est silencieux.
+let wakeLock = null
+let wakeLockPending = false
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return
+  if (wakeLockPending) return
+  wakeLockPending = true
+  try {
+    wakeLock = await navigator.wakeLock.request('screen')
+    wakeLock.addEventListener('release', () => {
+      wakeLock = null
+    })
+  } catch {
+    // Refusé ou contexte non sécurisé : le verrou reste indisponible.
+  } finally {
+    wakeLockPending = false
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && wakeLock === null) {
+    void requestWakeLock()
+  }
+})
+document.addEventListener(
+  'pointerdown',
+  () => {
+    if (wakeLock === null) void requestWakeLock()
+  },
+  { once: true },
+)
+void requestWakeLock()

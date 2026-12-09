@@ -86,6 +86,13 @@ export const useEditionStore = defineStore('edition', () => {
   const showViewportFrame = ref(true)
 
   /**
+   * `true` pendant un déplacement de la cible depuis la télécommande : la
+   * croix de visée est affichée au centre de la carte, comme avec le switch
+   * Cible sur ON. État purement visuel, non persisté.
+   */
+  const remoteTargeting = ref(false)
+
+  /**
    * `true` quand la vue d'édition est prête à être **révélée** : la carte est
    * positionnée au point de départ (km 0) et les tuiles visibles sont
    * chargées. Tant que c'est `false`, la carte reste masquée (écran vierge)
@@ -434,6 +441,7 @@ export const useEditionStore = defineStore('edition', () => {
     selectedTraceId.value = traceId
     selectedVariant.value = variant
     validationMode.value = false
+    remoteTargeting.value = false
     validationClicks.clear()
     previousSegmentFromDistance = null
     suppressAutoLock = false
@@ -832,6 +840,11 @@ export const useEditionStore = defineStore('edition', () => {
     showTelemetryHud.value = visible
   }
 
+  /** Active/désactive la croix de visée pilotée par la télécommande. */
+  function setRemoteTargeting(active: boolean) {
+    remoteTargeting.value = active
+  }
+
   // --- Mode validation & verrous de segments ---
 
   /**
@@ -1092,6 +1105,7 @@ export const useEditionStore = defineStore('edition', () => {
     selectedTraceId,
     selectedVariant,
     showViewportFrame,
+    remoteTargeting,
     editionViewReady,
     viewportAspect,
     // État : lecture
@@ -1151,6 +1165,7 @@ export const useEditionStore = defineStore('edition', () => {
     toggleHeadingChangesPanel,
     setHeadingChangesPanel,
     setTelemetryHud,
+    setRemoteTargeting,
     // Actions : mode validation & verrous
     toggleValidationMode,
     markValidationClick,

@@ -122,11 +122,13 @@ export function moveTarget(dx: number, dy: number): void {
  */
 export function beginTargetMove(): void {
   if (!editableKeyframe()) return
+  useEditionStore().setRemoteTargeting(true)
   useEditionMap().map.value?.jumpTo({ pitch: 0 })
 }
 
 /** Sortie du mode « cible » : restaure le pitch du keyframe courant. */
 export function endTargetMove(): void {
+  useEditionStore().setRemoteTargeting(false)
   const map = useEditionMap().map.value
   const keyframe = useEditionStore().currentKeyframe
   if (!map || !keyframe) return

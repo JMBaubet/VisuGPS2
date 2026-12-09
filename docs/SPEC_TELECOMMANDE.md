@@ -183,8 +183,11 @@ Grille **1/6 + 4/6 + 1/6** :
 Le touchpad **Cible** bascule la carte du poste en **vue du dessus (pitch 0°)**
 pendant le déplacement, puis restaure le pitch du keyframe au relâchement. Un
 **double-tap** (deux appuis rapprochés) recentre la cible sur le point courant
-de la trace. Le pas de déplacement et le recentrage sont persistés avec le
-keyframe.
+de la trace. Pendant le déplacement, la **croix de visée** du poste est
+affichée au centre de la carte (agrandie et contrastée). Un double-tap sur un
+pad **Pitch** ou **Zoom** le remet à sa valeur par défaut (`pitchDefaut` /
+`zoomDefaut`, 60° / 16,0). Le pas de déplacement et le recentrage sont
+persistés avec le keyframe.
 
 Les gestes utilisent les événements pointeur (`touch-action: none`) avec écho
 local optimiste ; les valeurs sont réconciliées par l'instantané (fenêtre de
@@ -220,6 +223,10 @@ les pairs Tailscale, port, devices connectés, légende des couleurs).
   commandes, pas un moniteur.
 - macOS/Windows peuvent demander l'autorisation du pare-feu à la première
   écoute du port.
+- **Écran allumé** : la page demande `navigator.wakeLock.request('screen')` au
+  chargement et au retour de visibilité, avec réessai au premier appui.
+  L'API exige un contexte sécurisé (HTTPS ou localhost) : sur le HTTP du
+  tailnet, elle peut être indisponible ; l'échec est silencieux.
 
 ## 10. Recette
 

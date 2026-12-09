@@ -2,8 +2,8 @@
   <div v-if="editionStore.hasKeyframes" class="camera-editor">
     <!-- Mode 2 : le curseur est sur un point de RdV → widgets d'édition. -->
     <template v-if="isOnRdv">
-      <!-- Croix de visée bleue au centre de l'écran (visible en mode cible). -->
-      <div v-if="targetingMode" class="crosshair" />
+      <!-- Croix de visée bleue au centre de l'écran (Cible ON ou télécommande). -->
+      <div v-if="targetingMode || editionStore.remoteTargeting" class="crosshair" />
 
       <!-- Bloc droit : switch Cible (à gauche) + sliders Pitch/Zoom (à droite) -->
       <div class="right-stack">
@@ -709,27 +709,30 @@ onUnmounted(() => {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 20px;
-  height: 20px;
+  width: 52px;
+  height: 52px;
+  margin: -26px 0 0 -26px;
   pointer-events: none;
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9));
 }
 .crosshair::before,
 .crosshair::after {
   content: '';
   position: absolute;
   background: rgb(var(--v-theme-primary));
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
 }
 .crosshair::before {
   left: 50%;
   top: 0;
-  width: 2px;
+  width: 4px;
   height: 100%;
   transform: translateX(-50%);
 }
 .crosshair::after {
   top: 50%;
   left: 0;
-  height: 2px;
+  height: 4px;
   width: 100%;
   transform: translateY(-50%);
 }
