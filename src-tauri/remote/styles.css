@@ -145,44 +145,45 @@ body {
   color: #ffb3ad;
 }
 
-/* --- État du maintien d'écran (Wake Lock) --- */
-.wake-indicator {
+/* --- État du maintien d'écran (Wake Lock) : barre en bas de page --- */
+.wake-bar {
   position: fixed;
-  top: calc(3px + env(safe-area-inset-top));
-  right: calc(3px + env(safe-area-inset-right));
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
+  left: 50%;
+  bottom: calc(2px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: 110px;
+  height: 4px;
+  border-radius: 999px;
   z-index: 80;
   background: var(--muted);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
-.wake-indicator.active {
+.wake-bar.active {
   background: var(--green);
 }
-.wake-indicator.inactive {
+.wake-bar.inactive {
   background: var(--warn);
 }
-.wake-indicator.unsupported {
+.wake-bar.unsupported {
   background: var(--danger);
 }
 
 .wake-banner {
   position: fixed;
   left: 50%;
-  bottom: calc(64px + env(safe-area-inset-bottom));
+  bottom: calc(8px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 70;
-  max-width: min(92vw, 520px);
-  padding: 8px 14px;
-  border-radius: 10px;
+  max-width: min(94vw, 640px);
+  padding: 4px 10px;
+  border-radius: 8px;
   border: 1px solid rgba(255, 152, 0, 0.5);
   background: rgba(30, 22, 8, 0.92);
   backdrop-filter: blur(4px);
   color: #ffd08a;
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.3;
   text-align: center;
   pointer-events: none;
 }

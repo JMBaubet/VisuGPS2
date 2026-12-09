@@ -229,14 +229,14 @@ les pairs Tailscale, port, devices connectés, légende des couleurs).
   écoute du port.
 - **Écran allumé** : la page demande `navigator.wakeLock.request('screen')` au
   chargement, à **chaque appui** tant que le verrou n'est pas tenu, et au
-  retour de visibilité. Un point d'état dans le coin supérieur droit (vert
-  tenu, orange non tenu, rouge non supporté) et un bandeau d'aide signalent
-  l'état. L'API exige un **contexte sécurisé** (HTTPS) ; sur iOS, Safari
-  n'accorde le verrou qu'après un **vrai toucher**, le **mode économie
-  d'énergie** (Auto-Lock 30 s) peut le neutraliser, et l'**écran d'accueil**
-  (PWA) ne le supporte qu'à partir d'iOS 18.4 — la page invite alors à ouvrir
-  dans Safari. La fenêtre Télécommande du poste affiche l'état HTTPS, le
-  certificat et le bouton **Renouveler**.
+  retour de visibilité. Une **petite barre d'état en bas de page** (verte
+  tenue, orange non tenue, rouge non supportée) et un bandeau d'aide placé
+  juste au-dessus signalent l'état. L'API exige un **contexte sécurisé**
+  (HTTPS) ; sur iOS, Safari n'accorde le verrou qu'après un **vrai toucher**,
+  le **mode économie d'énergie** (Auto-Lock 30 s) peut le neutraliser, et
+  l'**écran d'accueil** (PWA) ne le supporte qu'à partir d'iOS 18.4 — la page
+  invite alors à ouvrir dans Safari. La fenêtre Télécommande du poste affiche
+  l'état HTTPS, le certificat et le bouton **Renouveler**.
 
 ## 10. Recette
 

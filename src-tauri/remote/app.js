@@ -780,7 +780,7 @@ function hideWakeBanner() {
 }
 
 function updateWakeIndicator() {
-  const indicator = $('wake-indicator')
+  const indicator = $('wake-bar')
   if (!indicator) return
   const supported = wakeLockSupported()
   const active = !!wakeLock && !wakeLock.released
