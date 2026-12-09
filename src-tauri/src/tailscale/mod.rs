@@ -16,6 +16,7 @@
 
 pub mod cli;
 pub mod commands;
+pub mod peers;
 pub mod types;
 
 #[cfg(test)]

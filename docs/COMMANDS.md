@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (111 commandes)
+## Catalogue (121 commandes)
 
 ### Application
 
@@ -219,10 +219,83 @@ payload v1.9 et n'est donc plus envoyé. Il reste toléré en lecture dans
 | `tailscale_status` | `async () -> Result<TailscaleStatus, String>` | Sonde `tailscale status --json`. Ne rend jamais d'erreur : un CLI introuvable donne `installed = false`. `running` vaut vrai seulement si `BackendState == "Running"`. |
 | `tailscale_start` | `async () -> Result<TailscaleStatus, String>` | Lance `tailscale up` (30 s max) si l'état n'est pas `Running`, puis re-sonde. `TAILSCALE_LOGIN_REQUIRED` quand une authentification est nécessaire (`NeedsLogin`). |
 | `tailscale_stop` | `async () -> Result<TailscaleStatus, String>` | Lance `tailscale down` (15 s max), puis re-sonde. Idempotent si la machine est déjà déconnectée. |
+| `tailscale_peers` | `async () -> Result<TailscalePeersPayload, String>` | Lit `status --json` et rend l'IP du poste (`selfIp`, `selfHostname`) et les pairs du tailnet (`ip`, `hostname`, `dnsName`, `os`, `online`). Utilisé par le dialogue d'appairage de la télécommande ; liste vide si le CLI ne répond pas. |
 
 **Type IPC** : `TailscaleStatus` : `installed` (bool), `running` (bool),
 `backendState` (`Running`, `Stopped`, `NeedsLogin`, `NoState`…), `version`
 (chaîne ou `null`).
+
+**Type IPC** : `TailscalePeersPayload` :
+```rust
+pub struct TailscalePeer {
+    pub ip: String,             // première IPv4 du pair (100.x.y.z)
+    pub hostname: String,
+    pub dns_name: Option<String>,
+    pub os: Option<String>,
+    pub online: bool,
+}
+pub struct TailscalePeersPayload {
+    pub self_ip: Option<String>,
+    pub self_hostname: Option<String>,
+    pub peers: Vec<TailscalePeer>,
+}
+```
+
+### Télécommande (`remote/commands.rs`)
+
+> Serveur HTTP local (Axum) joignable via le tailnet, qui sert une page device
+> statique (`src-tauri/remote/`) et relaie les commandes vers la vue Édition
+> caméra. Le serveur écoute sur `0.0.0.0:{port}` (défaut 17890) et filtre
+> toutes les routes `/api/*` par une liste blanche de 5 adresses au plus.
+> Configuration persistée dans `remote.json` (dossier du mode actif) :
+> `{ port, authorized_ips, auto_start }`.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `remote_status` | `async (manager) -> Result<RemoteStatus, String>` | État de la liaison pour l'icône : serveur actif, port, IP du poste, adresses autorisées, période de heartbeat et devices vus récemment. |
+| `remote_start` | `async (app, manager) -> Result<(), String>` | Démarre le serveur sur le port configuré (idempotent). |
+| `remote_stop` | `async (manager) -> Result<(), String>` | Arrête le serveur (la configuration est conservée). |
+| `remote_set_port` | `async (app, manager, port) -> Result<(), String>` | Valide le port (1024–65535), redémarre le serveur et persiste. En cas d'échec (port occupé), l'ancien service est remis en route. |
+| `remote_get_qr` | `async (manager) -> Result<QrPayload, String>` | Résout l'IP Tailscale du poste et rend l'URL + le SVG du QR. `REMOTE_NO_TAILSCALE_IP` si Tailscale n'est pas connecté. |
+| `remote_add_ip` | `async (manager, ip) -> Result<Vec<String>, String>` | Autorise une adresse (max 5, idempotent) et rend la liste. `REMOTE_WHITELIST_FULL`, `REMOTE_INVALID_IP`. |
+| `remote_remove_ip` | `async (manager, ip) -> Result<Vec<String>, String>` | Retire une adresse, déconnecte le device associé et rend la liste. |
+| `remote_kick_device` | `async (manager, ip) -> Result<(), String>` | Déconnecte un device sans toucher à la liste blanche. |
+| `remote_push_event` | `async (manager, key, value) -> Result<(), String>` | Met à jour l'état miroir et diffuse `{ key, value }` en SSE (instantané d'édition poussé par le desktop). |
+
+**Type IPC** : `RemoteStatus` :
+```rust
+pub struct RemoteDevice {
+    pub ip: String,
+    pub connected: bool,                 // au moins un flux SSE ouvert
+    pub last_heartbeat_ago_ms: Option<u64>,
+}
+pub struct RemoteStatus {
+    pub running: bool,
+    pub port: u16,
+    pub server_ip: Option<String>,
+    pub authorized_ips: Vec<String>,
+    pub heartbeat_interval_ms: u64,      // 2000 ms
+    pub devices: Vec<RemoteDevice>,
+}
+```
+
+**Type IPC** : `QrPayload` : `svg` (SVG généré par Rust) et `url`
+(`http://{ip}:{port}/`).
+
+**Routes HTTP servies par le serveur** :
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/` (+ `/styles.css`, `/app.js`) | Page device embarquée (`rust-embed`). |
+| GET | `/api/state` | `{ ip, heartbeatIntervalMs, state }` — état initial du device. |
+| GET | `/api/events` | Flux SSE descendant (`data: {"key":"app_state","value":…}`), keepalive 5 s. |
+| POST | `/api/message` | `CommunicationMessage { type, key, value }` : heartbeat interne ou événement Tauri. |
+| POST | `/api/disconnect` | Déconnecte le device appelant (diffuse `{"key":"disconnect","value":ip}`). |
+| GET | `/api/health` | `ok` (sonde locale). |
+
+**Événements Tauri** :
+- `tailremote:message_received` — message montant d'un device (`CommunicationMessage`) ;
+- `tailremote:devices_changed` — connexion/déconnexion (le frontend rafraîchit `remote_status` et pousse l'instantané).
 
 ### Informations de circuit (`trace_info.rs`)
 
@@ -990,4 +1063,4 @@ await invoke('update_trace', {
 
 ---
 
-**Dernière mise à jour** : 2026-12-05
+**Dernière mise à jour** : 2026-12-09

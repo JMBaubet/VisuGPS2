@@ -6,6 +6,7 @@
 //! deux actions rendent une erreur préfixée `TAILSCALE_*`.
 
 use super::cli;
+use super::peers::{self, TailscalePeersPayload};
 use super::types::TailscaleStatus;
 
 /// Sonde `tailscale status --json` : état d'installation et de connexion.
@@ -24,4 +25,10 @@ pub async fn tailscale_start() -> Result<TailscaleStatus, String> {
 #[tauri::command]
 pub async fn tailscale_stop() -> Result<TailscaleStatus, String> {
     cli::stop().await
+}
+
+/// Adresse du poste et pairs du tailnet (appairage de la télécommande).
+#[tauri::command]
+pub async fn tailscale_peers() -> Result<TailscalePeersPayload, String> {
+    Ok(peers::peers().await)
 }

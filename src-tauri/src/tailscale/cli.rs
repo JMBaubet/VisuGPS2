@@ -157,6 +157,23 @@ async fn read_status(binary: &Path) -> Option<(String, Option<String>)> {
     Some(("NoState".to_string(), None))
 }
 
+/// Lit la sortie brute de `status --json` (premier binaire qui rend un JSON).
+///
+/// Sert au module « Télécommande » pour découvrir l'IP du poste et les pairs
+/// du tailnet sans dupliquer la résolution du binaire.
+pub(crate) async fn read_status_json() -> Option<String> {
+    for binary in candidate_paths() {
+        let Ok(output) = run(&binary, &["status", "--json"], STATUS_TIMEOUT).await else {
+            continue;
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        if serde_json::from_str::<serde_json::Value>(stdout.trim()).is_ok() {
+            return Some(stdout);
+        }
+    }
+    None
+}
+
 /// Lit `BackendState` et `Version` dans la sortie de `status --json`.
 pub(crate) fn parse_status_json(stdout: &str) -> Option<(String, Option<String>)> {
     let value: serde_json::Value = serde_json::from_str(stdout).ok()?;

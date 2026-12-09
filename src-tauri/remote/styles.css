@@ -1,0 +1,511 @@
+:root {
+  --bg: #0f1215;
+  --panel: #1b2026;
+  --panel-2: #232a32;
+  --line: #333c47;
+  --text: #f1f4f7;
+  --muted: #9aa7b4;
+  --ok: #4caf50;
+  --warn: #ff9800;
+  --danger: #f44336;
+  --blue: #2196f3;
+  --green: #7ee08a;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overscroll-behavior: none;
+  /* Safari iOS ignore `user-scalable=no` : `manipulation` désactive le zoom
+     par double-tap sans bloquer les appuis rapides ni le défilement. */
+  touch-action: manipulation;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+#app {
+  height: 100dvh;
+}
+
+.screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* --- Bandeau transitoire de reconnexion --- */
+.connection-banner {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #7a4b12;
+  background: rgba(255, 152, 0, 0.18);
+  backdrop-filter: blur(4px);
+  color: #ffc46b;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+/* --- Écrans centrés --- */
+.center {
+  margin: auto;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.center.grow {
+  flex: 1;
+  margin: 0;
+  justify-content: center;
+}
+.center h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.center p {
+  margin: 0;
+  max-width: 320px;
+}
+.muted {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.spinner {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 4px solid var(--line);
+  border-top-color: var(--blue);
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- Accueil desktop --- */
+.accueil {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 24px;
+}
+.accueil h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 600;
+}
+
+/* --- Boutons génériques --- */
+.btn {
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.btn:active {
+  background: var(--panel-2);
+}
+.btn.danger {
+  border-color: #6d2a25;
+  color: #ffb3ad;
+}
+
+/* --- Mise en page commune --- */
+.layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+}
+
+/* --- Hors keyframe : 6 colonnes × 3 rangées égales --- */
+.layout.outside {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+#btn-aspect {
+  grid-area: 1 / 1 / 2 / 2;
+}
+#btn-validation {
+  grid-area: 1 / 2 / 2 / 5;
+}
+#btn-mode {
+  grid-area: 1 / 5 / 2 / 7;
+}
+#btn-prev {
+  grid-area: 2 / 1 / 3 / 2;
+}
+#btn-add {
+  grid-area: 2 / 2 / 3 / 5;
+}
+#btn-next {
+  grid-area: 2 / 5 / 3 / 6;
+}
+#km {
+  grid-area: 2 / 6 / 3 / 7;
+}
+#btn-start {
+  grid-area: 3 / 1 / 4 / 2;
+}
+#btn-play-out {
+  grid-area: 3 / 2 / 4 / 5;
+}
+#btn-accel {
+  grid-area: 3 / 5 / 4 / 6;
+}
+#btn-end {
+  grid-area: 3 / 6 / 4 / 7;
+}
+
+/* --- Sur keyframe : 1/6 + 4/6 + 1/6 --- */
+.layout.keyframe {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+}
+.kf-side {
+  grid-column: span 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+.kf-center {
+  grid-column: span 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* --- Tuiles --- */
+.tile {
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 6px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tile:active {
+  background: var(--panel-2);
+}
+.tile[disabled] {
+  opacity: 0.35;
+}
+.tile.icon {
+  font-size: 22px;
+}
+.tile svg {
+  width: 26px;
+  height: 26px;
+  fill: currentColor;
+  display: block;
+}
+.tile.green {
+  color: var(--green);
+}
+.tile.danger {
+  color: #ff8b84;
+  border-color: #6d2a25;
+}
+.tile.small {
+  font-size: 14px;
+}
+.tile.small small {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.tile small {
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.tile.active {
+  border-color: var(--blue);
+  color: #9bccff;
+}
+
+/* Bouton Valider / Invalider fusionné : état courant, couleur de l'état. */
+.tile.state-invalid {
+  color: #ff8b84;
+  border-color: #6d2a25;
+}
+.tile.state-valid {
+  color: var(--text);
+  border-color: var(--line);
+}
+
+/* Bouton « + Keyframe » : icône de cadre verte + libellé. */
+#btn-add {
+  flex-direction: row;
+  gap: 10px;
+  font-size: 20px;
+}
+#btn-add span {
+  white-space: nowrap;
+}
+#btn-add svg {
+  width: 30px;
+  height: 30px;
+  fill: var(--green);
+}
+
+/* --- HUD distance (1/6) --- */
+.km {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  text-align: center;
+  padding: 0 2px;
+  white-space: nowrap;
+}
+
+/* --- Pads de désignation (Pitch, Zoom, Cible) : aucune barre ni curseur --- */
+.label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.value {
+  flex: 0 0 auto;
+  height: 52px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.value:active {
+  background: var(--panel-2);
+}
+.value[disabled] {
+  opacity: 0.4;
+}
+
+/* --- Boussole (cap) --- */
+.cap {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 5px 10px 8px;
+}
+.cap-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 20px;
+  margin-bottom: 2px;
+}
+.cap-head .label {
+  text-align: left;
+}
+.cap-value {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.compass {
+  position: relative;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  touch-action: none;
+}
+.compass-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  will-change: transform;
+}
+.compass-mark {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.compass-cardinal {
+  height: 14px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 14px;
+}
+.compass-degree {
+  font-size: 9px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.compass-mark:not(.major) .compass-cardinal {
+  visibility: hidden;
+}
+.compass-tick {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2px;
+  height: 100%;
+  background: #ff5252;
+  transform: translateX(-50%);
+  z-index: 2;
+}
+
+/* --- Boutons du centre (sur keyframe) --- */
+.kf-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.kf-buttons {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 8px;
+}
+.kf-buttons .tile {
+  min-height: 44px;
+}
+
+/* --- Touchpad cible --- */
+.touchpad {
+  flex: 1 1 auto;
+  min-height: 48px;
+  border-radius: 12px;
+  border: 2px dashed var(--line);
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.02),
+    rgba(255, 255, 255, 0.02) 8px,
+    transparent 8px,
+    transparent 16px
+  );
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.touchpad:active {
+  border-color: var(--blue);
+}
+.touchpad.locked {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* --- Portrait : l'IHM est masquée, invitation à passer en paysage. --- */
+.portrait-overlay {
+  display: none;
+}
+
+@media (orientation: portrait) {
+  #app > .screen {
+    display: none !important;
+  }
+  .portrait-overlay {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    padding: 36px;
+    text-align: center;
+    background: var(--bg);
+  }
+  .portrait-rotate {
+    width: 64px;
+    height: 64px;
+    fill: var(--blue);
+  }
+  .portrait-overlay h1 {
+    margin: 0;
+    max-width: 320px;
+    font-size: 22px;
+    line-height: 1.3;
+  }
+  .portrait-overlay p {
+    margin: 0;
+    max-width: 320px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+}

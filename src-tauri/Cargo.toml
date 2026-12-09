@@ -31,7 +31,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native"] }
 aes-gcm = "0.10"
 rand = "0.8"
 base64 = "0.22"
-tokio = { version = "1", features = ["fs", "io-util", "rt", "net", "process", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt", "net", "process", "time", "macros"] }
 # Module d'import GPX
 gpx = "0.10"
 geo = "0.29"
@@ -48,6 +48,15 @@ fs4 = "1.1"
 # `osmpbfreader`, utilisées directement pour parser `HeaderBlock` et `Blob`.
 flate2 = "1"
 protobuf = "3"
+# Serveur HTTP du module « Télécommande » (page device + flux SSE).
+axum = "0.8"
+tokio-stream = { version = "0.1", features = ["sync"] }
+async-stream = "0.3"
+# Interface de la télécommande embarquée dans le binaire (HTML/CSS/JS).
+# En debug, les fichiers sont relus sur disque ; en release, ils sont inclus.
+rust-embed = "8"
+# Génération du QR code d'appairage (URL du serveur sur le tailnet).
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"

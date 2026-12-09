@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="theme-color" content="#0f1215" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>VisuGPS2 — Télécommande</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Bandeau transitoire : uniquement pendant une reconnexion SSE. -->
+      <div id="connection-banner" class="connection-banner" hidden>
+        Reconnexion…
+      </div>
+
+      <!-- En portrait : l'IHM est masquée, invitation à passer en paysage. -->
+      <div class="portrait-overlay">
+        <svg class="portrait-rotate" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12,4V1L8,5L12,9V6A6,6 0 1,1 6,12H4A8,8 0 1,0 12,4Z" />
+        </svg>
+        <h1>Passez l'appareil en format paysage</h1>
+        <p>La télécommande s'affiche en mode horizontal.</p>
+      </div>
+
+      <!-- Connexion / chargement -->
+      <section id="screen-connecting" class="screen">
+        <div class="center grow">
+          <div class="spinner"></div>
+          <p id="connecting-text">Connexion…</p>
+        </div>
+      </section>
+
+      <!-- Adresse non autorisée (403) -->
+      <section id="screen-forbidden" class="screen" hidden>
+        <div class="center grow">
+          <h1>Accès refusé</h1>
+          <p>Cette adresse n'est pas autorisée par VisuGPS2.</p>
+          <p class="muted">
+            Ajoutez l'adresse de cet appareil dans la fenêtre Télécommande du
+            poste, puis rechargez la page.
+          </p>
+          <button class="btn" data-action="reload">Recharger</button>
+        </div>
+      </section>
+
+      <!-- Déconnexion explicite -->
+      <section id="screen-disconnected" class="screen" hidden>
+        <div class="center grow">
+          <h1>Déconnecté</h1>
+          <p class="muted">La télécommande est déconnectée du poste.</p>
+          <button class="btn" data-action="reload">Reconnecter</button>
+        </div>
+      </section>
+
+      <!-- Accueil desktop -->
+      <section id="screen-accueil" class="screen" hidden>
+        <main class="accueil">
+          <h1>Accueil</h1>
+          <button id="btn-disconnect-home" class="btn danger">Déconnexion</button>
+        </main>
+      </section>
+
+      <!-- Édition caméra -->
+      <section id="screen-edition" class="screen" hidden>
+        <div id="edition-loading" class="center grow" hidden>
+          <div class="spinner"></div>
+          <p>Chargement de l'édition…</p>
+        </div>
+
+        <!-- Hors keyframe : grille 6 colonnes × 3 rangées -->
+        <div id="layout-outside" class="layout outside" hidden>
+          <button id="btn-aspect" class="tile" title="Basculer le format">
+            <span id="aspect-current">16/9</span>
+            <small id="aspect-other">→ 4/3</small>
+          </button>
+
+          <button
+            id="btn-validation"
+            class="tile state-invalid"
+            title="Valider / invalider le segment courant"
+          >
+            invalider
+          </button>
+
+          <button id="btn-mode" class="tile small" title="Mode validation / lecture">
+            Mode
+            <small id="mode-label">lecture</small>
+          </button>
+
+          <button id="btn-prev" class="tile icon green" title="Keyframe précédent">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z" />
+            </svg>
+          </button>
+
+          <button id="btn-add" class="tile add-kf" title="Ajouter un keyframe">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                d="M7,1C5.9,1 5,1.9 5,3V21C5,22.1 5.9,23 7,23H17C18.1,23 19,22.1 19,21V3C19,1.9 18.1,1 17,1H7M7,3H17V21H7V3Z"
+              />
+            </svg>
+            <span>+ Keyframe</span>
+          </button>
+
+          <button id="btn-next" class="tile icon green" title="Keyframe suivant">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z" />
+            </svg>
+          </button>
+
+          <span id="km" class="km">Km : 0.0</span>
+
+          <button id="btn-start" class="tile icon" title="Point de départ">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6,5H8V19H6V5M10,12L19,5V19L10,12Z" />
+            </svg>
+          </button>
+
+          <button id="btn-play-out" class="tile icon" title="Lecture / Pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8,5.14V19.14L19,12.14L8,5.14Z" />
+            </svg>
+          </button>
+
+          <button id="btn-accel" class="tile icon" title="Lecture accélérée">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3,6V18L10,12L3,6M11,6V18L18,12L11,6" />
+            </svg>
+          </button>
+
+          <button id="btn-end" class="tile icon" title="Point d'arrivée">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M16,5H18V19H16V5M5,5V19L14,12L5,5Z" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Sur un keyframe : colonnes 1/6 + 4/6 + 1/6 -->
+        <div id="layout-keyframe" class="layout keyframe" hidden>
+          <div class="kf-side">
+            <div id="pitch-track" class="touchpad"><span>Pitch</span></div>
+            <button id="btn-pitch" class="value" title="Réinitialiser le pitch">
+              60°
+            </button>
+          </div>
+
+          <div class="kf-center">
+            <div class="cap">
+              <div class="cap-head">
+                <span class="label">CAP</span>
+                <span id="cap-value" class="cap-value">0°</span>
+              </div>
+              <div id="compass" class="compass">
+                <div id="compass-strip" class="compass-strip"></div>
+                <div class="compass-tick"></div>
+              </div>
+            </div>
+
+            <div class="kf-body">
+              <div class="kf-buttons">
+              <button id="btn-prev-kf" class="tile icon green" title="Keyframe précédent">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z" />
+                </svg>
+              </button>
+              <button id="btn-next-kf" class="tile icon green" title="Keyframe suivant">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z" />
+                </svg>
+              </button>
+              <button id="btn-play-kf" class="tile icon" title="Lecture / Pause">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8,5.14V19.14L19,12.14L8,5.14Z" />
+                </svg>
+              </button>
+              <button id="btn-delete" class="tile icon danger" title="Supprimer le keyframe">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z"
+                  />
+                </svg>
+              </button>
+            </div>
+
+              <div id="touchpad" class="touchpad"><span>Cible</span></div>
+            </div>
+          </div>
+
+          <div class="kf-side">
+            <div id="zoom-track" class="touchpad"><span>Zoom</span></div>
+            <button id="btn-zoom" class="value" title="Réinitialiser le zoom">
+              16.0
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

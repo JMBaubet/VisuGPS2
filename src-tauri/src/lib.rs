@@ -13,6 +13,7 @@ mod hermes;
 mod tailscale;
 mod osm;
 mod trace_info;
+mod remote;
 
 use display::{get_displays, open_second_window, close_second_window};
 use tauri::Manager;
@@ -35,6 +36,19 @@ pub fn run() {
 
             // Initialisation de la logique des fenêtres et des affichages
             display::setup_display(app)?;
+
+            // Télécommande : configuration lue sur disque, serveur démarré en
+            // tâche de fond si `auto_start` est actif. Un échec de bind (port
+            // occupé) ne bloque pas l'application : l'icône le signalera.
+            let remote_manager = remote::init(app.handle())?;
+            app.manage(remote_manager.clone());
+            let remote_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = remote::start_auto(&remote_manager, &remote_app).await {
+                    eprintln!("[télécommande] démarrage impossible : {error}");
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -141,6 +155,16 @@ pub fn run() {
             tailscale::commands::tailscale_status,
             tailscale::commands::tailscale_start,
             tailscale::commands::tailscale_stop,
+            tailscale::commands::tailscale_peers,
+            remote::remote_status,
+            remote::remote_start,
+            remote::remote_stop,
+            remote::remote_set_port,
+            remote::remote_get_qr,
+            remote::remote_add_ip,
+            remote::remote_remove_ip,
+            remote::remote_kick_device,
+            remote::remote_push_event,
             osm::commands::osm_support_overview,
             osm::commands::osm_region_catalog,
             osm::commands::osm_region_size,
