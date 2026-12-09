@@ -7,6 +7,7 @@ import { useTailscaleStore } from '../../stores/tailscale'
 import ModeExecutionBtnToggle from '../ModeExecutionBtnToggle.vue'
 import HermesStatusChip from './HermesStatusChip.vue'
 import OsmStatusButton from './OsmStatusButton.vue'
+import RemoteStatusButton from './RemoteStatusButton.vue'
 
 const appStore = useAppStore()
 const tailscaleStore = useTailscaleStore()
@@ -69,6 +70,8 @@ onUnmounted(() => {
     ></v-icon>
 
     <HermesStatusChip />
+
+    <RemoteStatusButton />
 
     <OsmStatusButton />
 
