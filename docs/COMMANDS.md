@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (121 commandes)
+## Catalogue (122 commandes)
 
 ### Application
 
@@ -237,26 +237,30 @@ pub struct TailscalePeer {
 pub struct TailscalePeersPayload {
     pub self_ip: Option<String>,
     pub self_hostname: Option<String>,
+    pub self_dns_name: Option<String>,   // nom MagicDNS complet, sans point final
     pub peers: Vec<TailscalePeer>,
 }
 ```
 
 ### Télécommande (`remote/commands.rs`)
 
-> Serveur HTTP local (Axum) joignable via le tailnet, qui sert une page device
-> statique (`src-tauri/remote/`) et relaie les commandes vers la vue Édition
-> caméra. Le serveur écoute sur `0.0.0.0:{port}` (défaut 17890) et filtre
-> toutes les routes `/api/*` par une liste blanche de 5 adresses au plus.
+> Serveur HTTP/HTTPS local (Axum) joignable via le tailnet, qui sert une page
+> device statique (`src-tauri/remote/`) et relaie les commandes vers la vue
+> Édition caméra. Le serveur écoute sur `0.0.0.0:{port}` (défaut 17890) et
+> filtre toutes les routes `/api/*` par une liste blanche de 5 adresses au plus.
 > Configuration persistée dans `remote.json` (dossier du mode actif) :
-> `{ port, authorized_ips, auto_start }`.
+> `{ port, authorized_ips, auto_start, https }`. En HTTPS, le certificat est
+> émis par `tailscale cert` pour le nom MagicDNS du poste et stocké dans
+> `<mode>/remote-tls/` (renouvelé après 60 jours).
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
-| `remote_status` | `async (manager) -> Result<RemoteStatus, String>` | État de la liaison pour l'icône : serveur actif, port, IP du poste, adresses autorisées, période de heartbeat et devices vus récemment. |
-| `remote_start` | `async (app, manager) -> Result<(), String>` | Démarre le serveur sur le port configuré (idempotent). |
+| `remote_status` | `async (manager) -> Result<RemoteStatus, String>` | État de la liaison pour l'icône : serveur actif, port, IP du poste, adresses autorisées, période de heartbeat, devices vus récemment, mode HTTPS, URL réelle, expiration et erreur de certificat. |
+| `remote_start` | `async (app, manager) -> Result<(), String>` | Démarre le serveur sur le port configuré (idempotent, TLS si possible). |
 | `remote_stop` | `async (manager) -> Result<(), String>` | Arrête le serveur (la configuration est conservée). |
+| `remote_refresh_certificate` | `async (app, manager, force?) -> Result<RemoteStatus, String>` | Réémet le certificat TLS (`tailscale cert`), redémarre le serveur et rend l'état à jour. `force = true` (défaut) réémet même si le certificat est frais. |
 | `remote_set_port` | `async (app, manager, port) -> Result<(), String>` | Valide le port (1024–65535), redémarre le serveur et persiste. En cas d'échec (port occupé), l'ancien service est remis en route. |
-| `remote_get_qr` | `async (manager) -> Result<QrPayload, String>` | Résout l'IP Tailscale du poste et rend l'URL + le SVG du QR. `REMOTE_NO_TAILSCALE_IP` si Tailscale n'est pas connecté. |
+| `remote_get_qr` | `async (manager) -> Result<QrPayload, String>` | Rend l'URL + le SVG du QR : `https://{dns}:{port}/` si le serveur est en TLS, sinon `http://{ip}:{port}/`. `REMOTE_NO_TAILSCALE_DNS` / `REMOTE_NO_TAILSCALE_IP` si l'adresse manque. |
 | `remote_add_ip` | `async (manager, ip) -> Result<Vec<String>, String>` | Autorise une adresse (max 5, idempotent) et rend la liste. `REMOTE_WHITELIST_FULL`, `REMOTE_INVALID_IP`. |
 | `remote_remove_ip` | `async (manager, ip) -> Result<Vec<String>, String>` | Retire une adresse, déconnecte le device associé et rend la liste. |
 | `remote_kick_device` | `async (manager, ip) -> Result<(), String>` | Déconnecte un device sans toucher à la liste blanche. |
@@ -276,6 +280,11 @@ pub struct RemoteStatus {
     pub authorized_ips: Vec<String>,
     pub heartbeat_interval_ms: u64,      // 2000 ms
     pub devices: Vec<RemoteDevice>,
+    pub https: bool,                     // serveur courant en TLS
+    pub https_enabled: bool,             // HTTPS demandé dans remote.json
+    pub url: Option<String>,             // https://dns:port/ ou http://ip:port/
+    pub cert_expires_at: Option<String>, // RFC 3339 (approché)
+    pub cert_error: Option<String>,      // REMOTE_TLS_*
 }
 ```
 

@@ -31,6 +31,19 @@ pub async fn remote_stop(manager: State<'_, Arc<RemoteManager>>) -> Result<(), S
     Ok(())
 }
 
+/// Réémet le certificat TLS Tailscale et redémarre le serveur en HTTPS.
+///
+/// `force` réémet même si le certificat est frais ; à défaut, l'émission n'a
+/// lieu que si nécessaire.
+#[tauri::command]
+pub async fn remote_refresh_certificate(
+    app: AppHandle,
+    manager: State<'_, Arc<RemoteManager>>,
+    force: Option<bool>,
+) -> Result<RemoteStatus, String> {
+    super::refresh_certificate(manager.inner(), &app, force.unwrap_or(true)).await
+}
+
 /// Change le port d'écoute (redémarre le serveur).
 #[tauri::command]
 pub async fn remote_set_port(

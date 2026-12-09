@@ -26,6 +26,8 @@ pub struct TailscalePeer {
 pub struct TailscalePeersPayload {
     pub self_ip: Option<String>,
     pub self_hostname: Option<String>,
+    /// Nom MagicDNS complet du poste, sans le point final.
+    pub self_dns_name: Option<String>,
     pub peers: Vec<TailscalePeer>,
 }
 
@@ -34,6 +36,7 @@ impl TailscalePeersPayload {
         Self {
             self_ip: None,
             self_hostname: None,
+            self_dns_name: None,
             peers: Vec::new(),
         }
     }
@@ -58,6 +61,10 @@ pub(crate) fn parse_peers_json(text: &str) -> TailscalePeersPayload {
         .and_then(|block| block.get("HostName"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let self_dns_name = self_block
+        .and_then(|block| block.get("DNSName"))
+        .and_then(Value::as_str)
+        .map(|name| name.trim_end_matches('.').to_string());
 
     let mut peers: Vec<TailscalePeer> = value
         .get("Peer")
@@ -95,6 +102,7 @@ pub(crate) fn parse_peers_json(text: &str) -> TailscalePeersPayload {
     TailscalePeersPayload {
         self_ip,
         self_hostname,
+        self_dns_name,
         peers,
     }
 }
@@ -117,6 +125,7 @@ mod tests {
         "BackendState": "Running",
         "Self": {
             "HostName": "desktop",
+            "DNSName": "desktop.tailnet.ts.net.",
             "TailscaleIPs": ["100.64.0.1", "fd7a:115c::1"]
         },
         "Peer": {
@@ -141,6 +150,10 @@ mod tests {
         let payload = parse_peers_json(SAMPLE);
         assert_eq!(payload.self_ip.as_deref(), Some("100.64.0.1"));
         assert_eq!(payload.self_hostname.as_deref(), Some("desktop"));
+        assert_eq!(
+            payload.self_dns_name.as_deref(),
+            Some("desktop.tailnet.ts.net")
+        );
         assert_eq!(payload.peers.len(), 2);
         // En ligne d'abord.
         assert_eq!(payload.peers[0].ip, "100.64.0.2");

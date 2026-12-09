@@ -1,19 +1,27 @@
 //! Construction de l'URL d'appairage et du QR code SVG.
 //!
-//! Le device ouvre `http://{ip tailscale}:{port}/` : le serveur Axum sert la
-//! page et accepte ensuite les échanges SSE/POST depuis cette même origine.
+//! Le device ouvre `http://{ip tailscale}:{port}/` ou
+//! `https://{nom magicdns}:{port}/` : le serveur Axum sert la page et accepte
+//! ensuite les échanges SSE/POST depuis cette même origine.
 
 use qrcode::QrCode;
 use qrcode::render::svg;
 
-/// Construit l'URL servie au device (IPv6 entre crochets au besoin).
-pub fn build_url(ip: &str, port: u16) -> String {
-    let host = if ip.contains(':') {
-        format!("[{ip}]")
+/// Construit une URL avec un schéma explicite (`http` ou `https`).
+///
+/// Le port est omis quand il s'agit du port par défaut du schéma (80 / 443).
+pub fn build_url_with_scheme(scheme: &str, host: &str, port: u16) -> String {
+    let host = if host.contains(':') {
+        format!("[{host}]")
     } else {
-        ip.to_string()
+        host.to_string()
     };
-    format!("http://{host}:{port}/")
+    let is_default_port = (scheme == "http" && port == 80) || (scheme == "https" && port == 443);
+    if is_default_port {
+        format!("{scheme}://{host}/")
+    } else {
+        format!("{scheme}://{host}:{port}/")
+    }
 }
 
 /// Rend l'URL sous forme de QR code SVG (carré, marge blanche).

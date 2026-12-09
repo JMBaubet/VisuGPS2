@@ -38,6 +38,12 @@ pub mod codes {
     pub const INVALID_IP: &str = "REMOTE_INVALID_IP";
     /// Tailscale n'est pas connecté ou ne fournit pas d'adresse.
     pub const NO_TAILSCALE_IP: &str = "REMOTE_NO_TAILSCALE_IP";
+    /// Le nom MagicDNS du poste est indisponible (HTTPS impossible).
+    pub const NO_TAILSCALE_DNS: &str = "REMOTE_NO_TAILSCALE_DNS";
+    /// HTTPS Certificates n'est pas activé dans la console Tailscale.
+    pub const TLS_DISABLED: &str = "REMOTE_TLS_DISABLED";
+    /// Le certificat TLS n'a pas pu être émis.
+    pub const TLS_ISSUE: &str = "REMOTE_TLS_ISSUE";
     /// Le serveur n'a pas pu démarrer.
     pub const START_FAILED: &str = "REMOTE_START_FAILED";
 }
@@ -57,9 +63,16 @@ pub struct RemoteConfig {
     /// Démarrage automatique du serveur au lancement de l'application.
     #[serde(default = "default_auto_start")]
     pub auto_start: bool,
+    /// Tenter de servir en HTTPS (certificat Tailscale). Repli HTTP sinon.
+    #[serde(default = "default_https")]
+    pub https: bool,
 }
 
 fn default_auto_start() -> bool {
+    true
+}
+
+fn default_https() -> bool {
     true
 }
 
@@ -69,6 +82,7 @@ impl Default for RemoteConfig {
             port: DEFAULT_PORT,
             authorized_ips: Vec::new(),
             auto_start: true,
+            https: true,
         }
     }
 }
@@ -185,6 +199,16 @@ pub struct RemoteStatus {
     pub heartbeat_interval_ms: u64,
     /// Devices vus récemment (connectés ou en attente).
     pub devices: Vec<RemoteDevice>,
+    /// Le serveur écoute en TLS.
+    pub https: bool,
+    /// HTTPS demandé dans la configuration.
+    pub https_enabled: bool,
+    /// URL d'accès réelle (schéma + nom DNS ou IP + port), si connue.
+    pub url: Option<String>,
+    /// Date d'expiration approximative du certificat (RFC 3339).
+    pub cert_expires_at: Option<String>,
+    /// Dernière erreur d'émission du certificat.
+    pub cert_error: Option<String>,
 }
 
 /// QR d'appairage : SVG généré côté Rust + URL encodée.

@@ -25,6 +25,8 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const UP_TIMEOUT: Duration = Duration::from_secs(30);
 /// `tailscale down` déconnecte le nœud.
 const DOWN_TIMEOUT: Duration = Duration::from_secs(15);
+/// `tailscale cert` négocie avec l'ACME : marge large.
+const CERT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(target_os = "macos")]
 const CANDIDATES: &[&str] = &[
@@ -174,9 +176,98 @@ pub(crate) async fn read_status_json() -> Option<String> {
     None
 }
 
+/// Émet (ou renouvelle) un certificat TLS pour `domain` via `tailscale cert`.
+///
+/// Le CLI du bundle macOS est sandboxé et ne peut pas écrire hors de son
+/// conteneur : on lui demande donc le certificat et la clé sur **stdout**
+/// (`--cert-file - --key-file -`) puis on écrit les fichiers nous-mêmes.
+/// La sortie contient la chaîne de certificats puis la clé privée.
+pub(crate) async fn issue_certificate(
+    domain: &str,
+    cert_path: &Path,
+    key_path: &Path,
+) -> Result<(), String> {
+    let probe = probe().await;
+    let Some(binary) = probe.binary else {
+        return Err(coded(
+            codes::NOT_INSTALLED,
+            "Le CLI Tailscale est introuvable : impossible d'émettre le certificat.",
+        ));
+    };
+    let args = ["cert", "--cert-file", "-", "--key-file", "-", domain];
+    let output = match run(&binary, &args, CERT_TIMEOUT).await {
+        Ok(output) => output,
+        Err(RunError::Timeout) => {
+            return Err(coded(
+                codes::TIMEOUT,
+                "L'émission du certificat n'a pas abouti dans le délai imparti.",
+            ));
+        }
+        Err(RunError::Spawn(error)) => {
+            return Err(coded(
+                codes::FAILED,
+                format!("Émission du certificat impossible : {error}"),
+            ));
+        }
+    };
+    if !output.status.success() {
+        return Err(action_failure(
+            "émettre un certificat",
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        ));
+    }
+
+    let pem = String::from_utf8_lossy(&output.stdout);
+    let (cert_pem, key_pem) = split_certificate_pem(&pem).ok_or_else(|| {
+        coded(
+            codes::FAILED,
+            "Réponse du CLI Tailscale incomplète (certificat ou clé privée absente).",
+        )
+    })?;
+    if let Some(parent) = cert_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            coded(
+                codes::FAILED,
+                format!("Dossier du certificat inaccessible : {error}"),
+            )
+        })?;
+    }
+    std::fs::write(cert_path, cert_pem.as_bytes()).map_err(|error| {
+        coded(
+            codes::FAILED,
+            format!("Écriture du certificat impossible : {error}"),
+        )
+    })?;
+    std::fs::write(key_path, key_pem.as_bytes()).map_err(|error| {
+        coded(
+            codes::FAILED,
+            format!("Écriture de la clé privée impossible : {error}"),
+        )
+    })?;
+    Ok(())
+}
+
+/// Sépare la sortie de `tailscale cert` : chaîne de certificats puis clé.
+pub(crate) fn split_certificate_pem(pem: &str) -> Option<(String, String)> {
+    let key_start = pem
+        .find("-----BEGIN EC PRIVATE KEY-----")
+        .or_else(|| pem.find("-----BEGIN PRIVATE KEY-----"))
+        .or_else(|| pem.find("-----BEGIN RSA PRIVATE KEY-----"))?;
+    let (cert, key) = pem.split_at(key_start);
+    if !cert.contains("-----BEGIN CERTIFICATE-----") {
+        return None;
+    }
+    let cert = cert.trim_start().to_string();
+    let key = key.trim_start().to_string();
+    if cert.is_empty() || key.is_empty() {
+        return None;
+    }
+    Some((cert, key))
+}
+
 /// Lit `BackendState` et `Version` dans la sortie de `status --json`.
-pub(crate) fn parse_status_json(stdout: &str) -> Option<(String, Option<String>)> {
-    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
+pub(crate) fn parse_status_json(stdout: &str) -> Option<(String, Option<String>)> {    let value: serde_json::Value = serde_json::from_str(stdout).ok()?;
     let backend_state = value.get("BackendState")?.as_str()?.trim().to_string();
     if backend_state.is_empty() {
         return None;

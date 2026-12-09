@@ -43,11 +43,14 @@ pub fn run() {
             let remote_manager = remote::init(app.handle())?;
             app.manage(remote_manager.clone());
             let remote_app = app.handle().clone();
+            let renew_app = remote_app.clone();
+            let renew_manager = remote_manager.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = remote::start_auto(&remote_manager, &remote_app).await {
                     eprintln!("[télécommande] démarrage impossible : {error}");
                 }
             });
+            remote::spawn_renewal_task(renew_manager, renew_app);
 
             Ok(())
         })
@@ -159,6 +162,7 @@ pub fn run() {
             remote::remote_status,
             remote::remote_start,
             remote::remote_stop,
+            remote::remote_refresh_certificate,
             remote::remote_set_port,
             remote::remote_get_qr,
             remote::remote_add_ip,

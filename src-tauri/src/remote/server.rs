@@ -10,7 +10,8 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, TcpListener as StdTcpListener};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use axum_server::tls_rustls::RustlsConfig;
 use rust_embed::RustEmbed;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Emitter};
@@ -54,66 +56,48 @@ pub struct ServerShared {
     pub server_ip: RwLock<Option<String>>,
 }
 
+/// Fichiers TLS utilisés pour servir la page en HTTPS.
+#[derive(Debug, Clone)]
+pub struct TlsFiles {
+    pub cert: PathBuf,
+    pub key: PathBuf,
+}
+
+/// Mécanisme d'arrêt du serveur selon le mode (HTTP ou TLS).
+enum Shutdown {
+    Axum(oneshot::Sender<()>),
+    AxumServer(axum_server::Handle),
+}
+
 /// Poignée de vie du serveur (arrêt gracieux).
 pub struct ServerHandle {
-    shutdown: Option<oneshot::Sender<()>>,
+    shutdown: Option<Shutdown>,
     join: tauri::async_runtime::JoinHandle<()>,
 }
 
 impl ServerHandle {
     /// Arrête le serveur (au plus 2 s avant abandon de la tâche).
     pub async fn stop(mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        if let Some(shutdown) = self.shutdown.take() {
+            match shutdown {
+                Shutdown::Axum(tx) => {
+                    let _ = tx.send(());
+                }
+                Shutdown::AxumServer(handle) => handle.shutdown(),
+            }
         }
         let _ = tokio::time::timeout(Duration::from_secs(2), self.join).await;
     }
 }
 
-/// Démarre le serveur sur le port de la configuration.
+/// Démarre le serveur sur le port de la configuration, en TLS si demandé.
 pub async fn start(
     app: AppHandle,
     config: RemoteConfig,
+    tls: Option<TlsFiles>,
 ) -> Result<(ServerHandle, Arc<ServerShared>), String> {
     let config = config.sanitized();
-    let listener = TcpListener::bind(("0.0.0.0", config.port))
-        .await
-        .map_err(|error| {
-            if error.kind() == std::io::ErrorKind::AddrInUse {
-                coded(
-                    codes::PORT_IN_USE,
-                    format!(
-                        "Le port {} est déjà utilisé : choisissez un autre port.",
-                        config.port
-                    ),
-                )
-            } else {
-                coded(
-                    codes::START_FAILED,
-                    format!("Impossible d'écouter sur le port {} : {error}", config.port),
-                )
-            }
-        })?;
-    let port = listener
-        .local_addr()
-        .map_err(|error| {
-            coded(
-                codes::START_FAILED,
-                format!("Port local illisible : {error}"),
-            )
-        })?
-        .port();
-    // Le port effectivement écouté doit correspondre à la configuration.
-    if port != config.port {
-        return Err(coded(
-            codes::START_FAILED,
-            format!(
-                "Port inattendu à l'écoute : {port} (attendu {})",
-                config.port
-            ),
-        ));
-    }
-
+    let port = config.port;
     let (broadcast, _) = broadcast::channel(BROADCAST_CAPACITY);
     let shared = Arc::new(ServerShared {
         app: Some(app),
@@ -123,8 +107,50 @@ pub async fn start(
         config: RwLock::new(config),
         server_ip: RwLock::new(None),
     });
-
     let router = router(shared.clone());
+    let handle = match tls {
+        Some(files) => start_tls(router, port, files).await?,
+        None => start_http(router, port).await?,
+    };
+    Ok((handle, shared))
+}
+
+/// Erreur de bind commune aux deux modes.
+fn bind_error(port: u16) -> impl Fn(std::io::Error) -> String {
+    move |error| {
+        if error.kind() == std::io::ErrorKind::AddrInUse {
+            coded(
+                codes::PORT_IN_USE,
+                format!("Le port {port} est déjà utilisé : choisissez un autre port."),
+            )
+        } else {
+            coded(
+                codes::START_FAILED,
+                format!("Impossible d'écouter sur le port {port} : {error}"),
+            )
+        }
+    }
+}
+
+async fn start_http(router: Router, port: u16) -> Result<ServerHandle, String> {
+    let listener = TcpListener::bind(("0.0.0.0", port))
+        .await
+        .map_err(bind_error(port))?;
+    let bound = listener
+        .local_addr()
+        .map_err(|error| {
+            coded(
+                codes::START_FAILED,
+                format!("Port local illisible : {error}"),
+            )
+        })?
+        .port();
+    if bound != port {
+        return Err(coded(
+            codes::START_FAILED,
+            format!("Port inattendu à l'écoute : {bound} (attendu {port})"),
+        ));
+    }
     let (shutdown, receiver) = oneshot::channel::<()>();
     let join = tauri::async_runtime::spawn(async move {
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -134,14 +160,56 @@ pub async fn start(
             })
             .await;
     });
+    Ok(ServerHandle {
+        shutdown: Some(Shutdown::Axum(shutdown)),
+        join,
+    })
+}
 
-    Ok((
-        ServerHandle {
-            shutdown: Some(shutdown),
-            join,
-        },
-        shared,
-    ))
+async fn start_tls(router: Router, port: u16, files: TlsFiles) -> Result<ServerHandle, String> {
+    let tls_config = RustlsConfig::from_pem_file(&files.cert, &files.key)
+        .await
+        .map_err(|error| {
+            coded(
+                codes::START_FAILED,
+                format!("Certificat TLS illisible : {error}"),
+            )
+        })?;
+    let listener = StdTcpListener::bind(("0.0.0.0", port)).map_err(bind_error(port))?;
+    listener.set_nonblocking(true).map_err(|error| {
+        coded(
+            codes::START_FAILED,
+            format!("Configuration du listener TLS impossible : {error}"),
+        )
+    })?;
+    let bound = listener
+        .local_addr()
+        .map_err(|error| {
+            coded(
+                codes::START_FAILED,
+                format!("Port local illisible : {error}"),
+            )
+        })?
+        .port();
+    if bound != port {
+        return Err(coded(
+            codes::START_FAILED,
+            format!("Port inattendu à l'écoute : {bound} (attendu {port})"),
+        ));
+    }
+    let handle = axum_server::Handle::new();
+    let shutdown_handle = handle.clone();
+    let join = tauri::async_runtime::spawn(async move {
+        let service = router.into_make_service_with_connect_info::<SocketAddr>();
+        let _ = axum_server::from_tcp_rustls(listener, tls_config)
+            .handle(handle)
+            .serve(service)
+            .await;
+    });
+    Ok(ServerHandle {
+        shutdown: Some(Shutdown::AxumServer(shutdown_handle)),
+        join,
+    })
 }
 
 fn router(shared: Arc<ServerShared>) -> Router {
@@ -454,6 +522,11 @@ pub async fn status(shared: &Arc<ServerShared>) -> RemoteStatus {
             .collect(),
         heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
         devices,
+        https: false,
+        https_enabled: config.https,
+        url: None,
+        cert_expires_at: None,
+        cert_error: None,
     }
 }
 
@@ -475,6 +548,7 @@ mod tests {
                 port: DEFAULT_PORT,
                 authorized_ips: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
                 auto_start: true,
+                https: true,
             }),
             server_ip: RwLock::new(None),
         })
@@ -553,5 +627,54 @@ mod tests {
         drop(events);
 
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn serves_api_over_tls_with_connect_info() {
+        let dir = std::env::temp_dir().join(format!("visugps2-remote-tls-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dossier");
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_string()])
+            .expect("certificat de test");
+        let cert_path = dir.join("cert.pem");
+        let key_path = dir.join("key.pem");
+        std::fs::write(&cert_path, certified.cert.pem()).expect("cert");
+        std::fs::write(&key_path, certified.key_pair.serialize_pem()).expect("clé");
+
+        let tls = RustlsConfig::from_pem_file(&cert_path, &key_path)
+            .await
+            .expect("config TLS");
+        let listener = StdTcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("adresse");
+        let shared = test_shared();
+        let router = router(shared.clone());
+        let handle = axum_server::Handle::new();
+        let shutdown = handle.clone();
+        let server = tokio::spawn(async move {
+            let _ = axum_server::from_tcp_rustls(listener, tls)
+                .handle(handle)
+                .serve(router.into_make_service_with_connect_info::<SocketAddr>())
+                .await;
+        });
+
+        let client = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .expect("client");
+        let state = client
+            .get(format!("https://127.0.0.1:{}/api/state", addr.port()))
+            .send()
+            .await
+            .expect("state TLS");
+        assert_eq!(state.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_str(&state.text().await.expect("json")).expect("payload");
+        // `ConnectInfo` est bien fourni malgré l'accepteur TLS.
+        assert_eq!(body["ip"], "127.0.0.1");
+
+        shutdown.shutdown();
+        let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
