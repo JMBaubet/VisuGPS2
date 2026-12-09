@@ -593,3 +593,21 @@ function wire() {
 
 wire()
 void boot()
+
+// --- Garde iOS : double-tap ---
+// `touch-action: manipulation` ne suffit pas sur certaines versions de Safari
+// iOS : on annule le second `touchend` à moins de 300 ms. `passive: false` est
+// indispensable pour que `preventDefault()` soit pris en compte.
+let lastTouchEnd = 0
+document.addEventListener(
+  'touchend',
+  (event) => {
+    const now = Date.now()
+    const elapsed = now - lastTouchEnd
+    if (elapsed > 0 && elapsed < 300) {
+      event.preventDefault()
+    }
+    lastTouchEnd = now
+  },
+  { passive: false },
+)

@@ -45,6 +45,8 @@ body {
   flex-direction: column;
   padding: env(safe-area-inset-top) env(safe-area-inset-right)
     env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* Renforce la désactivation du double-tap zoom sur les écrans plein écran. */
+  touch-action: manipulation;
 }
 
 /* --- Bandeau transitoire de reconnexion --- */

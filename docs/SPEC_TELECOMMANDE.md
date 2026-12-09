@@ -187,7 +187,8 @@ grâce de 400 ms pendant un drag). Les petits deltas s'accumulent en continu
 la sensibilité nominale du pad (pas de 1°) ; le Zoom applique un facteur
 **0,1** et un pas de **0,1** pour un réglage fin. Le zoom de page par
 double-tap (Safari iOS, qui ignore `user-scalable=no`) est désactivé par
-`touch-action: manipulation` sur la racine.
+`touch-action: manipulation` sur la racine et, en complément, par un garde
+`touchend` qui annule le second appui à moins de 300 ms (`passive: false`).
 
 ## 8. Icône de la toolbar (`mdi-remote`)
 
