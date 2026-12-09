@@ -120,6 +120,19 @@ function scheduleTargetMove() {
   }, SEND_INTERVAL_MS)
 }
 
+/** Envoie immédiatement le reliquat du déplacement de cible. */
+function flushTargetMove() {
+  if (targetTimer !== null) {
+    clearTimeout(targetTimer)
+    targetTimer = null
+  }
+  const { dx, dy } = targetAccumulator
+  targetAccumulator = { dx: 0, dy: 0 }
+  if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
+    act('target_move', { dx, dy })
+  }
+}
+
 function editionState() {
   return state.app?.edition ?? null
 }
@@ -509,13 +522,20 @@ function bindTouchpad() {
   let pointer = null
   let lastX = 0
   let lastY = 0
+  let startX = 0
+  let startY = 0
+  let dragging = false
+  let lastTapAt = 0
+  let lastTapX = 0
+  let lastTapY = 0
 
   pad.addEventListener('pointerdown', (event) => {
     if (isLocked()) return
     pointer = event.pointerId
     pad.setPointerCapture(pointer)
-    lastX = event.clientX
-    lastY = event.clientY
+    lastX = startX = event.clientX
+    lastY = startY = event.clientY
+    dragging = false
     event.preventDefault()
   })
 
@@ -523,6 +543,13 @@ function bindTouchpad() {
     if (pointer === null || event.pointerId !== pointer) return
     const dx = event.clientX - lastX
     const dy = event.clientY - lastY
+    if (!dragging) {
+      const travelled = Math.hypot(event.clientX - startX, event.clientY - startY)
+      if (travelled < 4) return
+      dragging = true
+      // Vue du dessus (pitch 0°) pendant le déplacement, comme le switch Cible.
+      act('target_begin')
+    }
     lastX = event.clientX
     lastY = event.clientY
     targetAccumulator.dx += dx
@@ -531,16 +558,33 @@ function bindTouchpad() {
     event.preventDefault()
   })
 
-  const end = (event) => {
+  const end = (event, cancelled = false) => {
     if (pointer === null) return
     pointer = null
+    if (dragging) {
+      dragging = false
+      flushTargetMove()
+      act('target_end')
+    } else if (!cancelled) {
+      // Double-tap (deux appuis rapprochés) : recentre sur le point courant.
+      const now = Date.now()
+      const near = Math.hypot(event.clientX - lastTapX, event.clientY - lastTapY) < 40
+      if (now - lastTapAt < 300 && near) {
+        act('target_recenter')
+        lastTapAt = 0
+      } else {
+        lastTapAt = now
+        lastTapX = event.clientX
+        lastTapY = event.clientY
+      }
+    }
     if (pad.hasPointerCapture?.(event.pointerId)) {
       pad.releasePointerCapture(event.pointerId)
     }
   }
-  pad.addEventListener('pointerup', end)
-  pad.addEventListener('pointercancel', end)
-  pad.addEventListener('lostpointercapture', end)
+  pad.addEventListener('pointerup', (event) => end(event))
+  pad.addEventListener('pointercancel', (event) => end(event, true))
+  pad.addEventListener('lostpointercapture', (event) => end(event, true))
 }
 
 // --- Câblage ---------------------------------------------------------------

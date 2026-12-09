@@ -114,3 +114,38 @@ export function moveTarget(dx: number, dy: number): void {
     lat: next.lat,
   })
 }
+
+/**
+ * Entrée dans le mode « cible » depuis le touchpad : vue du dessus (pitch 0°)
+ * pendant le déplacement, comme le switch Cible de l'éditeur. Le pitch du
+ * keyframe n'est pas modifié.
+ */
+export function beginTargetMove(): void {
+  if (!editableKeyframe()) return
+  useEditionMap().map.value?.jumpTo({ pitch: 0 })
+}
+
+/** Sortie du mode « cible » : restaure le pitch du keyframe courant. */
+export function endTargetMove(): void {
+  const map = useEditionMap().map.value
+  const keyframe = useEditionStore().currentKeyframe
+  if (!map || !keyframe) return
+  map.easeTo({ pitch: keyframe.cam.pitch, duration: 200 })
+}
+
+/**
+ * Recentre la cible sur le point courant de la trace (double-tap sur Cible) :
+ * le centre caméra du keyframe est ramené sur le traceur.
+ */
+export function recenterTarget(): void {
+  const store = useEditionStore()
+  const map = useEditionMap().map.value
+  const keyframe = editableKeyframe()
+  const traceur = store.interpolatedTraceur
+  if (!map || !keyframe || !traceur) return
+  map.jumpTo({ center: [traceur.lng, traceur.lat] })
+  store.updateKeyframe(keyframe.distance_from_start_m, {
+    lng: traceur.lng,
+    lat: traceur.lat,
+  })
+}

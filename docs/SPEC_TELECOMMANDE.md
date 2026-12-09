@@ -180,6 +180,12 @@ Grille **1/6 + 4/6 + 1/6** :
   du bloc de boutons ;
 - colonne droite (1/6) : pad Zoom, même principe que le Pitch.
 
+Le touchpad **Cible** bascule la carte du poste en **vue du dessus (pitch 0°)**
+pendant le déplacement, puis restaure le pitch du keyframe au relâchement. Un
+**double-tap** (deux appuis rapprochés) recentre la cible sur le point courant
+de la trace. Le pas de déplacement et le recentrage sont persistés avec le
+keyframe.
+
 Les gestes utilisent les événements pointeur (`touch-action: none`) avec écho
 local optimiste ; les valeurs sont réconciliées par l'instantané (fenêtre de
 grâce de 400 ms pendant un drag). Les petits deltas s'accumulent en continu

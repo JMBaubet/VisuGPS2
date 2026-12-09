@@ -27,7 +27,10 @@ import {
   applyBearing,
   applyPitch,
   applyZoom,
+  beginTargetMove,
+  endTargetMove,
   moveTarget,
+  recenterTarget,
   resetPitch,
   resetZoom,
 } from '../composables/editionCameraCommands'
@@ -455,6 +458,18 @@ export const useRemoteStore = defineStore('remote', () => {
           edition.pause()
           if (adjustBearing(value) !== null) scheduleRemoteSave()
         }
+        break
+      case 'target_begin':
+        edition.pause()
+        beginTargetMove()
+        break
+      case 'target_end':
+        endTargetMove()
+        break
+      case 'target_recenter':
+        edition.pause()
+        recenterTarget()
+        scheduleRemoteSave()
         break
       case 'target_move': {
         if (!value || typeof value !== 'object') break
