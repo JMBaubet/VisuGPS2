@@ -20,6 +20,9 @@ const unauthorizedPeers = computed(() =>
   peers.value.filter(peer => !ips.value.includes(peer.ip)),
 )
 const canAdd = computed(() => ips.value.length < 5)
+const effectiveUrl = computed(
+  () => remote.qr?.url ?? remote.status?.url ?? '',
+)
 
 const LEGEND = [
   { color: '#9E9E9E', label: 'Tailscale arrêté' },
@@ -47,13 +50,23 @@ function labelFor(ip: string): string {
 }
 
 async function copyUrl(): Promise<void> {
-  if (!remote.qr) return
+  if (!effectiveUrl.value) return
   try {
-    await navigator.clipboard.writeText(remote.qr.url)
+    await navigator.clipboard.writeText(effectiveUrl.value)
     ui.showSuccess('URL copiée.')
   } catch {
     ui.showError("Copie impossible : sélectionnez l'URL à la main.")
   }
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  })
 }
 
 function addManual(): void {
@@ -115,6 +128,16 @@ function deviceSubtitle(ip: string): string {
           <v-icon :color="display.color" size="small">mdi-remote</v-icon>
           <span class="text-body-2">{{ display.label }}</span>
           <v-spacer />
+          <v-chip
+            size="small"
+            :color="remote.status?.https ? 'green' : 'default'"
+            variant="tonal"
+          >
+            <v-icon start size="x-small">
+              {{ remote.status?.https ? 'mdi-lock' : 'mdi-lock-open-variant' }}
+            </v-icon>
+            {{ remote.status?.https ? 'HTTPS' : 'HTTP' }}
+          </v-chip>
           <v-chip size="small" variant="tonal">
             {{
               remote.status?.running
@@ -122,6 +145,69 @@ function deviceSubtitle(ip: string): string {
                 : 'serveur arrêté'
             }}
           </v-chip>
+        </div>
+
+        <v-alert
+          v-if="remote.status?.certError"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+        >
+          {{ remote.certErrorLabel }}
+          <template #append>
+            <v-btn
+              size="small"
+              variant="text"
+              :loading="remote.busy"
+              @click="remote.refreshCertificate()"
+            >
+              Réessayer
+            </v-btn>
+          </template>
+        </v-alert>
+
+        <div
+          v-else-if="remote.status?.https"
+          class="d-flex align-center ga-2 mb-3"
+        >
+          <v-icon size="small" color="green">mdi-lock</v-icon>
+          <span class="text-caption">
+            HTTPS actif
+            <template v-if="remote.status.certExpiresAt">
+              — certificat jusqu'au
+              {{ formatDate(remote.status.certExpiresAt) }}
+            </template>
+          </span>
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="remote.busy"
+            @click="remote.refreshCertificate()"
+          >
+            Renouveler
+          </v-btn>
+        </div>
+
+        <div
+          v-else-if="remote.status?.httpsEnabled && remote.status?.running"
+          class="d-flex align-center ga-2 mb-3"
+        >
+          <v-icon size="small" color="orange">mdi-lock-open-variant</v-icon>
+          <span class="text-caption">
+            HTTPS indisponible — le Wake Lock restera inactif tant que la page
+            n'est pas servie en HTTPS.
+          </span>
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="text"
+            :loading="remote.busy"
+            @click="remote.refreshCertificate()"
+          >
+            Réessayer
+          </v-btn>
         </div>
 
         <div class="legend mb-3">
@@ -140,18 +226,18 @@ function deviceSubtitle(ip: string): string {
 
         <div class="d-flex align-center ga-2 mb-4">
           <v-text-field
-            :model-value="remote.qr?.url ?? ''"
+            :model-value="effectiveUrl"
             label="URL de la télécommande"
             density="compact"
             readonly
             hide-details
-            placeholder="http://100.x.y.z:17890/"
+            placeholder="https://…ts.net:17890/"
           />
           <v-btn
             icon="mdi-content-copy"
             variant="text"
             size="small"
-            :disabled="!remote.qr"
+            :disabled="!effectiveUrl"
             title="Copier l'URL"
             @click="copyUrl"
           />

@@ -19,6 +19,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEditionStore } from './edition'
+import { useTailscaleStore } from './tailscale'
 import { useUiStore } from './ui'
 import {
   adjustBearing,
@@ -50,6 +51,16 @@ export interface RemoteStatus {
   authorizedIps: string[]
   heartbeatIntervalMs: number
   devices: RemoteDeviceStatus[]
+  /** Le serveur écoute en TLS. */
+  https: boolean
+  /** HTTPS demandé dans remote.json. */
+  httpsEnabled: boolean
+  /** URL réelle (`https://dns:port/` ou `http://ip:port/`). */
+  url: string | null
+  /** Expiration approximative du certificat (RFC 3339). */
+  certExpiresAt: string | null
+  /** Dernière erreur d'émission (`REMOTE_TLS_*`). */
+  certError: string | null
 }
 
 export interface RemoteQrPayload {
@@ -68,6 +79,8 @@ export interface RemotePeer {
 export interface RemotePeersPayload {
   selfIp: string | null
   selfHostname: string | null
+  /** Nom MagicDNS complet du poste, sans point final. */
+  selfDnsName: string | null
   peers: RemotePeer[]
 }
 
@@ -127,6 +140,7 @@ const REMOTE_SAVE_DELAY_MS = 500
 
 export const useRemoteStore = defineStore('remote', () => {
   const edition = useEditionStore()
+  const tailscale = useTailscaleStore()
   const ui = useUiStore()
 
   // --- État ---
@@ -161,6 +175,12 @@ export const useRemoteStore = defineStore('remote', () => {
           : String(error)
     return text.replace(/^[A-Z_]+:\s*/, '')
   }
+
+  /** Message lisible de l'erreur de certificat (code machine retiré). */
+  const certErrorLabel = computed<string | null>(() => {
+    const error = status.value?.certError
+    return error ? parseError(error) : null
+  })
 
   async function refreshStatus(): Promise<void> {
     try {
@@ -244,6 +264,41 @@ export const useRemoteStore = defineStore('remote', () => {
       await refreshStatus()
     } catch (error) {
       ui.showError(parseError(error))
+    }
+  }
+
+  /** Réémet le certificat HTTPS et recharge l'URL/QR (bouton Renouveler). */
+  async function refreshCertificate(): Promise<void> {
+    if (busy.value) return
+    busy.value = true
+    try {
+      const next = await invoke<RemoteStatus>('remote_refresh_certificate', {
+        force: true,
+      })
+      status.value = next
+      if (next.https && !next.certError) {
+        ui.showSuccess('Certificat HTTPS renouvelé.')
+      } else if (next.certError) {
+        ui.showWarning(parseError(next.certError))
+      }
+      await loadQr()
+    } catch (error) {
+      ui.showError(parseError(error))
+    } finally {
+      busy.value = false
+      await refreshStatus()
+    }
+  }
+
+  /** Reprise silencieuse : bascule HTTP → HTTPS sans réémettre inutilement. */
+  async function ensureHttps(): Promise<void> {
+    try {
+      status.value = await invoke<RemoteStatus>('remote_refresh_certificate', {
+        force: false,
+      })
+      await loadQr()
+    } catch {
+      // L'erreur est reportée par le prochain `remote_status`.
     }
   }
 
@@ -509,6 +564,18 @@ export const useRemoteStore = defineStore('remote', () => {
       schedulePush(true)
     })
 
+    // Tailscale vient d'être démarré après le serveur : retenter HTTPS.
+    watch(
+      () => tailscale.running,
+      running => {
+        if (!running) return
+        const current = status.value
+        if (current?.running && current.httpsEnabled && !current.https) {
+          void ensureHttps()
+        }
+      },
+    )
+
     watch(snapshot, () => schedulePush(), { deep: true })
     // Premier instantané : le serveur peut déjà avoir des devices connectés.
     window.setTimeout(() => void pushNow(true), 500)
@@ -543,6 +610,7 @@ export const useRemoteStore = defineStore('remote', () => {
     busy,
     lastError,
     activeView,
+    certErrorLabel,
     // Instantané
     snapshot,
     // Actions
@@ -558,6 +626,7 @@ export const useRemoteStore = defineStore('remote', () => {
     removeIp,
     kickDevice,
     startServer,
+    refreshCertificate,
     pushNow,
   }
 })
