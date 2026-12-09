@@ -34,7 +34,7 @@
           :disabled="saving"
           @click="emit('confirm')"
         >
-          Quitter sans sauvegarder
+          Quitter
         </v-btn>
         <v-btn
           color="success"
