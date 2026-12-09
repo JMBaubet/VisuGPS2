@@ -928,6 +928,35 @@ export const useEditionStore = defineStore('edition', () => {
   }
 
   /**
+   * Valide explicitement le segment courant depuis la télécommande : il est
+   * verrouillé et persisté, comme une traversée sans clic en mode validation.
+   * Un segment hérité n'est pas modifiable sans détachement explicite.
+   */
+  function validateCurrentSegment() {
+    const from = currentSegmentFromDistance.value
+    if (from === null || isSegmentInherited(from)) return
+    lockSegment(from)
+  }
+
+  /**
+   * Invalide le segment courant depuis la télécommande : il est déverrouillé
+   * et une marque persistée est posée à la position du curseur, sans exiger
+   * le mode validation (contrairement à `markValidationClick`).
+   */
+  function invalidateCurrentSegment() {
+    const from = currentSegmentFromDistance.value
+    if (from === null || isSegmentInherited(from)) return
+    const set = keyframeSet.value
+    const keyframe = set?.keyframes.find(k => k.distance_from_start_m === from)
+    if (!set || !keyframe) return
+    if (!keyframe.marks) keyframe.marks = []
+    keyframe.marks.push(currentDistanceM.value)
+    validationClicks.add(from)
+    if (keyframe.locked) keyframe.locked = false
+    saveKeyframes()
+  }
+
+  /**
    * **Détache** un segment hérité de la trace principale, après confirmation
    * de l'opérateur : il devient propre à l'alternative (déverrouillé et
    * éditable) et la synchronisation suivante ne le réécrase plus.
@@ -1126,6 +1155,8 @@ export const useEditionStore = defineStore('edition', () => {
     toggleValidationMode,
     markValidationClick,
     toggleSegmentLock,
+    validateCurrentSegment,
+    invalidateCurrentSegment,
     isSegmentLocked,
     isSegmentInherited,
     overrideInheritedSegment,

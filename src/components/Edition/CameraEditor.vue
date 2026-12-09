@@ -213,6 +213,11 @@ import { computed, ref, watch, onUnmounted } from 'vue'
 import type { CamState } from '../../algorithms/keyframeGenerator'
 import { useEditionStore } from '../../stores/edition'
 import { useEditionMap } from '../../composables/useEditionMap'
+import {
+  applyBearing as applyBearingCommand,
+  applyPitch as applyPitchCommand,
+  applyZoom as applyZoomCommand,
+} from '../../composables/editionCameraCommands'
 import DistanceHud from './DistanceHud.vue'
 
 const editionStore = useEditionStore()
@@ -388,20 +393,17 @@ function onSliderEnd() {
   syncMapInteractions()
 }
 
-/** Applique la valeur à la carte + au store (pitch ou zoom). */
+/** Applique la valeur au keyframe courant via les primitives partagées. */
 function applySliderValue(kind: SliderKind, v: number) {
-  const kfDist = kfDistance.value
-  if (kfDist === null) return
+  if (kfDistance.value === null) return
   if (kind === 'pitch') {
-    const clamped = Math.min(85, Math.max(0, v))
-    pitchModel.value = clamped
-    map.value?.setPitch(clamped)
-    editionStore.updateKeyframe(kfDist, { pitch: clamped })
+    const applied = applyPitchCommand(v)
+    if (applied === null) return
+    pitchModel.value = applied
   } else {
-    const clamped = Math.min(22, Math.max(0, v))
-    zoomModel.value = clamped
-    map.value?.setZoom(clamped)
-    editionStore.updateKeyframe(kfDist, { zoom: clamped })
+    const applied = applyZoomCommand(v)
+    if (applied === null) return
+    zoomModel.value = applied
   }
   dirty.value = true
 }
@@ -600,15 +602,39 @@ function onCompassWheel(event: WheelEvent) {
  * valeur normalisée [0,360), mais `displayBearing` garde la valeur continue
  * (peut dépasser 360) pour le défilement fluide du bandeau. */
 function applyBearing(raw: number) {
-  const m = map.value
-  const kfDist = kfDistance.value
-  if (!m || kfDist === null) return
-  displayBearing.value = raw // continu, non normalisé → bandeau fluide
-  const bearingVal = ((raw % 360) + 360) % 360
-  m.setBearing(bearingVal)
-  editionStore.updateKeyframe(kfDist, { bearing: bearingVal })
+  if (!map.value || kfDistance.value === null) return
+  const applied = applyBearingCommand(raw)
+  if (applied === null) return
+  // Le bandeau suit la valeur continue (peut dépasser 360), le keyframe la
+  // valeur normalisée : la synchro ci-dessous compare modulo 360.
+  displayBearing.value = raw
   dirty.value = true
 }
+
+// --- Sync des valeurs éditées depuis la télécommande ---
+// Le pont remote modifie le keyframe courant via les primitives partagées :
+// les widgets desktop reflètent la nouvelle valeur sans interrompre un drag
+// local ni le défilement continu de la boussole.
+
+const normalizeDeg = (deg: number) => ((deg % 360) + 360) % 360
+
+watch(
+  () => [currentKeyframe.value?.cam.pitch, currentKeyframe.value?.cam.zoom] as const,
+  ([pitch, zoom]) => {
+    if (sliderDragging !== null) return
+    if (typeof pitch === 'number') pitchModel.value = pitch
+    if (typeof zoom === 'number') zoomModel.value = zoom
+  },
+)
+
+watch(
+  () => currentKeyframe.value?.cam.bearing,
+  bearing => {
+    if (compassDragging || typeof bearing !== 'number') return
+    if (Math.abs(normalizeDeg(displayBearing.value) - bearing) < 1e-6) return
+    displayBearing.value = bearing
+  },
+)
 
 // --- Ajouter / Supprimer un point de RdV ---
 
