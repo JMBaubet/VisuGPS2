@@ -696,37 +696,172 @@ document.addEventListener(
 )
 
 // --- Wake Lock : garder l'écran allumé ---
-// Nécessite un contexte sécurisé (HTTPS ou localhost) : sur HTTP, l'API est
-// absente ou le verrou est refusé — l'échec est silencieux.
-let wakeLock = null
-let wakeLockPending = false
+// iOS/Safari n'accorde le verrou qu'après un **vrai toucher** ; le mode
+// économie d'énergie (Auto-Lock 30 s) peut le neutraliser. On demande donc le
+// verrou à chaque appui tant qu'il n'est pas tenu, on le redemande au retour
+// de visibilité, et on affiche un indicateur + une aide en cas d'échec.
 
-async function requestWakeLock() {
-  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return
-  if (wakeLockPending) return
-  wakeLockPending = true
+let wakeLock = null
+let wakeLockRequestId = 0
+let wakeLockLastAttempt = 0
+let wakeLockError = null
+let wakeBannerTimer = null
+let wakeHintShown = false
+
+function isIos() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+}
+
+function isStandalone() {
+  return (
+    window.navigator.standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)')?.matches === true
+  )
+}
+
+function iosVersion() {
+  const match = navigator.userAgent.match(/OS (\d+)[._](\d+)/)
+  return match ? { major: Number(match[1]), minor: Number(match[2]) } : null
+}
+
+/** iOS 16.4–18.3 : le Wake Lock ne fonctionne pas en mode écran d'accueil. */
+function iosStandaloneWakeLockBroken() {
+  if (!isIos() || !isStandalone()) return false
+  const version = iosVersion()
+  if (!version) return true
+  return version.major < 18 || (version.major === 18 && version.minor < 4)
+}
+
+function wakeLockSupported() {
+  return 'wakeLock' in navigator && window.isSecureContext
+}
+
+function wakeLockHint() {
+  if (!window.isSecureContext) {
+    return 'Page non HTTPS : le maintien d’écran est impossible.'
+  }
+  if (!('wakeLock' in navigator)) {
+    return 'Maintien d’écran non supporté par ce navigateur (iOS 16.4+ requis).'
+  }
+  if (iosStandaloneWakeLockBroken()) {
+    return 'Sur iOS < 18.4, ouvrez la page dans Safari (pas depuis l’écran d’accueil) pour maintenir l’écran allumé.'
+  }
+  if (wakeLockError?.name === 'NotAllowedError') {
+    return 'Maintien d’écran refusé : touchez l’écran, et désactivez le mode économie d’énergie (Auto-Lock 30 s).'
+  }
+  if (wakeLockError) {
+    return `Maintien d’écran indisponible (${wakeLockError.name}).`
+  }
+  return 'Touchez l’écran pour activer le maintien d’écran.'
+}
+
+function showWakeBanner(message, autoHide = true) {
+  const banner = $('wake-banner')
+  if (!banner) return
+  banner.textContent = message
+  banner.hidden = false
+  if (wakeBannerTimer !== null) clearTimeout(wakeBannerTimer)
+  wakeBannerTimer = null
+  if (autoHide) {
+    wakeBannerTimer = setTimeout(() => {
+      banner.hidden = true
+      wakeBannerTimer = null
+    }, 8000)
+  }
+}
+
+function hideWakeBanner() {
+  const banner = $('wake-banner')
+  if (banner) banner.hidden = true
+  if (wakeBannerTimer !== null) {
+    clearTimeout(wakeBannerTimer)
+    wakeBannerTimer = null
+  }
+}
+
+function updateWakeIndicator() {
+  const indicator = $('wake-indicator')
+  if (!indicator) return
+  const supported = wakeLockSupported()
+  const active = !!wakeLock && !wakeLock.released
+  indicator.classList.toggle('active', active)
+  indicator.classList.toggle('inactive', supported && !active)
+  indicator.classList.toggle('unsupported', !supported)
+  indicator.title = active ? 'Écran maintenu allumé' : wakeLockHint()
+  indicator.setAttribute('aria-label', indicator.title)
+  if (active) hideWakeBanner()
+}
+
+async function requestWakeLock(force = false) {
+  if (!wakeLockSupported() || document.visibilityState !== 'visible') {
+    updateWakeIndicator()
+    return
+  }
+  const now = Date.now()
+  if (!force && now - wakeLockLastAttempt < 400) return
+  wakeLockLastAttempt = now
+  const id = ++wakeLockRequestId
   try {
-    wakeLock = await navigator.wakeLock.request('screen')
-    wakeLock.addEventListener('release', () => {
+    const sentinel = await navigator.wakeLock.request('screen')
+    if (id !== wakeLockRequestId) {
+      void sentinel.release()
+      return
+    }
+    wakeLock = sentinel
+    wakeLockError = null
+    sentinel.addEventListener('release', () => {
+      if (wakeLock !== sentinel) return
       wakeLock = null
+      updateWakeIndicator()
+      // Verrou libéré par le système : retenter si la page reste visible.
+      setTimeout(() => {
+        if (!wakeLock && document.visibilityState === 'visible') {
+          void requestWakeLock(true)
+        }
+      }, 1500)
     })
-  } catch {
-    // Refusé ou contexte non sécurisé : le verrou reste indisponible.
-  } finally {
-    wakeLockPending = false
+    updateWakeIndicator()
+    if (isIos() && !wakeHintShown) {
+      wakeHintShown = true
+      showWakeBanner(
+        'Écran maintenu. Si la veille persiste : désactivez le mode économie d’énergie (Auto-Lock 30 s).',
+      )
+    }
+  } catch (error) {
+    if (id !== wakeLockRequestId) return
+    wakeLock = null
+    wakeLockError = error
+    updateWakeIndicator()
+    showWakeBanner(wakeLockHint())
   }
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && wakeLock === null) {
-    void requestWakeLock()
+  if (document.visibilityState === 'visible' && !wakeLock) {
+    void requestWakeLock(true)
   }
 })
+
+// Safari iOS exige un vrai toucher : on (re)demande le verrou à chaque appui
+// tant qu'il n'est pas tenu.
 document.addEventListener(
   'pointerdown',
   () => {
-    if (wakeLock === null) void requestWakeLock()
+    if (!wakeLock) void requestWakeLock(true)
   },
-  { once: true },
+  { passive: true },
 )
-void requestWakeLock()
+
+// Bilan initial : sur iOS le verrou demandé au chargement échoue tant que
+// l'utilisateur n'a pas touché la page.
+setTimeout(() => {
+  updateWakeIndicator()
+  if (!wakeLock && wakeLockSupported() && document.visibilityState === 'visible') {
+    showWakeBanner(wakeLockHint())
+  }
+  if (iosStandaloneWakeLockBroken()) {
+    showWakeBanner(wakeLockHint(), false)
+  }
+}, 1500)
+
+void requestWakeLock(true)

@@ -228,11 +228,15 @@ les pairs Tailscale, port, devices connectés, légende des couleurs).
 - macOS/Windows peuvent demander l'autorisation du pare-feu à la première
   écoute du port.
 - **Écran allumé** : la page demande `navigator.wakeLock.request('screen')` au
-  chargement et au retour de visibilité, avec réessai au premier appui.
-  L'API exige un **contexte sécurisé** : le Wake Lock n'est actif qu'en HTTPS.
-  La fenêtre Télécommande affiche l'état HTTPS, l'expiration du certificat et
-  un bouton **Renouveler** ; un avertissement signale que le Wake Lock reste
-  inactif tant que la page n'est pas servie en HTTPS.
+  chargement, à **chaque appui** tant que le verrou n'est pas tenu, et au
+  retour de visibilité. Un point d'état dans le coin supérieur droit (vert
+  tenu, orange non tenu, rouge non supporté) et un bandeau d'aide signalent
+  l'état. L'API exige un **contexte sécurisé** (HTTPS) ; sur iOS, Safari
+  n'accorde le verrou qu'après un **vrai toucher**, le **mode économie
+  d'énergie** (Auto-Lock 30 s) peut le neutraliser, et l'**écran d'accueil**
+  (PWA) ne le supporte qu'à partir d'iOS 18.4 — la page invite alors à ouvrir
+  dans Safari. La fenêtre Télécommande du poste affiche l'état HTTPS, le
+  certificat et le bouton **Renouveler**.
 
 ## 10. Recette
 

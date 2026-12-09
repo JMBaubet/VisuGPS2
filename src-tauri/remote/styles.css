@@ -145,6 +145,48 @@ body {
   color: #ffb3ad;
 }
 
+/* --- État du maintien d'écran (Wake Lock) --- */
+.wake-indicator {
+  position: fixed;
+  top: calc(3px + env(safe-area-inset-top));
+  right: calc(3px + env(safe-area-inset-right));
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  z-index: 80;
+  background: var(--muted);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+.wake-indicator.active {
+  background: var(--green);
+}
+.wake-indicator.inactive {
+  background: var(--warn);
+}
+.wake-indicator.unsupported {
+  background: var(--danger);
+}
+
+.wake-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 70;
+  max-width: min(92vw, 520px);
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 152, 0, 0.5);
+  background: rgba(30, 22, 8, 0.92);
+  backdrop-filter: blur(4px);
+  color: #ffd08a;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* --- Mise en page commune --- */
 .layout {
   flex: 1 1 auto;

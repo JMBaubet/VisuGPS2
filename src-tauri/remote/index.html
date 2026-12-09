@@ -18,6 +18,14 @@
         Reconnexion…
       </div>
 
+      <!-- État du maintien d'écran (Wake Lock) + message d'aide transitoire. -->
+      <span
+        id="wake-indicator"
+        class="wake-indicator"
+        title="Maintien de l'écran"
+      ></span>
+      <div id="wake-banner" class="wake-banner" hidden></div>
+
       <!-- En portrait : l'IHM est masquée, invitation à passer en paysage. -->
       <div class="portrait-overlay">
         <svg class="portrait-rotate" viewBox="0 0 24 24" aria-hidden="true">
