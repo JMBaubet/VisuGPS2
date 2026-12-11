@@ -17,9 +17,13 @@ const FALLBACK_PITCH_MAX = 85
 const FALLBACK_ZOOM_MIN = 0
 const FALLBACK_ZOOM_MAX = 22
 
-/** Keyframe courant, ou `null` s'il est absent ou verrouillé. */
+/** Keyframe courant, ou `null` s'il est absent, verrouillé, ou si le mode
+ * pauses est actif (l'éditeur desktop cible alors les pauses, pas les
+ * keyframes : une commande distante ne doit pas modifier un keyframe
+ * invisible). */
 function editableKeyframe() {
   const store = useEditionStore()
+  if (store.pauseMode) return null
   const keyframe = store.currentKeyframe
   if (!keyframe) return null
   if (store.isKeyframeCamLocked(keyframe.distance_from_start_m)) return null

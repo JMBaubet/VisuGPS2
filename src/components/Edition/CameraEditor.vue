@@ -1,7 +1,7 @@
 <template>
   <div v-if="editionStore.hasKeyframes" class="camera-editor">
-    <!-- Mode 2 : le curseur est sur un point de RdV → widgets d'édition. -->
-    <template v-if="isOnRdv">
+    <!-- Cible éditable : point de RdV (mode normal) ou pause (mode pauses). -->
+    <template v-if="editCam">
       <!-- Croix de visée bleue au centre de l'écran (Cible ON ou télécommande). -->
       <div v-if="targetingMode || editionStore.remoteTargeting" class="crosshair" />
 
@@ -10,7 +10,7 @@
         <!-- Badge verrou : le keyframe borde un segment verrouillé (non modifiable).
              Icône de branche quand le segment est hérité de la trace principale. -->
         <div
-          v-if="isCurrentKeyframeLocked"
+          v-if="isLocked"
           class="lock-badge"
           :title="
             isCurrentKeyframeInherited
@@ -32,7 +32,7 @@
             hide-details
             density="compact"
             class="target-switch"
-            :disabled="isCurrentKeyframeLocked"
+            :disabled="isLocked"
           />
           <span class="slider-value">{{ targetingMode ? 'ON' : 'OFF' }}</span>
         </div>
@@ -40,15 +40,15 @@
         <div class="sliders-block">
           <div
             class="slider-col"
-            @wheel.prevent="!isCurrentKeyframeLocked && onSliderWheel($event, 'pitch')"
+            @wheel.prevent="!isLocked && onSliderWheel($event, 'pitch')"
           >
             <span class="slider-label">Pitch</span>
             <div
               ref="pitchTrackEl"
               class="vs-track"
-              :class="{ 'vs-default': isPitchDefault, 'vs-locked': isCurrentKeyframeLocked }"
-              @mousedown="!isCurrentKeyframeLocked && onSliderStart($event, 'pitch')"
-              @dblclick="!isCurrentKeyframeLocked && resetPitch()"
+              :class="{ 'vs-default': isPitchDefault, 'vs-locked': isLocked }"
+              @mousedown="!isLocked && onSliderStart($event, 'pitch')"
+              @dblclick="!isLocked && resetPitch()"
             >
               <div class="vs-fill" :style="{ height: pitchFillPct + '%' }" />
               <div class="vs-thumb" :style="{ bottom: pitchFillPct + '%' }" />
@@ -57,22 +57,22 @@
               class="slider-value"
               :class="{ 'value-modified': !isPitchDefault }"
               :title="isPitchDefault ? undefined : `Clic pour remettre ${editionStore.defaultPitch}°`"
-              @click="!isPitchDefault && !isCurrentKeyframeLocked && resetPitch()"
+              @click="!isPitchDefault && !isLocked && resetPitch()"
             >
               {{ pitchModel?.toFixed(0) }}°
             </span>
           </div>
           <div
             class="slider-col"
-            @wheel.prevent="!isCurrentKeyframeLocked && onSliderWheel($event, 'zoom')"
+            @wheel.prevent="!isLocked && onSliderWheel($event, 'zoom')"
           >
             <span class="slider-label">Zoom</span>
             <div
               ref="zoomTrackEl"
               class="vs-track"
-              :class="{ 'vs-default': isZoomDefault, 'vs-locked': isCurrentKeyframeLocked }"
-              @mousedown="!isCurrentKeyframeLocked && onSliderStart($event, 'zoom')"
-              @dblclick="!isCurrentKeyframeLocked && resetZoom()"
+              :class="{ 'vs-default': isZoomDefault, 'vs-locked': isLocked }"
+              @mousedown="!isLocked && onSliderStart($event, 'zoom')"
+              @dblclick="!isLocked && resetZoom()"
             >
               <div class="vs-fill" :style="{ height: zoomFillPct + '%' }" />
               <div class="vs-thumb" :style="{ bottom: zoomFillPct + '%' }" />
@@ -81,9 +81,35 @@
               class="slider-value"
               :class="{ 'value-modified': !isZoomDefault }"
               :title="isZoomDefault ? undefined : `Clic pour remettre ${editionStore.defaultZoom.toFixed(1)}`"
-              @click="!isZoomDefault && !isCurrentKeyframeLocked && resetZoom()"
+              @click="!isZoomDefault && !isLocked && resetZoom()"
             >
               {{ zoomModel?.toFixed(1) }}
+            </span>
+          </div>
+          <!-- Timer de la pause : 0 = infinie (affiché ∞). -->
+          <div
+            v-if="isEditingPause"
+            class="slider-col"
+            @wheel.prevent="onSliderWheel($event, 'timer')"
+          >
+            <span class="slider-label">Timer</span>
+            <div
+              ref="timerTrackEl"
+              class="vs-track"
+              :class="{ 'vs-default': isTimerDefault }"
+              @mousedown="onSliderStart($event, 'timer')"
+              @dblclick="resetTimer()"
+            >
+              <div class="vs-fill" :style="{ height: timerFillPct + '%' }" />
+              <div class="vs-thumb" :style="{ bottom: timerFillPct + '%' }" />
+            </div>
+            <span
+              class="slider-value"
+              :class="{ 'value-modified': !isTimerDefault }"
+              :title="isTimerDefault ? undefined : `Clic pour remettre ${DEFAULT_PAUSE_DURATION_S} s`"
+              @click="!isTimerDefault && resetTimer()"
+            >
+              {{ timerModel === 0 ? '∞' : `${timerModel} s` }}
             </span>
           </div>
         </div>
@@ -93,9 +119,9 @@
       <div
         ref="compassEl"
         class="compass-bandeau"
-        :class="{ 'vs-locked': isCurrentKeyframeLocked }"
-        @mousedown="!isCurrentKeyframeLocked && onCompassDragStart($event)"
-        @wheel.prevent="!isCurrentKeyframeLocked && onCompassWheel($event)"
+        :class="{ 'vs-locked': isLocked }"
+        @mousedown="!isLocked && onCompassDragStart($event)"
+        @wheel.prevent="!isLocked && onCompassWheel($event)"
       >
         <div class="compass-tick" />
         <div
@@ -121,8 +147,33 @@
     -->
     <div class="bottom-bar">
       <DistanceHud />
+      <!-- Mode pauses : ajouter / supprimer la pause sous le curseur -->
+      <div v-if="isPauseMode" class="pause-actions">
+        <v-btn
+          v-if="isEditingPause"
+          size="small"
+          color="error"
+          variant="flat"
+          prepend-icon="mdi-delete"
+          title="Supprimer la pause"
+          @click="removePauseHere"
+        >
+          Supprimer la pause
+        </v-btn>
+        <v-btn
+          v-else
+          size="small"
+          color="#FF9800"
+          variant="flat"
+          prepend-icon="mdi-plus"
+          title="Ajouter une pause à la position du curseur"
+          @click="addPauseHere"
+        >
+          Ajouter une pause
+        </v-btn>
+      </div>
       <!-- Mode 1 : hors RdV → bouton Ajouter -->
-      <div v-if="!isOnRdv" class="add-rdv">
+      <div v-else-if="!isOnRdv" class="add-rdv">
         <v-btn
           size="small"
           color="primary"
@@ -208,19 +259,38 @@
  * La sauvegarde est **explicite** : toute modification marque l'état
  * `dirty` (bouton Sauvegarder dégrisé) ; le bouton Sauvegarder persiste
  * (`saveKeyframes`), le bouton Undo restaure l'état précédent.
+ *
+ * **Mode pauses** (`editionStore.pauseMode`) : la cible éditée est la pause
+ * sous le curseur (jamais un keyframe). Les mêmes widgets s'appliquent
+ * (Cible, Pitch, Zoom, Cap) avec un curseur **Timer** supplémentaire
+ * (0..60 s, 0 = ∞) et des boutons « Ajouter une pause » / « Supprimer la
+ * pause ». Les modifications sont sauvegardées automatiquement ; aucune
+ * notion de verrou sur une pause.
  */
 import { computed, ref, watch, onUnmounted } from 'vue'
 import type { CamState } from '../../algorithms/keyframeGenerator'
+import {
+  DEFAULT_PAUSE_DURATION_S,
+  PAUSE_MAX_DURATION_S,
+  clampPauseDuration,
+} from '../../algorithms/pauses'
 import { useEditionStore } from '../../stores/edition'
+import { usePausesStore } from '../../stores/pauses'
 import { useEditionMap } from '../../composables/useEditionMap'
 import {
   applyBearing as applyBearingCommand,
   applyPitch as applyPitchCommand,
   applyZoom as applyZoomCommand,
 } from '../../composables/editionCameraCommands'
+import {
+  applyPauseBearing as applyPauseBearingCommand,
+  applyPausePitch as applyPausePitchCommand,
+  applyPauseZoom as applyPauseZoomCommand,
+} from '../../composables/editionPauseCommands'
 import DistanceHud from './DistanceHud.vue'
 
 const editionStore = useEditionStore()
+const pausesStore = usePausesStore()
 const { map } = useEditionMap()
 
 // --- Point de RdV courant (dépend de la position du curseur) ---
@@ -264,20 +334,60 @@ const isCurrentSegmentLocked = computed(() => {
   return from !== null && editionStore.isSegmentLocked(from)
 })
 
+// --- Cible de l'éditeur : keyframe (mode normal) ou pause (mode pauses) ---
+
+/** Mode pauses actif : l'éditeur cible les pauses, pas les keyframes. */
+const isPauseMode = computed(() => editionStore.pauseMode)
+
+/** Pause sous le curseur, ou null. */
+const currentPause = computed(() => editionStore.currentPause)
+
+/** Pause effectivement éditée (mode pauses + pause sous le curseur). */
+const isEditingPause = computed(() => isPauseMode.value && !!currentPause.value)
+
+/**
+ * Caméra éditée : celle de la pause en mode pauses, sinon celle du keyframe.
+ * En mode pauses sans pause, aucune caméra n'est éditable (pas de repli sur un
+ * keyframe, qui ne doit pas être modifié dans ce mode).
+ */
+const editCam = computed<CamState | null>(() => {
+  if (isPauseMode.value) return currentPause.value?.cam ?? null
+  return currentKeyframe.value?.cam ?? null
+})
+
+/** Distance (m) de la cible éditée (pause ou keyframe), ou null. */
+const editDistance = computed<number | null>(() => {
+  if (isPauseMode.value) return currentPause.value?.distance_from_start_m ?? null
+  return kfDistance.value
+})
+
+/** `true` si la cible éditée est verrouillée (keyframes uniquement). */
+const isLocked = computed(
+  () => !isPauseMode.value && isCurrentKeyframeLocked.value,
+)
+
 // --- Sliders Pitch / Zoom ---
 
 const pitchModel = ref(60)
 const zoomModel = ref(16)
+const timerModel = ref(DEFAULT_PAUSE_DURATION_S)
 
-/** Sync des sliders quand on arrive sur un point de RdV. */
+/** Sync des sliders quand la cible éditée change (keyframe ou pause). */
 watch(
-  currentKeyframe,
-  () => {
-    const kf = currentKeyframe.value
-    if (kf) {
-      pitchModel.value = kf.cam.pitch
-      zoomModel.value = kf.cam.zoom
-    }
+  editCam,
+  cam => {
+    if (!cam) return
+    pitchModel.value = cam.pitch
+    zoomModel.value = cam.zoom
+  },
+  { immediate: true },
+)
+
+/** Sync du timer quand la pause éditée change ou que sa durée change. */
+watch(
+  () => (isPauseMode.value ? currentPause.value?.duration_s : undefined),
+  duration => {
+    if (typeof duration === 'number') timerModel.value = duration
   },
   { immediate: true },
 )
@@ -331,11 +441,19 @@ function applyCamToMap(cam: CamState) {
 /** Ratio 0-100 (height %) du remplissage pour le slider custom. */
 const pitchFillPct = computed(() => (pitchModel.value / 85) * 100)
 const zoomFillPct = computed(() => (zoomModel.value / 22) * 100)
+/** Ratio 0-100 (height %) du timer (0..60 s). */
+const timerFillPct = computed(
+  () => (timerModel.value / PAUSE_MAX_DURATION_S) * 100,
+)
 
 /** `true` si le pitch est sur sa valeur par défaut (paramètre Edition). */
 const isPitchDefault = computed(() => pitchModel.value === editionStore.defaultPitch)
 /** `true` si le zoom est sur sa valeur par défaut (paramètre Edition). */
 const isZoomDefault = computed(() => zoomModel.value === editionStore.defaultZoom)
+/** `true` si le timer est sur la durée par défaut d'une nouvelle pause. */
+const isTimerDefault = computed(
+  () => timerModel.value === DEFAULT_PAUSE_DURATION_S,
+)
 
 /** Remet le pitch à sa valeur par défaut (paramètre Edition). */
 function resetPitch() {
@@ -347,14 +465,27 @@ function resetZoom() {
   applySliderValue('zoom', editionStore.defaultZoom)
 }
 
+/** Remet le timer à la durée par défaut d'une nouvelle pause. */
+function resetTimer() {
+  applySliderValue('timer', DEFAULT_PAUSE_DURATION_S)
+}
+
 // --- Sliders verticaux customs (Pitch / Zoom) ---
 
 const pitchTrackEl = ref<HTMLDivElement | null>(null)
 const zoomTrackEl = ref<HTMLDivElement | null>(null)
+const timerTrackEl = ref<HTMLDivElement | null>(null)
 
-type SliderKind = 'pitch' | 'zoom'
+type SliderKind = 'pitch' | 'zoom' | 'timer'
 
 let sliderDragging: SliderKind | null = null
+
+/** Piste du slider demandé. */
+function trackElement(kind: SliderKind): HTMLDivElement | null {
+  if (kind === 'pitch') return pitchTrackEl.value
+  if (kind === 'zoom') return zoomTrackEl.value
+  return timerTrackEl.value
+}
 
 /** Calcule la valeur normalisée d'un slider selon la position Y de la souris. */
 function sliderValueFromY(
@@ -365,12 +496,13 @@ function sliderValueFromY(
   const rect = trackEl.getBoundingClientRect()
   const ratio = 1 - Math.min(1, Math.max(0, (clientY - rect.top) / rect.height))
   if (kind === 'pitch') return Math.round(ratio * 85)
-  return Math.round(ratio * 22 * 2) / 2 // pas 0.5
+  if (kind === 'zoom') return Math.round(ratio * 22 * 2) / 2 // pas 0.5
+  return Math.round(ratio * PAUSE_MAX_DURATION_S) // timer : pas 1 s
 }
 
 function onSliderStart(event: MouseEvent, kind: SliderKind) {
   if (!map.value) return
-  const trackEl = kind === 'pitch' ? pitchTrackEl.value : zoomTrackEl.value
+  const trackEl = trackElement(kind)
   if (!trackEl) return
   sliderDragging = kind
   map.value.dragPan.disable()
@@ -381,7 +513,7 @@ function onSliderStart(event: MouseEvent, kind: SliderKind) {
 
 function onSliderMove(event: MouseEvent) {
   if (!sliderDragging || !map.value) return
-  const trackEl = sliderDragging === 'pitch' ? pitchTrackEl.value : zoomTrackEl.value
+  const trackEl = trackElement(sliderDragging)
   if (!trackEl) return
   applySliderValue(sliderDragging, sliderValueFromY(trackEl, sliderDragging, event.clientY))
 }
@@ -393,9 +525,30 @@ function onSliderEnd() {
   syncMapInteractions()
 }
 
-/** Applique la valeur au keyframe courant via les primitives partagées. */
+/** Applique la valeur au keyframe ou à la pause courante. */
 function applySliderValue(kind: SliderKind, v: number) {
-  if (kfDistance.value === null) return
+  const distance = editDistance.value
+  if (distance === null) return
+
+  // Timer : durée de la pause (0 = infinie), sauvegarde automatique.
+  if (kind === 'timer') {
+    const duration = clampPauseDuration(v)
+    pausesStore.setPauseDuration(distance, duration)
+    timerModel.value = duration
+    return
+  }
+
+  // Pause : primitives dédiées, sauvegarde automatique (pas de dirty).
+  if (isPauseMode.value) {
+    const applied =
+      kind === 'pitch' ? applyPausePitchCommand(v) : applyPauseZoomCommand(v)
+    if (applied === null) return
+    if (kind === 'pitch') pitchModel.value = applied
+    else zoomModel.value = applied
+    return
+  }
+
+  // Keyframe : comportement existant (sauvegarde explicite via dirty).
   if (kind === 'pitch') {
     const applied = applyPitchCommand(v)
     if (applied === null) return
@@ -410,27 +563,33 @@ function applySliderValue(kind: SliderKind, v: number) {
 
 /**
  * Molette sur un slider (spec §6.2) : ±1 pas par cran
- * (pitch 1°, zoom 0.5). `prevent` pour ne pas zoomer la carte.
+ * (pitch 1°, zoom 0.5, timer 1 s). `prevent` pour ne pas zoomer la carte.
  */
 function onSliderWheel(event: WheelEvent, kind: SliderKind) {
   const delta = event.deltaY > 0 ? -1 : 1
   if (kind === 'pitch') {
-    applySliderValue(kind, (pitchModel.value ?? 0) + delta)
+    applySliderValue(kind, pitchModel.value + delta)
+  } else if (kind === 'zoom') {
+    applySliderValue(kind, zoomModel.value + delta * 0.5)
   } else {
-    applySliderValue(kind, (zoomModel.value ?? 0) + delta * 0.5)
+    applySliderValue(kind, timerModel.value + delta)
   }
 }
 
 // --- Mode visée (v-switch Cible) ---
 
 const targetingMode = ref(false)
-/** Handler moveend Mapbox pour le mode visée (sauve le centre vers le keyframe). */
+/** Handler moveend Mapbox pour le mode visée (sauve le centre vers la cible). */
 function onTargetingMoveEnd() {
   const m = map.value
-  const kfDist = kfDistance.value
-  if (!m || kfDist === null) return
+  const distance = editDistance.value
+  if (!m || distance === null) return
   const c = m.getCenter()
-  editionStore.updateKeyframe(kfDist, { lng: c.lng, lat: c.lat })
+  if (isPauseMode.value) {
+    pausesStore.updatePauseCam(distance, { lng: c.lng, lat: c.lat })
+    return
+  }
+  editionStore.updateKeyframe(distance, { lng: c.lng, lat: c.lat })
   dirty.value = true
 }
 
@@ -461,19 +620,19 @@ function setMapInteractions(enabled: boolean) {
 
 /**
  * Réapplique l'état des interactions selon le mode courant :
- * carte libre hors RdV, verrouillée sur un RdV si Cible est OFF.
+ * carte libre sans cible éditable, verrouillée sur une cible si Cible est OFF.
  */
 function syncMapInteractions() {
-  setMapInteractions(!currentKeyframe.value || targetingMode.value)
+  setMapInteractions(!editCam.value || targetingMode.value)
 }
 
 watch(
-  [currentKeyframe, targetingMode],
-  ([kf, target]) => {
+  [editCam, targetingMode],
+  ([cam, target]) => {
     const m = map.value
     if (!m) return
-    if (!kf) {
-      // Hors RdV (mode ajout) : navigation libre.
+    if (!cam) {
+      // Hors cible éditable (mode ajout) : navigation libre.
       m.off('moveend', onTargetingMoveEnd)
       targetingMode.value = false
       setMapInteractions(true)
@@ -485,14 +644,25 @@ watch(
       m.on('moveend', onTargetingMoveEnd)
       setMapInteractions(true)
     } else {
-      // Édition verrouillée : interactions off, pitch du keyframe restauré.
+      // Édition verrouillée : interactions off, pitch de la cible restauré.
       m.off('moveend', onTargetingMoveEnd)
-      m.easeTo({ pitch: kf.cam.pitch })
+      m.easeTo({ pitch: cam.pitch })
       setMapInteractions(false)
     }
   },
   { immediate: true },
 )
+
+/**
+ * Bascule du mode pauses : réapplique la caméra effective. En entrant sur une
+ * pause, la carte montre la vue de la pause ; en sortant, elle revient à la
+ * caméra de la trace. Aucun changement de `currentTimeMs` ne déclenche
+ * `applyInterpolatedState` dans ces cas.
+ */
+watch(isPauseMode, () => {
+  const cam = editionStore.interpolatedCam
+  if (cam) applyCamToMap(cam)
+})
 
 // --- CompassBandeau ---
 
@@ -547,12 +717,11 @@ function compassLabel(deg: number): string {
  */
 const displayBearing = ref(0)
 
-/** Au changement de point de RdV, initialise le cap d'affichage. */
+/** Au changement de cible (keyframe ou pause), initialise le cap d'affichage. */
 watch(
-  currentKeyframe,
-  () => {
-    const kf = currentKeyframe.value
-    if (kf) displayBearing.value = kf.cam.bearing
+  editCam,
+  cam => {
+    if (cam) displayBearing.value = cam.bearing
   },
   { immediate: true },
 )
@@ -598,11 +767,17 @@ function onCompassWheel(event: WheelEvent) {
   applyBearing(displayBearing.value + delta)
 }
 
-/** Applique un bearing à la carte et au keyframe. Le keyframe reçoit la
+/** Applique un bearing à la carte et à la cible éditée. Le keyframe reçoit la
  * valeur normalisée [0,360), mais `displayBearing` garde la valeur continue
  * (peut dépasser 360) pour le défilement fluide du bandeau. */
 function applyBearing(raw: number) {
-  if (!map.value || kfDistance.value === null) return
+  if (!map.value || editDistance.value === null) return
+  if (isPauseMode.value) {
+    const applied = applyPauseBearingCommand(raw)
+    if (applied === null) return
+    displayBearing.value = raw
+    return
+  }
   const applied = applyBearingCommand(raw)
   if (applied === null) return
   // Le bandeau suit la valeur continue (peut dépasser 360), le keyframe la
@@ -619,7 +794,7 @@ function applyBearing(raw: number) {
 const normalizeDeg = (deg: number) => ((deg % 360) + 360) % 360
 
 watch(
-  () => [currentKeyframe.value?.cam.pitch, currentKeyframe.value?.cam.zoom] as const,
+  () => [editCam.value?.pitch, editCam.value?.zoom] as const,
   ([pitch, zoom]) => {
     if (sliderDragging !== null) return
     if (typeof pitch === 'number') pitchModel.value = pitch
@@ -628,7 +803,7 @@ watch(
 )
 
 watch(
-  () => currentKeyframe.value?.cam.bearing,
+  () => editCam.value?.bearing,
   bearing => {
     if (compassDragging || typeof bearing !== 'number') return
     if (Math.abs(normalizeDeg(displayBearing.value) - bearing) < 1e-6) return
@@ -647,6 +822,25 @@ function addKeyframeHere() {
 function removeKeyframeHere() {
   const dist = kfDistance.value
   if (dist !== null) editionStore.removeKeyframe(dist)
+}
+
+// --- Ajouter / Supprimer une pause (mode pauses) ---
+
+/** Ajoute une pause à la position du curseur (caméra interpolée courante). */
+function addPauseHere() {
+  const cam = editionStore.interpolatedCam
+  if (!cam) return
+  pausesStore.addPause(editionStore.currentDistanceM, cam)
+}
+
+/** Supprime la pause sous le curseur et réapplique la caméra de la trace. */
+function removePauseHere() {
+  const pause = currentPause.value
+  if (!pause) return
+  pausesStore.removePause(pause.distance_from_start_m)
+  // La pause supprimée n'impose plus sa caméra : revenir à la vue de la trace.
+  const cam = editionStore.interpolatedCam
+  if (cam) applyCamToMap(cam)
 }
 
 // --- Lifecycle : nettoyage des listeners globaux au démontage ---
@@ -687,6 +881,11 @@ onUnmounted(() => {
 
 /* --- Mode hors RdV : bouton « Ajouter un point de RdV » --- */
 .add-rdv {
+  pointer-events: auto;
+}
+
+/* --- Mode pauses : bouton « Ajouter une pause » / « Supprimer la pause » --- */
+.pause-actions {
   pointer-events: auto;
 }
 
