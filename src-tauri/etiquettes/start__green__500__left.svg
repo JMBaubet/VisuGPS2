@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="70" viewBox="-15 0 150 70" preserveAspectRatio="xMinYMin meet" shape-rendering="geometricPrecision" style="overflow:visible" role="img" aria-label="DÉPART">
+  <defs>
+    <linearGradient id="grad-start__green__500-left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%"   stop-color="#81C784"/>
+      <stop offset="45%"  stop-color="#4CAF50"/>
+      <stop offset="100%" stop-color="#388E3C"/>
+    </linearGradient>
+    <filter id="sh-start__green__500-left" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="1.5" dy="3.5" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="ground-start__green__500-left" x="-100%" y="-100%" width="300%" height="300%">
+      <feGaussianBlur stdDeviation="2.5"/>
+    </filter>
+  </defs>
+
+  <ellipse cx="-4.5" cy="60" rx="10" ry="2.5" fill="#000000" opacity="0.4" filter="url(#ground-start__green__500-left)"/>
+
+  <g filter="url(#sh-start__green__500-left)">
+    <path d="M 106.5 6 L 13.5 6 Q 5.5 6 5.5 14 L 5.5 32 Q 5.5 40 13.5 40 L -4.5 58 L 23.5 40 L 106.5 40 Q 114.5 40 114.5 32 L 114.5 14 Q 114.5 6 106.5 6 Z" fill="url(#grad-start__green__500-left)"/>
+  </g>
+
+  <path d="M 106.5 6 L 13.5 6 Q 5.5 6 5.5 14 L 5.5 32 Q 5.5 40 13.5 40 L -4.5 58 L 23.5 40 L 106.5 40 Q 114.5 40 114.5 32 L 114.5 14 Q 114.5 6 106.5 6 Z" fill="none" stroke="#FFFFFF" stroke-width="1.5" opacity="0.9"/>
+
+  <rect x="13.5" y="8" width="93" height="2.5" rx="1.25" fill="#FFFFFF" opacity="0.35"/>
+
+  <g transform="translate(20.5, 14) scale(0.75)"><path d="M6 21 L6 3" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/><path d="M6 4 L17 4 L14.5 8 L17 12 L6 12 Z" fill="#FFFFFF"/></g>
+
+  <text x="72.74" y="28" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" style="text-shadow: 0 1px 1px rgba(0,0,0,0.5)">DÉPART</text>
+</svg>
