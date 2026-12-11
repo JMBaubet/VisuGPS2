@@ -224,10 +224,10 @@ Le backend traite le JSON de manière transparente (`serde_json::Value`), sans v
 Écriture atomique (tmp + rename). Le dossier de la trace est créé automatiquement à la première sauvegarde.
 
 > **Invalidation par l'audit** : la réécriture du GPX par « Appliquer » supprime les **deux**
-> fichiers keyframes (16:9 et 4:3) — la géométrie a changé, l'édition caméra repart de zéro. C'est
-> la perte annoncée par le dialogue de déverrouillage d'un audit appliqué (édition 3D au-dessus de
-> `Audit.Application.seuilVerrouEdition`) et par la confirmation d'application quand un taux > 0
-> est connu.
+> fichiers keyframes (16:9 et 4:3) **et `pauses.json`** — la géométrie a changé, l'édition caméra
+> repart de zéro. C'est la perte annoncée par le dialogue de déverrouillage d'un audit appliqué
+> (édition 3D au-dessus de `Audit.Application.seuilVerrouEdition`) et par la confirmation
+> d'application quand un taux > 0 est connu.
 
 > **Suppression** : quand une trace est supprimée (`delete_trace`), son **dossier entier**
 > `traces/{trace_id}/` est supprimé (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes,
@@ -272,6 +272,10 @@ transparente (`serde_json::Value`), sans validation structurelle, avec une
 
 Les pauses ne sont **pas** héritées de la principale par la synchronisation
 des keyframes : chaque source a les siennes.
+
+> **Invalidation** : la réécriture du GPX par l'audit supprime aussi
+> `pauses.json` ; republier une trace alternative (`alternative_write_gpx`)
+> supprime `alternative/pauses.json` avec les analyses et keyframes alternatifs.
 
 ### `traces/{trace_id}/alternative/` — Trace alternative
 

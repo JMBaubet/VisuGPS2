@@ -22,6 +22,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useCommunesStore } from './communes'
 import { useTunnelsStore } from './tunnels'
 import { useKeyframesStore } from './keyframes'
+import { usePausesStore } from './pauses'
 import { useTracesStore } from './traces'
 import { useUiStore } from './ui'
 import { EDITION_ASPECTS } from '../utils/editionProgress'
@@ -1493,8 +1494,9 @@ export const useAuditStore = defineStore('audit', () => {
    *
    * L'archive est réécrite juste après, marquée `validated` : elle devient la
    * pièce de consultation (et non plus une session de travail). Le GPX réécrit
-   * change la géométrie : les keyframes des deux ratios sont supprimés, l'édition
-   * caméra est à refaire (perte annoncée par le dialogue de déverrouillage).
+   * change la géométrie : les keyframes des deux ratios et les pauses caméra
+   * sont supprimés, l'édition caméra est à refaire (perte annoncée par le
+   * dialogue de déverrouillage).
    */
   async function validateAndRewrite(): Promise<unknown> {
     assertEditable()
@@ -1521,6 +1523,13 @@ export const useAuditStore = defineStore('audit', () => {
       } catch (error) {
         console.warn(`[audit] Keyframes non supprimés (${aspect}) :`, error)
       }
+    }
+    // Les pauses caméra sont indexées par distance : la géométrie a changé,
+    // elles ne décrivent plus la trace. Même invalidation que les keyframes.
+    try {
+      await usePausesStore().clearPauses(traceId)
+    } catch (error) {
+      console.warn('[audit] Pauses non supprimées :', error)
     }
     await persistOrWarn(true)
     dirty.value = false

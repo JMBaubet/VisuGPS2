@@ -49,6 +49,7 @@ import { useSettingsStore } from '../../stores/settings'
 import { useTracesStore } from '../../stores/traces'
 import { useEditionStore } from '../../stores/edition'
 import { useKeyframesStore } from '../../stores/keyframes'
+import { usePausesStore } from '../../stores/pauses'
 import {
   generateKeyframes,
   KEYFRAME_STEP_M,
@@ -64,6 +65,7 @@ const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
 const editionStore = useEditionStore()
 const keyframesStore = useKeyframesStore()
+const pausesStore = usePausesStore()
 
 // Instance Mapbox partagée avec les widgets d'édition (CameraEditor).
 const { map: mapRef } = useEditionMap()
@@ -532,6 +534,11 @@ async function loadSelectedTrace() {
   const traceId = editionStore.selectedTraceId
   if (!map || !traceId) return
 
+  // Une édition de pauses en attente concerne la source précédente : l'écrire
+  // avant de charger l'autre source, puis repartir d'un état vide.
+  await pausesStore.flushPendingSave()
+  pausesStore.clearPauseSet()
+
   // Réinitialiser l'état terrain : la grille fine est propre à chaque trace.
   terrainGrid.clear()
   terrainGridReady = false
@@ -568,6 +575,17 @@ async function loadSelectedTrace() {
   } catch (e) {
     console.warn(`[EditionMap] Chargement des points riches échoué :`, e)
   }
+
+  // Pauses caméra de la source (indépendantes du ratio) : fichier absent →
+  // jeu vide, l'édition peut commencer.
+  const pauseSet = await pausesStore.loadPauses(
+    traceId,
+    editionStore.selectedVariant,
+  )
+  pausesStore.setPauseSet(
+    pauseSet ?? { trace_id: traceId, pauses: [] },
+    editionStore.selectedVariant,
+  )
 
   // Charger les keyframes persistés du ratio actif ; sinon générer + sauvegarder.
   // L'autre ratio est garanti en arrière-plan (les deux fichiers existent).
@@ -1059,6 +1077,10 @@ onUnmounted(() => {
   stopAnimation()
   cancelSeekAnimation()
   editionReady = false
+  // Écrire les pauses en attente puis libérer le jeu local : la vue peut
+  // être quittée dans les 300 ms suivant une modification.
+  void pausesStore.flushPendingSave()
+  pausesStore.clearPauseSet()
   // Annuler une éventuelle attente de révélation et masquer la vue à nouveau.
   if (revealFallbackTimer) {
     clearTimeout(revealFallbackTimer)

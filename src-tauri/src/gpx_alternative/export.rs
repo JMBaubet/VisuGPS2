@@ -6,9 +6,9 @@
 //! **pas** repris : un marqueur `<extensions><alternative>` mentionne la
 //! dérivation. Le fichier est écrit de façon atomique, sans backup `.orig`.
 //!
-//! Une publication invalide les analyses et les keyframes alternatifs : la
-//! géométrie change, les fichiers dérivés ne décrivent plus cette trace. Ils
-//! sont supprimés avant l'écriture du nouveau GPX.
+//! Une publication invalide les analyses, les keyframes et les pauses
+//! alternatifs : la géométrie change, les fichiers dérivés ne décrivent plus
+//! cette trace. Ils sont supprimés avant l'écriture du nouveau GPX.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -47,6 +47,7 @@ const STALE_FILES: &[&str] = &[
     "multiride.json",
     "keyframes_169.json",
     "keyframes_43.json",
+    "pauses.json",
 ];
 
 /// Publie le GPX alternatif depuis l'état persisté.

@@ -34,8 +34,15 @@ import {
   computeHeadingChanges,
   type HeadingChange,
 } from '../algorithms/headingChanges'
+import {
+  findNextPause,
+  findPrevPause,
+  findPauseAt,
+  type TracePause,
+} from '../algorithms/pauses'
 import { bearing, bearingDelta, haversineMeters } from '../utils/geo'
 import { useKeyframesStore } from './keyframes'
+import { usePausesStore } from './pauses'
 import { useSettingsStore } from './settings'
 import type { TraceVariant } from './traces'
 import { isValidHexAlpha } from '../utils/materialColors'
@@ -62,6 +69,9 @@ const SETTING_CURSOR_COLOR = 'Edition.Couleurs.curseur'
 const SETTING_TRACE_WIDTH = 'Edition.Couleurs.epaisseurTrace'
 
 export const useEditionStore = defineStore('edition', () => {
+  /** Store des pauses caméra (persistance et jeu de la source courante). */
+  const pausesStore = usePausesStore()
+
   /**
    * Identifiant de la trace en cours d'édition, ou null.
    * Positionné par le bouton « Éditer » de Circuit.vue avant la
@@ -221,6 +231,13 @@ export const useEditionStore = defineStore('edition', () => {
   const validationMode = ref(false)
 
   /**
+   * Mode **pauses** : l'éditeur du bas cible les pauses (création, caméra,
+   * durée) et la timeline masque les keyframes. Exclusif avec le mode
+   * validation. Bascule via le bouton `mdi-panorama-outline`.
+   */
+  const pauseMode = ref(false)
+
+  /**
    * Distance (m) du keyframe sélectionné pour l'édition (Composant B), ou
    * `null` si aucun keyframe n'est en cours d'édition. Alimenté par le clic
    * sur un tick RdV de la timeline ou par les boutons RdV précédent/suivant.
@@ -252,8 +269,42 @@ export const useEditionStore = defineStore('edition', () => {
     return findSegment(kf, currentTimeMs.value)
   })
 
+  /**
+   * Pauses de la trace courante. Tant que le jeu chargé appartient à une autre
+   * trace (chargement en cours), la liste est vide : aucun repère de la trace
+   * précédente ne fuit dans la vue.
+   */
+  const activePauses = computed<TracePause[]>(() => {
+    const set = pausesStore.pauseSet
+    return set && set.trace_id === selectedTraceId.value ? set.pauses : []
+  })
+
+  /** Pause située à la position du curseur (tolérance 1 m), ou null. */
+  const currentPause = computed<TracePause | null>(() =>
+    findPauseAt(activePauses.value, currentDistanceM.value),
+  )
+
+  /** Pause suivante (strictement après le curseur), ou null. */
+  const nextPause = computed<TracePause | null>(() =>
+    findNextPause(activePauses.value, currentDistanceM.value),
+  )
+
+  /** Pause précédente (strictement avant le curseur), ou null. */
+  const prevPause = computed<TracePause | null>(() =>
+    findPrevPause(activePauses.value, currentDistanceM.value),
+  )
+
+  /** `true` si une pause suivant le curseur existe. */
+  const canGoNextPause = computed(() => nextPause.value !== null)
+
+  /** `true` si une pause précédant le curseur existe. */
+  const canGoPrevPause = computed(() => prevPause.value !== null)
+
   /** État interpolé de la caméra à l'instant courant (ou null). */
   const interpolatedCam = computed<CamState | null>(() => {
+    // En mode pauses, la pause sous le curseur impose son point de vue : les
+    // widgets d'édition et la carte montrent la vue enregistrée.
+    if (pauseMode.value && currentPause.value) return currentPause.value.cam
     const seg = currentSegment.value
     return seg ? interpolateCam(seg) : null
   })
@@ -441,6 +492,7 @@ export const useEditionStore = defineStore('edition', () => {
     selectedTraceId.value = traceId
     selectedVariant.value = variant
     validationMode.value = false
+    pauseMode.value = false
     remoteTargeting.value = false
     validationClicks.clear()
     previousSegmentFromDistance = null
@@ -867,8 +919,23 @@ export const useEditionStore = defineStore('edition', () => {
   /** Bascule le mode validation (réinitialise l'état transitoire). */
   function toggleValidationMode() {
     validationMode.value = !validationMode.value
+    if (validationMode.value) pauseMode.value = false
     validationClicks.clear()
     previousSegmentFromDistance = currentSegmentFromDistance.value
+    suppressAutoLock = false
+  }
+
+  /**
+   * Bascule le mode pauses (exclusif avec le mode validation). En entrant
+   * dans le mode, l'état transitoire du parcours de validation est remis à
+   * zéro : aucun segment ne doit être verrouillé par un reste de session.
+   */
+  function togglePauseMode() {
+    pauseMode.value = !pauseMode.value
+    if (!pauseMode.value) return
+    validationMode.value = false
+    validationClicks.clear()
+    previousSegmentFromDistance = null
     suppressAutoLock = false
   }
 
@@ -1081,6 +1148,28 @@ export const useEditionStore = defineStore('edition', () => {
   }
 
   /**
+   * Va à la pause suivante et la place sous le curseur pour l'édition.
+   * **Met en pause** si la lecture est active.
+   */
+  function goToNextPause() {
+    const target = nextPause.value
+    if (!target) return
+    if (isPlaying.value) pause()
+    seekToDistance(target.distance_from_start_m)
+  }
+
+  /**
+   * Va à la pause précédente et la place sous le curseur pour l'édition.
+   * **Met en pause** si la lecture est active.
+   */
+  function goToPrevPause() {
+    const target = prevPause.value
+    if (!target) return
+    if (isPlaying.value) pause()
+    seekToDistance(target.distance_from_start_m)
+  }
+
+  /**
    * Avance le temps courant du delta écoulé (multiplié par la vitesse).
    * À appeler à chaque frame par la boucle d'animation.
    *
@@ -1131,6 +1220,9 @@ export const useEditionStore = defineStore('edition', () => {
     altitudeAtDistance,
     selectedKeyframe,
     currentKeyframe,
+    currentPause,
+    canGoNextPause,
+    canGoPrevPause,
     // État : analyse des changements de cap
     headingChanges,
     brutalHeadingChanges,
@@ -1138,6 +1230,7 @@ export const useEditionStore = defineStore('edition', () => {
     showHeadingChangesPanel,
     // État : verrous de segments (mode validation)
     validationMode,
+    pauseMode,
     lockedSegmentFromDistances,
     currentSegmentFromDistance,
     // État : édition keyframes
@@ -1168,6 +1261,7 @@ export const useEditionStore = defineStore('edition', () => {
     setRemoteTargeting,
     // Actions : mode validation & verrous
     toggleValidationMode,
+    togglePauseMode,
     markValidationClick,
     toggleSegmentLock,
     validateCurrentSegment,
@@ -1199,5 +1293,8 @@ export const useEditionStore = defineStore('edition', () => {
     canGoPrevRdv,
     goToNextRdv,
     goToPrevRdv,
+    // Navigation entre pauses caméra
+    goToNextPause,
+    goToPrevPause,
   }
 })
