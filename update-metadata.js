@@ -213,13 +213,7 @@ async function main() {
     parsedCargo.package.version = version;
     parsedCargo.package.description = description;
     parsedCargo.package.edition = '2024'; // Forcer l'édition 2024
-
-    // authors doit être un tableau dans Cargo.toml
-    if (author.startsWith('[') && author.endsWith(']')) {
-      parsedCargo.package.authors = author;
-    } else {
-      parsedCargo.package.authors = `["${author}"]`;
-    }
+    delete parsedCargo.package.authors;
     const updatedCargo = stringifyToml(parsedCargo, cargoToml);
     fs.writeFileSync('src-tauri/Cargo.toml', updatedCargo);
 
