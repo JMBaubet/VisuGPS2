@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (122 commandes)
+## Catalogue (125 commandes)
 
 ### Application
 
@@ -93,6 +93,20 @@ pub struct ModeInfo {
 | `delete_keyframes` | `async (app, trace_id, viewport_aspect: String, variant: Option<String>) -> Result<(), String>` | Supprime le fichier keyframes d'un ratio donné pour la source demandée (tolérant si absent). |
 
 > **Variante `variant`** : `get_trace_points`, `get_trace_geometry`, `save_keyframes`, `get_keyframes` et `delete_keyframes` acceptent `variant: "alternative"`. Ils lisent alors le GPX, le GeoJSON et les keyframes du sous-dossier `alternative/` de la trace ; sans argument, ils visent la trace principale.
+
+### Pauses caméra (`trace_pauses.rs`)
+
+> Pauses de la vue d'édition caméra : arrêts du parcours avec une durée
+> (0 = infinie) et un état caméra propre (`lng`, `lat`, `zoom`, `bearing`,
+> `pitch`). Un seul fichier `pauses.json` par source, **indépendant du ratio**
+> 16:9 / 4:3, dans le dossier de la trace ou son sous-dossier `alternative/`.
+> Écriture atomique tmp + rename.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `save_pauses` | `async (app, trace_id: String, pauses_json: Value, variant: Option<String>) -> Result<(), String>` | Sauvegarde le `PauseSet` complet dans `traces/{trace_id}/pauses.json` (ou `alternative/pauses.json` pour la variante) ; écriture atomique. Pour l'alternative, exige un GPX publié. |
+| `get_pauses` | `async (app, trace_id: String, variant: Option<String>) -> Result<Option<Value>, String>` | Charge les pauses persistées d'une source. Retourne `None` si le fichier est absent. |
+| `delete_pauses` | `async (app, trace_id: String, variant: Option<String>) -> Result<(), String>` | Supprime `pauses.json` de la source demandée (tolérant si absent). |
 
 ### Trace alternative (`gpx_alternative/commands.rs`)
 

@@ -40,7 +40,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 │           ├── tunnels.json            # tunnels détectés et édités (module Tunnels)
 │           ├── trace.geojson           # LineString GeoJSON
 │           ├── keyframes_169.json      # keyframes ratio 16:9
-│           └── keyframes_43.json       # keyframes ratio 4:3
+│           ├── keyframes_43.json       # keyframes ratio 4:3
+│           └── pauses.json             # pauses caméra (indépendantes du ratio)
 │
 └── EVAL_xxx/                    # Un dossier par mode d'évaluation créé
     ├── config.toml
@@ -56,7 +57,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
         ├── altimetrie.json
         ├── tunnels.json
         ├── trace.geojson
-        └── keyframes_169.json / keyframes_43.json
+        ├── keyframes_169.json / keyframes_43.json
+        └── pauses.json
 ```
 
 > **Migration automatique** : au premier accès à un mode (point de passage
@@ -228,8 +230,48 @@ Le backend traite le JSON de manière transparente (`serde_json::Value`), sans v
 > est connu.
 
 > **Suppression** : quand une trace est supprimée (`delete_trace`), son **dossier entier**
-> `traces/{trace_id}/` est supprimé (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes) —
-> la cascade est implicite.
+> `traces/{trace_id}/` est supprimé (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes,
+> pauses) — la cascade est implicite.
+
+### `traces/{trace_id}/pauses.json` — Pauses caméra (édition caméra)
+
+Pauses de la vue d'édition caméra : arrêts du parcours à une distance donnée,
+avec une durée et un état caméra propre. **Un seul fichier par source**,
+indépendant du ratio d'écran (contrairement aux keyframes) :
+
+- principale : `traces/{trace_id}/pauses.json` ;
+- alternative : `traces/{trace_id}/alternative/pauses.json`.
+
+Le contenu est un `PauseSet` (type TS `src/algorithms/pauses.ts`, sérialisé
+par le frontend, **snake_case**) :
+
+```json
+{
+  "trace_id": "cd9e49cb-40fb-43a6-896e-ef2fdde357de",
+  "pauses": [
+    {
+      "distance_from_start_m": 1234.5,
+      "duration_s": 5,
+      "cam": { "lng": 7.1, "lat": 43.2, "zoom": 16, "bearing": 120, "pitch": 60 }
+    }
+  ]
+}
+```
+
+- `distance_from_start_m` : distance cumulée de l'arrêt (m), identité de la
+  pause (pas deux pauses à moins de 1 m) ;
+- `duration_s` : durée de l'arrêt en secondes entières, **0..60** ;
+  **`0` = pause infinie** (reprise manuelle) ;
+- `cam` : point de vue caméra de l'arrêt (`lng`, `lat`, `zoom`, `bearing`,
+  `pitch`), indépendant des keyframes.
+
+Le fichier est édité par le mode « pauses » de la vue d'édition ; la
+sauvegarde est automatique (debounce 300 ms). Rust écrit le JSON de manière
+transparente (`serde_json::Value`), sans validation structurelle, avec une
+écriture atomique tmp + rename.
+
+Les pauses ne sont **pas** héritées de la principale par la synchronisation
+des keyframes : chaque source a les siennes.
 
 ### `traces/{trace_id}/alternative/` — Trace alternative
 
@@ -245,7 +287,8 @@ traces/{trace_id}/alternative/
 ├── trace.geojson
 ├── altimetrie.json | tunnels.json | communes.json | multiride.json
 ├── keyframes_169.json
-└── keyframes_43.json
+├── keyframes_43.json
+└── pauses.json
 ```
 
 **`alternative.json`** (écriture atomique) :
