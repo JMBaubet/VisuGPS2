@@ -10,10 +10,14 @@
  *
  * Un seul fichier par source — `traces/{trace_id}/pauses.json` ou
  * `traces/{trace_id}/alternative/pauses.json` — **indépendant du ratio**
- * 16:9 / 4:3. Les modifications (ajout, suppression, caméra, durée) sont
- * persistées automatiquement après un debounce de 300 ms ; la variante est
- * figée au moment de la programmation pour ne jamais écrire dans le fichier
- * de l'autre source.
+ * 16:9 / 4:3.
+ *
+ * Les **réglages** d'une pause existante (caméra, durée) sont staged en
+ * mémoire par `updatePauseCam`/`setPauseDuration` puis écrits par `saveNow`
+ * (bouton « Modifier la pause » de l'éditeur) ; un changement d'état non
+ * enregistré est annulé côté éditeur. L'**ajout** et la **suppression** d'une
+ * pause sont persistés automatiquement (debounce 300 ms), la variante étant
+ * figée à la programmation pour ne jamais écrire dans l'autre source.
  */
 
 import { defineStore } from 'pinia'
@@ -119,6 +123,9 @@ export const usePausesStore = defineStore('pauses', () => {
       await savePauses(pending.set, pending.variant)
     } catch (error) {
       console.warn('[pauses] Sauvegarde automatique échouée :', error)
+      // Conserver la modification pour permettre une nouvelle tentative
+      // lors d'un prochain flush (bascule de source, démontage).
+      if (!pendingSave) pendingSave = pending
     }
   }
 
@@ -132,6 +139,20 @@ export const usePausesStore = defineStore('pauses', () => {
       pausesJson: set, // sérialisé automatiquement par Tauri
       ...variantArgs(forVariant),
     })
+  }
+
+  /**
+   * Écrit immédiatement le jeu courant (bouton « Modifier la pause »).
+   *
+   * Les réglages de caméra/durée ne sont pas sauvegardés automatiquement :
+   * cette action est le point d'enregistrement explicite. Une sauvegarde
+   * d'ajout/suppression en attente est absorbée par l'écriture complète.
+   */
+  async function saveNow(): Promise<void> {
+    const set = pauseSet.value
+    if (!set) return
+    cancelPendingSave()
+    await savePauses(set, variant.value)
   }
 
   /**
@@ -235,7 +256,6 @@ export const usePausesStore = defineStore('pauses', () => {
       : null
     if (!pause) return
     Object.assign(pause.cam, updates)
-    scheduleSave()
   }
 
   /** Fixe la durée d'une pause (bornée 0..60 s, 0 = infinie). */
@@ -245,7 +265,6 @@ export const usePausesStore = defineStore('pauses', () => {
       : null
     if (!pause) return
     pause.duration_s = clampPauseDuration(durationS)
-    scheduleSave()
   }
 
   /** Supprime la pause située à la distance donnée (tolérance 1 m). */
@@ -271,6 +290,7 @@ export const usePausesStore = defineStore('pauses', () => {
     setPauseSet,
     clearPauseSet,
     flushPendingSave,
+    saveNow,
     clearPauses,
     addPause,
     updatePauseCam,

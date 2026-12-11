@@ -149,17 +149,41 @@
       <DistanceHud />
       <!-- Mode pauses : ajouter / supprimer la pause sous le curseur -->
       <div v-if="isPauseMode" class="pause-actions">
-        <v-btn
-          v-if="isEditingPause"
-          size="small"
-          color="error"
-          variant="flat"
-          prepend-icon="mdi-delete"
-          title="Supprimer la pause"
-          @click="removePauseHere"
-        >
-          Supprimer la pause
-        </v-btn>
+        <template v-if="isEditingPause">
+          <v-btn
+            v-if="pauseDirty"
+            size="small"
+            color="primary"
+            variant="flat"
+            prepend-icon="mdi-undo"
+            title="Annuler les modifications"
+            @click="cancelPauseEdits"
+          >
+            Annuler
+          </v-btn>
+          <v-btn
+            v-if="pauseDirty"
+            size="small"
+            color="#FF9800"
+            variant="flat"
+            prepend-icon="mdi-content-save"
+            title="Enregistrer les modifications de la pause"
+            @click="savePauseEdits"
+          >
+            Modifier la pause
+          </v-btn>
+          <v-btn
+            v-else
+            size="small"
+            color="error"
+            variant="flat"
+            prepend-icon="mdi-delete"
+            title="Supprimer la pause"
+            @click="removePauseHere"
+          >
+            Supprimer la pause
+          </v-btn>
+        </template>
         <v-btn
           v-else
           size="small"
@@ -263,9 +287,11 @@
  * **Mode pauses** (`editionStore.pauseMode`) : la cible éditée est la pause
  * sous le curseur (jamais un keyframe). Les mêmes widgets s'appliquent
  * (Cible, Pitch, Zoom, Cap) avec un curseur **Timer** supplémentaire
- * (0..60 s, 0 = ∞) et des boutons « Ajouter une pause » / « Supprimer la
- * pause ». Les modifications sont sauvegardées automatiquement ; aucune
- * notion de verrou sur une pause.
+ * (0..60 s, 0 = ∞). Les réglages d'une pause existante sont **staged** : le
+ * bouton « Modifier la pause » (orange) les enregistre, « Annuler » restaure
+ * l'état d'arrivée, et l'on revient ensuite à « Supprimer la pause ».
+ * Quitter la pause ou le mode avec des réglages non enregistrés les annule.
+ * Aucune notion de verrou sur une pause.
  */
 import { computed, ref, watch, onUnmounted } from 'vue'
 import type { CamState } from '../../algorithms/keyframeGenerator'
@@ -273,6 +299,7 @@ import {
   DEFAULT_PAUSE_DURATION_S,
   PAUSE_MAX_DURATION_S,
   clampPauseDuration,
+  type TracePause,
 } from '../../algorithms/pauses'
 import { useEditionStore } from '../../stores/edition'
 import { usePausesStore } from '../../stores/pauses'
@@ -292,6 +319,13 @@ import DistanceHud from './DistanceHud.vue'
 const editionStore = useEditionStore()
 const pausesStore = usePausesStore()
 const { map } = useEditionMap()
+
+/** Instantané des réglages d'une pause avant modification (annulation). */
+interface PauseBaseline {
+  distance: number
+  cam: CamState
+  duration_s: number
+}
 
 // --- Point de RdV courant (dépend de la position du curseur) ---
 
@@ -366,6 +400,12 @@ const isLocked = computed(
   () => !isPauseMode.value && isCurrentKeyframeLocked.value,
 )
 
+/** Instantané de la pause courante avant la première modification. */
+let pauseBaseline: PauseBaseline | null = null
+
+/** `true` dès qu'un réglage de la pause courante attend un enregistrement. */
+const pauseDirty = ref(false)
+
 // --- Sliders Pitch / Zoom ---
 
 const pitchModel = ref(60)
@@ -388,6 +428,19 @@ watch(
   () => (isPauseMode.value ? currentPause.value?.duration_s : undefined),
   duration => {
     if (typeof duration === 'number') timerModel.value = duration
+  },
+  { immediate: true },
+)
+
+/**
+ * Changement de pause (ou sortie du mode) : une édition non enregistrée est
+ * annulée, puis la nouvelle pause devient la référence d'édition.
+ */
+watch(
+  () => (isPauseMode.value ? currentPause.value : null),
+  pause => {
+    if (pauseDirty.value) restorePauseBaseline()
+    capturePauseBaseline(pause)
   },
   { immediate: true },
 )
@@ -530,16 +583,18 @@ function applySliderValue(kind: SliderKind, v: number) {
   const distance = editDistance.value
   if (distance === null) return
 
-  // Timer : durée de la pause (0 = infinie), sauvegarde automatique.
+  // Timer : durée de la pause (0 = infinie), enregistrement explicite.
   if (kind === 'timer') {
+    beginPauseEdit()
     const duration = clampPauseDuration(v)
     pausesStore.setPauseDuration(distance, duration)
     timerModel.value = duration
     return
   }
 
-  // Pause : primitives dédiées, sauvegarde automatique (pas de dirty).
+  // Pause : primitives dédiées, enregistrement explicite (bouton Modifier).
   if (isPauseMode.value) {
+    beginPauseEdit()
     const applied =
       kind === 'pitch' ? applyPausePitchCommand(v) : applyPauseZoomCommand(v)
     if (applied === null) return
@@ -586,6 +641,7 @@ function onTargetingMoveEnd() {
   if (!m || distance === null) return
   const c = m.getCenter()
   if (isPauseMode.value) {
+    beginPauseEdit()
     pausesStore.updatePauseCam(distance, { lng: c.lng, lat: c.lat })
     return
   }
@@ -773,6 +829,7 @@ function onCompassWheel(event: WheelEvent) {
 function applyBearing(raw: number) {
   if (!map.value || editDistance.value === null) return
   if (isPauseMode.value) {
+    beginPauseEdit()
     const applied = applyPauseBearingCommand(raw)
     if (applied === null) return
     displayBearing.value = raw
@@ -824,10 +881,89 @@ function removeKeyframeHere() {
   if (dist !== null) editionStore.removeKeyframe(dist)
 }
 
-// --- Ajouter / Supprimer une pause (mode pauses) ---
+// --- Ajouter / Modifier / Annuler / Supprimer une pause (mode pauses) ---
 
-/** Ajoute une pause à la position du curseur (caméra interpolée courante). */
+/** Capture l'état de référence de la pause (ou l'efface). */
+function capturePauseBaseline(pause: TracePause | null) {
+  pauseBaseline = pause
+    ? {
+        distance: pause.distance_from_start_m,
+        cam: { ...pause.cam },
+        duration_s: pause.duration_s,
+      }
+    : null
+  pauseDirty.value = false
+}
+
+/** Restaure l'état de référence de la pause courante (bouton Annuler). */
+function restorePauseBaseline() {
+  const baseline = pauseBaseline
+  if (!baseline) return
+  pausesStore.updatePauseCam(baseline.distance, { ...baseline.cam })
+  pausesStore.setPauseDuration(baseline.distance, baseline.duration_s)
+  applyCamToMap(baseline.cam)
+  pauseDirty.value = false
+}
+
+/**
+ * Débute une modification de la pause courante : capture la référence si
+ * nécessaire, solde une sauvegarde d'ajout/suppression en attente (pour que
+ * les réglages staged ne soient pas entraînés par elle), puis marque la pause
+ * comme modifiée.
+ */
+function beginPauseEdit() {
+  const pause = currentPause.value
+  if (!pause) return
+  const starting = !pauseDirty.value
+  if (
+    !pauseBaseline ||
+    pauseBaseline.distance !== pause.distance_from_start_m
+  ) {
+    pauseBaseline = {
+      distance: pause.distance_from_start_m,
+      cam: { ...pause.cam },
+      duration_s: pause.duration_s,
+    }
+  }
+  if (starting) {
+    // Une sauvegarde d'ajout/suppression en attente ne doit pas emporter les
+    // réglages en cours : elle est écrite maintenant, avant la modification.
+    void pausesStore.flushPendingSave()
+  }
+  pauseDirty.value = true
+}
+
+/** Enregistre les réglages de la pause courante (bouton Modifier). */
+async function savePauseEdits() {
+  const pause = currentPause.value
+  if (!pause || !pauseDirty.value) return
+  try {
+    await pausesStore.saveNow()
+    // La pause a pu changer pendant l'écriture : ne pas écraser la référence
+    // de la nouvelle pause.
+    if (
+      currentPause.value?.distance_from_start_m ===
+      pause.distance_from_start_m
+    ) {
+      capturePauseBaseline(pause)
+    }
+  } catch (error) {
+    console.error('[édition] Enregistrement de la pause échoué :', error)
+  }
+}
+
+/** Annule les réglages en cours (bouton Annuler). */
+function cancelPauseEdits() {
+  restorePauseBaseline()
+}
+
+/**
+ * Ajoute une pause à la position du curseur (caméra interpolée courante).
+ * **Arrête la lecture** au préalable : sinon le curseur repart aussitôt et la
+ * pause ne peut pas être paramétrée.
+ */
 function addPauseHere() {
+  if (editionStore.isPlaying) editionStore.pause()
   const cam = editionStore.interpolatedCam
   if (!cam) return
   pausesStore.addPause(editionStore.currentDistanceM, cam)
@@ -884,9 +1020,12 @@ onUnmounted(() => {
   pointer-events: auto;
 }
 
-/* --- Mode pauses : bouton « Ajouter une pause » / « Supprimer la pause » --- */
+/* --- Mode pauses : boutons Ajouter / Modifier + Annuler / Supprimer --- */
 .pause-actions {
   pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* --- Barre d'actions du point de RdV --- */
