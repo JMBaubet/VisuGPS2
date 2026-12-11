@@ -153,16 +153,13 @@
 
           <!--
             Pauses caméra : traits verticaux orange sur toute la zone RdV.
-            Visibles dans les deux modes ; en mode pauses, ce sont les seuls
-            repères de la zone (les calques keyframes sont masqués).
-            Clic = seek exact sur la distance de la pause.
+            **Uniquement en mode pauses** : la timeline des keyframes ne montre
+            aucun repère de pause. Clic = seek exact sur la distance.
           -->
-          <g class="zone-pauses">
+          <g v-if="editionStore.pauseMode" class="zone-pauses">
             <template v-for="p in pauseTicks" :key="'pause-' + p.distance">
-              <!-- Zone de clic élargie, seulement en mode pauses (aucune
-                   interaction keyframe à intercepter à cet endroit). -->
+              <!-- Zone de clic élargie du trait de pause. -->
               <rect
-                v-if="editionStore.pauseMode"
                 :x="p.x - PAUSE_HIT_WIDTH / 2"
                 :y="rdvZoneY"
                 :width="PAUSE_HIT_WIDTH"
@@ -187,7 +184,7 @@
             </template>
             <!-- Pause sous le curseur : liseré blanc de mise en évidence. -->
             <rect
-              v-if="editionStore.pauseMode && currentPauseX !== null"
+              v-if="currentPauseX !== null"
               :x="currentPauseX - PAUSE_WIDTH / 2 - 2"
               :y="rdvZoneY"
               :width="PAUSE_WIDTH + 4"
@@ -304,7 +301,8 @@
  *
  * **Mode pauses** : les calques keyframes (ticks RdV, bandes de cap, verrous,
  * marques de validation) sont masqués ; la zone RdV n'affiche que les traits
- * orange des pauses caméra, cliquables pour un seek exact.
+ * orange des pauses caméra, cliquables pour un seek exact. Hors mode pauses,
+ * les pauses ne sont **pas** représentées sur la timeline des keyframes.
  *
  * Hauteur compacte (~58px). Échelle : 3 px / 100 m.
  */
