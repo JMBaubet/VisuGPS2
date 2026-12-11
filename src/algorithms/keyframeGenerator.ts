@@ -313,6 +313,25 @@ export function interpolateCam(segment: {
 }
 
 /**
+ * Interpole entre deux états caméra (lng/lat/zoom/pitch linéaires, bearing par
+ * `lerpAngle` — chemin le plus court).
+ *
+ * Utilisé par les transitions d'entrée/sortie des pauses de la lecture : le
+ * blend part de la vue de la trace vers la vue enregistrée (ou l'inverse) sans
+ * à-coup de cap au franchissement du 0°.
+ */
+export function blendCam(from: CamState, to: CamState, t: number): CamState {
+  const lerp = (a: number, b: number) => a + (b - a) * t
+  return {
+    lng: lerp(from.lng, to.lng),
+    lat: lerp(from.lat, to.lat),
+    zoom: lerp(from.zoom, to.zoom),
+    pitch: lerp(from.pitch, to.pitch),
+    bearing: lerpAngle(from.bearing, to.bearing, t),
+  }
+}
+
+/**
  * Interpole la position du traceur entre deux keyframes.
  *
  * L'altitude est interpolée linéairement si disponible aux deux extrémités,

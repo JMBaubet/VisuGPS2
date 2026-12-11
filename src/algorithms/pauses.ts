@@ -70,6 +70,18 @@ export function findNextPause(
   )
 }
 
+/**
+ * Première pause **strictement après** `distanceM`, sans tolérance de
+ * navigation. Sert à la détection de franchissement pendant la lecture : une
+ * pause située juste devant le curseur doit être franchie, pas sautée.
+ */
+export function findPauseAhead(
+  pauses: TracePause[],
+  distanceM: number,
+): TracePause | null {
+  return pauses.find(p => p.distance_from_start_m > distanceM) ?? null
+}
+
 /** Dernière pause strictement avant `distanceM` (tolérance), ou `null`. */
 export function findPrevPause(
   pauses: TracePause[],
@@ -82,4 +94,12 @@ export function findPrevPause(
     else break
   }
   return previous
+}
+
+/**
+ * Easing entrée-sortie cubique (0 → 1) des transitions de pause : départ et
+ * arrivée en douceur, sans saut de vitesse.
+ */
+export function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 }

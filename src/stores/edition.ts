@@ -25,6 +25,7 @@ import {
   type ViewportAspect,
   findSegment,
   interpolateCam,
+  blendCam,
   buildTracePolyline,
   buildTracePolylineFromPoints,
   samplePolylineAt,
@@ -38,6 +39,9 @@ import {
   findNextPause,
   findPrevPause,
   findPauseAt,
+  findPauseAhead,
+  easeInOutCubic,
+  PAUSE_EPSILON_M,
   type TracePause,
 } from '../algorithms/pauses'
 import { bearing, bearingDelta, haversineMeters } from '../utils/geo'
@@ -52,6 +56,9 @@ export const DEFAULT_SPEED_MS_PER_KM = 4000
 
 /** Tolérance (m) pour considérer le curseur « sur » un point de RdV. */
 export const ON_KEYFRAME_EPSILON_M = 1
+
+/** Phases de lecture d'une pause caméra. */
+type PausePhase = 'idle' | 'entering' | 'holding' | 'leaving'
 
 // --- Chemins des paramètres d'édition (panneau Paramètres, settings.default.toml) ---
 
@@ -152,6 +159,25 @@ export const useEditionStore = defineStore('edition', () => {
 
   /** Temps absolu courant depuis le départ (ms), dans [0, total_duration_ms]. */
   const currentTimeMs = ref(0)
+
+  // --- Lecture : phases de pause caméra ---
+
+  /**
+   * Phase de lecture relative aux pauses : `idle` (aucune), `entering` (vol
+   * vers la vue de la pause), `holding` (maintien) ou `leaving` (retour vers
+   * la caméra de la trace).
+   */
+  const pausePhase = ref<PausePhase>('idle')
+  /** Distance (m) de la pause en cours de lecture, ou null. */
+  const activePauseDistance = ref<number | null>(null)
+  /** Temps de maintien restant (ms), ou null pour une pause infinie. */
+  const pauseHoldRemainingMs = ref<number | null>(null)
+  /** Temps écoulé dans la transition d'entrée/sortie (ms). */
+  const pauseTransitionElapsedMs = ref(0)
+  /** Caméra de départ de la transition d'entrée (vue de la trace). */
+  let pauseEntryCam: CamState | null = null
+  /** Caméra d'arrivée de la transition de sortie (vue de la trace). */
+  let pauseExitCam: CamState | null = null
 
   /**
    * Algorithme de génération des keyframes : `'frustum'` (placement récursif
@@ -284,6 +310,13 @@ export const useEditionStore = defineStore('edition', () => {
     findPauseAt(activePauses.value, currentDistanceM.value),
   )
 
+  /** Pause en cours de lecture (entrée, maintien ou sortie), ou null. */
+  const activePause = computed<TracePause | null>(() => {
+    const distance = activePauseDistance.value
+    if (distance === null) return null
+    return findPauseAt(activePauses.value, distance, PAUSE_EPSILON_M)
+  })
+
   /** Pause suivante (strictement après le curseur), ou null. */
   const nextPause = computed<TracePause | null>(() =>
     findNextPause(activePauses.value, currentDistanceM.value),
@@ -300,13 +333,34 @@ export const useEditionStore = defineStore('edition', () => {
   /** `true` si une pause précédant le curseur existe. */
   const canGoPrevPause = computed(() => prevPause.value !== null)
 
+  /** Caméra interpolée de la trace, sans override de pause (base des blends). */
+  function baseCamAtCurrentTime(): CamState | null {
+    const seg = currentSegment.value
+    return seg ? interpolateCam(seg) : null
+  }
+
   /** État interpolé de la caméra à l'instant courant (ou null). */
   const interpolatedCam = computed<CamState | null>(() => {
+    // Phase de pause en cours : blend d'entrée/sortie ou maintien.
+    const pause = activePause.value
+    if (pause) {
+      const duration = Math.max(1, flyToDurationMs.value)
+      if (pausePhase.value === 'holding') return pause.cam
+      if (pausePhase.value === 'entering') {
+        const t = Math.min(1, pauseTransitionElapsedMs.value / duration)
+        const from = pauseEntryCam ?? pause.cam
+        return blendCam(from, pause.cam, easeInOutCubic(t))
+      }
+      if (pausePhase.value === 'leaving') {
+        const t = Math.min(1, pauseTransitionElapsedMs.value / duration)
+        const to = pauseExitCam ?? baseCamAtCurrentTime() ?? pause.cam
+        return blendCam(pause.cam, to, easeInOutCubic(t))
+      }
+    }
     // En mode pauses, la pause sous le curseur impose son point de vue : les
     // widgets d'édition et la carte montrent la vue enregistrée.
     if (pauseMode.value && currentPause.value) return currentPause.value.cam
-    const seg = currentSegment.value
-    return seg ? interpolateCam(seg) : null
+    return baseCamAtCurrentTime()
   })
 
   /**
@@ -493,6 +547,7 @@ export const useEditionStore = defineStore('edition', () => {
     selectedVariant.value = variant
     validationMode.value = false
     pauseMode.value = false
+    resetPausePlayback()
     remoteTargeting.value = false
     validationClicks.clear()
     previousSegmentFromDistance = null
@@ -553,6 +608,7 @@ export const useEditionStore = defineStore('edition', () => {
     }
     currentTimeMs.value = 0
     isPlaying.value = false
+    resetPausePlayback()
     // Nouveau jeu de keyframes : état de validation reparti à zéro (le segment
     // « précédent » de l'ancien jeu n'existe plus).
     previousSegmentFromDistance = null
@@ -758,10 +814,23 @@ export const useEditionStore = defineStore('edition', () => {
 
   function play() {
     if (!keyframeSet.value) return
+    // Une phase de pause en cours est reprise telle quelle (entrée, maintien
+    // temporisé ou sortie). Seule la pause infinie déclenche la sortie.
+    if (activePauseDistance.value !== null) {
+      if (
+        pausePhase.value === 'holding' &&
+        pauseHoldRemainingMs.value === null
+      ) {
+        startPauseExit()
+      }
+      isPlaying.value = true
+      return
+    }
     // Si la lecture est terminée, repartir du début (repositionnement neutre).
     if (currentTimeMs.value >= totalDurationMs.value) {
       currentTimeMs.value = 0
       suppressAutoLock = true
+      resetPausePlayback()
     }
     isPlaying.value = true
   }
@@ -1078,6 +1147,8 @@ export const useEditionStore = defineStore('edition', () => {
 
   /** Se positionne à une distance cumulée donnée (m), clampée à la trace. */
   function seekToDistance(distanceM: number) {
+    // Un seek manuel annule toute pause en cours de lecture.
+    resetPausePlayback()
     // Seek manuel : **neutre** pour le mode validation — les segments
     // traversés ne sont pas verrouillés. Le signal est levé jusqu'à la
     // prochaine avancée naturelle `tick()` (et couvre aussi les frames de
@@ -1169,9 +1240,44 @@ export const useEditionStore = defineStore('edition', () => {
     seekToDistance(target.distance_from_start_m)
   }
 
+  // --- Lecture : phases de pause caméra ---
+
+  /** Remet la lecture dans l'état sans pause (fin, seek, nouveau jeu). */
+  function resetPausePlayback(): void {
+    activePauseDistance.value = null
+    pausePhase.value = 'idle'
+    pauseHoldRemainingMs.value = null
+    pauseTransitionElapsedMs.value = 0
+    pauseEntryCam = null
+    pauseExitCam = null
+  }
+
+  /** Démarre la transition de sortie d'une pause (retour à la trace). */
+  function startPauseExit(): void {
+    const pause = activePause.value
+    if (!pause) {
+      resetPausePlayback()
+      return
+    }
+    pauseExitCam = baseCamAtCurrentTime()
+    pausePhase.value = 'leaving'
+    pauseTransitionElapsedMs.value = 0
+    pauseHoldRemainingMs.value = null
+  }
+
+  // Une pause supprimée pendant sa lecture ne doit pas bloquer le curseur.
+  watch(activePause, pause => {
+    if (activePauseDistance.value !== null && !pause) resetPausePlayback()
+  })
+
   /**
    * Avance le temps courant du delta écoulé (multiplié par la vitesse).
    * À appeler à chaque frame par la boucle d'animation.
+   *
+   * Une pause franchie par l'avancement naturel déclenche une séquence
+   * `entering → holding → leaving` : la distance est **gelée** pendant toute la
+   * séquence, la caméra rejoint la vue de la pause puis revient à celle de la
+   * trace. Une durée `0` arrête la lecture en fin d'entrée (reprise manuelle).
    *
    * @param deltaMs - Temps réel écoulé depuis la frame précédente (ms).
    */
@@ -1180,7 +1286,67 @@ export const useEditionStore = defineStore('edition', () => {
     // La progression naturelle de la lecture réactive l'auto-verrouillage
     // après un seek manuel : les traversées suivantes verrouillent à nouveau.
     suppressAutoLock = false
+
+    // Phase de pause active : la distance et le temps de parcours sont gelés.
+    if (activePauseDistance.value !== null) {
+      const duration = Math.max(1, flyToDurationMs.value)
+
+      if (pausePhase.value === 'entering') {
+        pauseTransitionElapsedMs.value += deltaMs * speed.value
+        if (pauseTransitionElapsedMs.value >= duration) {
+          pauseTransitionElapsedMs.value = duration
+          const pause = activePause.value
+          if (!pause) {
+            resetPausePlayback()
+            return
+          }
+          pausePhase.value = 'holding'
+          if (pause.duration_s === 0) {
+            // Pause infinie : arrêt en fin d'entrée, reprise manuelle.
+            pauseHoldRemainingMs.value = null
+            isPlaying.value = false
+          } else {
+            pauseHoldRemainingMs.value = pause.duration_s * 1000
+          }
+        }
+        return
+      }
+
+      if (pausePhase.value === 'holding') {
+        if (pauseHoldRemainingMs.value === null) {
+          // Pause infinie : l'arrêt a été posé à la fin de l'entrée.
+          isPlaying.value = false
+          return
+        }
+        pauseHoldRemainingMs.value -= deltaMs * speed.value
+        if (pauseHoldRemainingMs.value <= 0) startPauseExit()
+        return
+      }
+
+      if (pausePhase.value === 'leaving') {
+        pauseTransitionElapsedMs.value += deltaMs * speed.value
+        if (pauseTransitionElapsedMs.value >= duration) resetPausePlayback()
+        return
+      }
+
+      // Phase incohérente (ne devrait pas arriver) : on nettoie.
+      resetPausePlayback()
+      return
+    }
+
+    // Détection de la prochaine pause franchie par l'avancement naturel.
     const next = currentTimeMs.value + deltaMs * speed.value
+    const upcoming = findPauseAhead(activePauses.value, currentDistanceM.value)
+    if (upcoming && upcoming.distance_from_start_m * MS_PER_METER <= next) {
+      pauseEntryCam = baseCamAtCurrentTime()
+      currentTimeMs.value = upcoming.distance_from_start_m * MS_PER_METER
+      activePauseDistance.value = upcoming.distance_from_start_m
+      pausePhase.value = 'entering'
+      pauseTransitionElapsedMs.value = 0
+      pauseHoldRemainingMs.value = null
+      return
+    }
+
     if (next >= totalDurationMs.value) {
       currentTimeMs.value = totalDurationMs.value
       isPlaying.value = false // pause automatique à la fin
