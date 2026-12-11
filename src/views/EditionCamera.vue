@@ -223,8 +223,10 @@ watch(
 //   Entrée        → en mode validation : déverrouille le segment courant dans
 //                   tous les cas (équivalent au clic carte, y compris s'il
 //                   était déjà verrouillé) ;
-//   Flèche droite → pause (si lecture) + point de RdV suivant ;
-//   Flèche gauche → pause (si lecture) + point de RdV précédent.
+//   Flèche droite → pause (si lecture) + cible suivante : point de RdV, ou
+//                   pause caméra en mode pauses ;
+//   Flèche gauche → pause (si lecture) + cible précédente : point de RdV, ou
+//                   pause caméra en mode pauses.
 
 /**
  * `true` si le focus est dans un champ de saisie (on laisse alors le clavier
@@ -265,11 +267,13 @@ function onEditionKeydown(event: KeyboardEvent) {
       break
     case 'ArrowRight':
       event.preventDefault()
-      editionStore.goToNextRdv()
+      if (editionStore.pauseMode) editionStore.goToNextPause()
+      else editionStore.goToNextRdv()
       break
     case 'ArrowLeft':
       event.preventDefault()
-      editionStore.goToPrevRdv()
+      if (editionStore.pauseMode) editionStore.goToPrevPause()
+      else editionStore.goToPrevRdv()
       break
   }
 }
