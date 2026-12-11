@@ -21,7 +21,7 @@
  *     grand possible, centré
  *   - calque semi-transparent noir (~70 %) à l'extérieur du rectangle
  *   - trait blanc fin (2 px) sur les bords, vert ou violet en mode validation
- *     selon la source éditée (principale / alternative)
+ *     selon la source éditée (principale / alternative), orange en mode pauses
  *
  * Purement informatif : ce composant ne modifie pas le rendu MapBox. Il
  * s'affiche par-dessus la carte (z-index supérieur) et laisse passer les
@@ -57,6 +57,9 @@ const viewportLabel = computed(() => {
   return `ViewPort · ${editionStore.viewportAspect} · ${vp.width}×${vp.height}`
 })
 
+/** Couleur du liseré en mode pauses (identique au bouton de la toolbar). */
+const PAUSE_COLOR = '#FF9800'
+
 /**
  * Couleur du repère de validation : vert pour la trace principale, violet pour
  * la trace alternative — la même charte que le libellé de source de la toolbar.
@@ -65,10 +68,14 @@ const validationColor = computed(() =>
   editionStore.selectedVariant === 'alternative' ? '#BA68C8' : '#4CAF50',
 )
 
-/** Libellé assorti à la bordure en mode validation, blanc sinon. */
-const labelStyle = computed(() =>
-  editionStore.validationMode ? { color: validationColor.value } : {},
-)
+/**
+ * Libellé : orange en mode pauses, couleur de la source en mode validation
+ * (modes exclusifs), blanc sinon.
+ */
+const labelStyle = computed(() => {
+  if (editionStore.pauseMode) return { color: PAUSE_COLOR }
+  return editionStore.validationMode ? { color: validationColor.value } : {}
+})
 
 /**
  * Dimensions du rectangle (ratio sélectionné) le plus grand tenant dans le
@@ -76,7 +83,8 @@ const labelStyle = computed(() =>
  * la hauteur ; sinon par la largeur.
  *
  * En **mode validation**, la bordure prend la couleur de la source éditée :
- * vert pour la trace principale, violet pour l'alternative.
+ * vert pour la trace principale, violet pour l'alternative. En **mode pauses**,
+ * elle est orange (même charte que l'icône `mdi-panorama-outline`).
  */
 const rectStyle = computed(() => {
   const w = containerWidth.value
@@ -102,7 +110,8 @@ const rectStyle = computed(() => {
     width: `${rectW}px`,
     height: `${rectH}px`,
   }
-  if (editionStore.validationMode) style.borderColor = validationColor.value
+  if (editionStore.pauseMode) style.borderColor = PAUSE_COLOR
+  else if (editionStore.validationMode) style.borderColor = validationColor.value
   return style
 })
 

@@ -66,6 +66,25 @@
       <v-icon>mdi-camera-lock</v-icon>
     </v-btn>
 
+    <!-- Mode pauses : création et édition des arrêts caméra (orange) -->
+    <v-btn
+      icon
+      :color="editionStore.pauseMode ? '#FF9800' : ''"
+      :title="
+        editionStore.pauseMode
+          ? 'Mode pauses actif — Ajouter une pause, curseurs caméra et timer ; chevrons orange = pause précédente/suivante'
+          : 'Mode pauses (poser des arrêts et régler leur point de vue caméra)'
+      "
+      @click="editionStore.togglePauseMode()"
+    >
+      <v-icon>mdi-panorama-outline</v-icon>
+    </v-btn>
+
+    <!-- Étiquettes : mode à venir (placeholder désactivé) -->
+    <v-btn icon disabled title="Étiquettes — développement ultérieur">
+      <v-icon>mdi-label</v-icon>
+    </v-btn>
+
     <!-- Paramètres de la vue (panneau Paramètres, comme la toolbar Accueil) -->
     <v-btn
       icon="mdi-cog-outline"
@@ -101,6 +120,10 @@
  *   - le bouton **Mode validation** (`mdi-camera-lock`) : pendant la lecture,
  *     un clic carte signale un problème (segment déverrouillé), les segments
  *     sans clic sont verrouillés
+ *   - le bouton **Mode pauses** (`mdi-panorama-outline`, orange quand actif) :
+ *     pose et édition des arrêts caméra (exclusif du mode validation) ; le
+ *     bouton **Étiquettes** (`mdi-label`) est un placeholder désactivé en
+ *     attendant l'évolution dédiée
  *   - le bouton **Paramètres** (`mdi-cog-outline`, comme la toolbar Accueil) :
  *     ouvre le panneau Paramètres de la vue (algorithme, gap min, zoom/pitch,
  *     viewport et couleurs y sont gérés)
