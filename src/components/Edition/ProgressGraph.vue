@@ -35,7 +35,7 @@
             (état par défaut). Disparaît quand un segment est verrouillé
             (mode validation ou bascule manuelle).
           -->
-          <g class="zone-rdv-locks">
+          <g v-if="!editionStore.pauseMode" class="zone-rdv-locks">
             <rect
               v-for="(s, idx) in unlockedSegmentRects"
               :key="'lock-' + idx"
@@ -51,7 +51,7 @@
             Segments **hérités** de la trace principale : même emplacement que
             le trait rouge, en cyan. Double-clic = détachement confirmé.
           -->
-          <g class="zone-rdv-inherited">
+          <g v-if="!editionStore.pauseMode" class="zone-rdv-inherited">
             <rect
               v-for="(s, idx) in inheritedSegmentRects"
               :key="'inherited-' + idx"
@@ -74,7 +74,7 @@
             (trait 2 px sous le seuil, puis +2 px par bande de 30 °/km :
             45, 75, 105, 135…). Sous le curseur orange pour ne pas le masquer.
           -->
-          <g class="zone-rdv-heading">
+          <g v-if="!editionStore.pauseMode" class="zone-rdv-heading">
             <rect
               v-for="(h, idx) in headingChangeRects"
               :key="'hdc-' + idx"
@@ -105,7 +105,7 @@
             sinon orange (pitch ≠ défaut) / rouge (zoom ≠ défaut). Permet d'identifier
             les RdV « inhabituels » (changement de tilt/zoom au lieu d'un cap).
           -->
-          <g class="zone-rdv">
+          <g v-if="!editionStore.pauseMode" class="zone-rdv">
             <template v-for="kf in keyframeTicks" :key="'rdv-' + kf.distance_from_start_m">
               <!-- Zone supérieure : ZOOM -->
               <rect
@@ -137,7 +137,7 @@
             carte) : trait vertical bleu au départ du segment. Disparaît quand
             le segment est verrouillé.
           -->
-          <g class="zone-rdv-marks">
+          <g v-if="!editionStore.pauseMode" class="zone-rdv-marks">
             <rect
               v-for="(m, idx) in markedSegmentRects"
               :key="'mark-' + idx"
@@ -149,6 +149,54 @@
             >
               <title>Segment signalé — déverrouillé (Entrée / clic carte)</title>
             </rect>
+          </g>
+
+          <!--
+            Pauses caméra : traits verticaux orange sur toute la zone RdV.
+            Visibles dans les deux modes ; en mode pauses, ce sont les seuls
+            repères de la zone (les calques keyframes sont masqués).
+            Clic = seek exact sur la distance de la pause.
+          -->
+          <g class="zone-pauses">
+            <template v-for="p in pauseTicks" :key="'pause-' + p.distance">
+              <!-- Zone de clic élargie, seulement en mode pauses (aucune
+                   interaction keyframe à intercepter à cet endroit). -->
+              <rect
+                v-if="editionStore.pauseMode"
+                :x="p.x - PAUSE_HIT_WIDTH / 2"
+                :y="rdvZoneY"
+                :width="PAUSE_HIT_WIDTH"
+                :height="rdvZoneHeight"
+                fill="transparent"
+                class="pause-tick-hit"
+                @click.stop="onPauseClick(p.distance)"
+                @dblclick.stop
+              />
+              <rect
+                :x="p.x - PAUSE_WIDTH / 2"
+                :y="rdvZoneY"
+                :width="PAUSE_WIDTH"
+                :height="rdvZoneHeight"
+                :fill="PAUSE_COLOR"
+                class="pause-tick"
+                @click.stop="onPauseClick(p.distance)"
+                @dblclick.stop
+              >
+                <title>{{ p.label }}</title>
+              </rect>
+            </template>
+            <!-- Pause sous le curseur : liseré blanc de mise en évidence. -->
+            <rect
+              v-if="editionStore.pauseMode && currentPauseX !== null"
+              :x="currentPauseX - PAUSE_WIDTH / 2 - 2"
+              :y="rdvZoneY"
+              :width="PAUSE_WIDTH + 4"
+              :height="rdvZoneHeight"
+              fill="none"
+              stroke="#FFFFFF"
+              stroke-width="1"
+              pointer-events="none"
+            />
           </g>
 
           <!-- Séparateur fin -->
@@ -254,6 +302,10 @@
  *      tooltip de survol (blanc) qui suit la souris horizontalement et affiche
  *      distance + altitude au point survolé.
  *
+ * **Mode pauses** : les calques keyframes (ticks RdV, bandes de cap, verrous,
+ * marques de validation) sont masqués ; la zone RdV n'affiche que les traits
+ * orange des pauses caméra, cliquables pour un seek exact.
+ *
  * Hauteur compacte (~58px). Échelle : 3 px / 100 m.
  */
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
@@ -300,6 +352,10 @@ const PX_PER_METER = 3 / 100
 const RDV_WIDTH = 3
 /** Largeur du curseur rouge (px). */
 const CURSOR_WIDTH = 3
+/** Largeur des traits de pause (px). */
+const PAUSE_WIDTH = 3
+/** Largeur de la zone de clic d'une pause en mode pauses (px). */
+const PAUSE_HIT_WIDTH = 14
 /** Pas des repères / graduation (m). */
 const KM_MARK_STEP_M = 10000 // 10 km
 
@@ -492,6 +548,9 @@ const RDV_DEFAULT_COLOR = '#4CAF50' // vert : valeur par défaut (pitch ET zoom)
 const RDV_PITCH_COLOR = '#FF9800'   // orange : pitch ≠ défaut
 const RDV_ZOOM_COLOR = '#F44336'    // rouge : zoom ≠ défaut
 
+/** Orange des pauses caméra (même charte que la toolbar et le ViewPort). */
+const PAUSE_COLOR = '#FF9800'
+
 /**
  * Ticks des Points de RdV (keyframes) avec X pré-calculé et les valeurs caméra
  * (zoom / pitch) — la zone supérieure du tick code le zoom, la zone inférieure
@@ -505,6 +564,21 @@ const keyframeTicks = computed(() => {
     zoom: k.cam.zoom,
     pitch: k.cam.pitch,
   }))
+})
+
+/** Traits des pauses caméra (orange), positionnés à leur distance. */
+const pauseTicks = computed(() =>
+  editionStore.activePauses.map(p => ({
+    distance: p.distance_from_start_m,
+    x: p.distance_from_start_m * PX_PER_METER,
+    label: p.duration_s === 0 ? 'Pause · ∞' : `Pause · ${p.duration_s} s`,
+  })),
+)
+
+/** Position X de la pause sous le curseur (mise en évidence), ou null. */
+const currentPauseX = computed(() => {
+  const pause = editionStore.currentPause
+  return pause ? pause.distance_from_start_m * PX_PER_METER : null
 })
 
 /**
@@ -717,6 +791,9 @@ function performTimelineSeek(clientX: number) {
   const dist = timelineXToDistance(x)
   editionStore.seekToDistance(dist)
 
+  // En mode pauses, la timeline ne montre pas les keyframes : pas de sélection.
+  if (editionStore.pauseMode) return
+
   // Sélectionner le keyframe le plus proche si le clic tombe dessus.
   const kfs = editionStore.keyframeSet?.keyframes ?? []
   let nearest: (typeof kfs)[number] | null = null
@@ -731,6 +808,19 @@ function performTimelineSeek(clientX: number) {
   if (nearest && nearestGap <= KEYFRAME_HIT_TOLERANCE_M) {
     editionStore.selectKeyframe(nearest.distance_from_start_m)
   }
+}
+
+/**
+ * Clic sur un trait de pause : seek exact sur sa distance. Le clic est stoppé
+ * pour ne pas déclencher le seek différé de la timeline (qui viserait la
+ * position du pointeur, pas la pause).
+ */
+function onPauseClick(distanceM: number) {
+  if (singleClickTimer) {
+    clearTimeout(singleClickTimer)
+    singleClickTimer = null
+  }
+  editionStore.seekToDistance(distanceM)
 }
 
 // --- Double-clic : bascule du verrou d'un segment ---
@@ -760,6 +850,9 @@ function onTimelineDblClick(event: MouseEvent) {
     clearTimeout(singleClickTimer)
     singleClickTimer = null
   }
+  // En mode pauses, la timeline ne montre pas les segments de keyframes : le
+  // double-clic de verrouillage n'a pas de cible.
+  if (editionStore.pauseMode) return
   const x = clientXToTimelineX(event.clientX)
   const dist = timelineXToDistance(x)
   const seg = findSegmentAt(dist)
@@ -891,6 +984,17 @@ onUnmounted(() => {
 }
 .rdv-tick:hover {
   fill: #2196F3;
+}
+
+/* Trait de pause caméra : cliquable, éclairci au survol. */
+.pause-tick {
+  cursor: pointer;
+}
+.pause-tick:hover {
+  fill: #FFB74D;
+}
+.pause-tick-hit {
+  cursor: pointer;
 }
 
 /* Repères 10 km : zone de clic élargie + curseur pointer */

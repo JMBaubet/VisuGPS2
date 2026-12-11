@@ -1220,6 +1220,7 @@ export const useEditionStore = defineStore('edition', () => {
     altitudeAtDistance,
     selectedKeyframe,
     currentKeyframe,
+    activePauses,
     currentPause,
     canGoNextPause,
     canGoPrevPause,

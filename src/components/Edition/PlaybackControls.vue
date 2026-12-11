@@ -14,16 +14,16 @@
     />
 
     <div class="controls-col">
-      <!-- Rangée 1 : navigation entre Points de RdV (icônes vertes, comme les ticks RdV) -->
+      <!-- Rangée 1 : navigation RdV (verts) ou pauses (orange en mode pauses) -->
       <div class="rdv-row">
         <v-btn
           icon
           size="small"
           variant="text"
-          color="#4CAF50"
-          :disabled="!editionStore.canGoPrevRdv"
-          title="Point de RdV précédent"
-          @click="editionStore.goToPrevRdv()"
+          :color="chevronColor"
+          :disabled="!canGoPrev"
+          :title="prevTitle"
+          @click="goToPrev()"
         >
           <v-icon>mdi-chevron-left</v-icon>
         </v-btn>
@@ -31,10 +31,10 @@
           icon
           size="small"
           variant="text"
-          color="#4CAF50"
-          :disabled="!editionStore.canGoNextRdv"
-          title="Point de RdV suivant"
-          @click="editionStore.goToNextRdv()"
+          :color="chevronColor"
+          :disabled="!canGoNext"
+          :title="nextTitle"
+          @click="goToNext()"
         >
           <v-icon>mdi-chevron-right</v-icon>
         </v-btn>
@@ -104,7 +104,9 @@
  *   - à gauche, le graphe SVG d'avancement (spec §4.6) ;
  *   - à droite, une colonne de boutons sur 2 rangées (regroupés du même
  *     côté que les widgets d'édition de la carte) :
- *     • rangée 1 (alignée zone RdV) : Points de RdV précédent / suivant ;
+ *     • rangée 1 (alignée zone RdV) : Points de RdV précédent / suivant en
+ *       vert hors mode pauses, **pauses précédente / suivante en orange** en
+ *       mode pauses ;
  *     • rangée 2 (alignée zone avancement) : km0 / Play-Pause / **lecture
  *       accélérée** (double chevron, ×`acceleration`) / dernier point ;
  *
@@ -134,6 +136,38 @@ const canGoStart = computed(() => editionStore.currentDistanceM > ROLLOVER_EPSIL
 const canGoEnd = computed(
   () => editionStore.currentDistanceM < editionStore.totalDistanceM - ROLLOVER_EPSILON_M,
 )
+
+// --- Chevrons : RdV (verts) ou pauses caméra (orange) selon le mode ---
+
+/** Mode pauses : les chevrons passent en orange et naviguent entre les pauses. */
+const isPauseMode = computed(() => editionStore.pauseMode)
+
+const chevronColor = computed(() => (isPauseMode.value ? '#FF9800' : '#4CAF50'))
+
+const canGoPrev = computed(() =>
+  isPauseMode.value ? editionStore.canGoPrevPause : editionStore.canGoPrevRdv,
+)
+const canGoNext = computed(() =>
+  isPauseMode.value ? editionStore.canGoNextPause : editionStore.canGoNextRdv,
+)
+const prevTitle = computed(() =>
+  isPauseMode.value ? 'Pause précédente' : 'Point de RdV précédent',
+)
+const nextTitle = computed(() =>
+  isPauseMode.value ? 'Pause suivante' : 'Point de RdV suivant',
+)
+
+/** Navigation précédent : pause ou RdV selon le mode. */
+function goToPrev() {
+  if (isPauseMode.value) editionStore.goToPrevPause()
+  else editionStore.goToPrevRdv()
+}
+
+/** Navigation suivant : pause ou RdV selon le mode. */
+function goToNext() {
+  if (isPauseMode.value) editionStore.goToNextPause()
+  else editionStore.goToNextRdv()
+}
 </script>
 
 <style scoped>
