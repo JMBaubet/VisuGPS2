@@ -29,7 +29,6 @@ import {
   buildTracePolyline,
   buildTracePolylineFromPoints,
   samplePolylineAt,
-  nearestDistanceOnPolyline,
   MS_PER_METER,
 } from '../algorithms/keyframeGenerator'
 import {
@@ -509,17 +508,6 @@ export const useEditionStore = defineStore('edition', () => {
       const p = samplePolylineAt(poly, distanceM)
       return p ? { lng: p.lng, lat: p.lat } : null
     }
-  })
-
-  /**
-   * Distance cumulée du point de la trace le plus proche d'une coordonnée
-   * (reprojection du glisser-déposer d'une étiquette), ou null.
-   */
-  const distanceAtLngLat = computed<
-    (lng: number, lat: number) => number | null
-  >(() => {
-    const poly = tracePolyline.value
-    return (lng: number, lat: number) => nearestDistanceOnPolyline(poly, lng, lat)
   })
 
   /**
@@ -1030,10 +1018,10 @@ export const useEditionStore = defineStore('edition', () => {
     ) {
       labelDefaultOrientation.value = orientation
     }
-    const pre = Number(read(SETTING_LABEL_PRE, 300))
-    if (!Number.isNaN(pre)) labelDefaultPreM.value = clampPrePost(pre, 300)
-    const post = Number(read(SETTING_LABEL_POST, 300))
-    if (!Number.isNaN(post)) labelDefaultPostM.value = clampPrePost(post, 300)
+    const pre = Number(read(SETTING_LABEL_PRE, 1000))
+    if (!Number.isNaN(pre)) labelDefaultPreM.value = clampPrePost(pre, 1000)
+    const post = Number(read(SETTING_LABEL_POST, 1000))
+    if (!Number.isNaN(post)) labelDefaultPostM.value = clampPrePost(post, 1000)
     const labelZoom = Number(read(SETTING_LABEL_ZOOM, LABEL_ZOOM_DEFAULT_PCT))
     if (!Number.isNaN(labelZoom)) {
       labelDefaultZoomPct.value = clampZoomPct(labelZoom)
@@ -1559,7 +1547,6 @@ export const useEditionStore = defineStore('edition', () => {
     canGoNextLabel,
     canGoPrevLabel,
     positionAtDistance,
-    distanceAtLngLat,
     // État : analyse des changements de cap
     headingChanges,
     brutalHeadingChanges,

@@ -286,12 +286,14 @@ export const useLabelsStore = defineStore('labels', () => {
    * Ajoute une étiquette à la distance donnée.
    *
    * Aucun refus de doublon : plusieurs étiquettes peuvent partager une ancre.
-   * Les réglages sont bornés et copiés depuis les valeurs par défaut.
+   * Les réglages sont bornés et copiés depuis les valeurs par défaut. `anchor`
+   * fixe la coordonnée de la pointe (position sur la trace à la création).
    */
   function addLabel(
     distanceM: number,
     source: { folder: string; base: string },
     defaults: NewLabelDefaults,
+    anchor?: { lng: number; lat: number },
   ): TraceLabel | null {
     const set = labelSet.value
     if (!set) return null
@@ -305,6 +307,10 @@ export const useLabelsStore = defineStore('labels', () => {
       pre_m: clampPrePost(defaults.preM),
       post_m: clampPrePost(defaults.postM),
       zoom_pct: clampZoomPct(defaults.zoomPct),
+    }
+    if (anchor) {
+      label.lng = anchor.lng
+      label.lat = anchor.lat
     }
     const index = set.labels.findIndex(
       l => l.distance_from_start_m > distanceM,
@@ -320,6 +326,8 @@ export const useLabelsStore = defineStore('labels', () => {
   function updateLabel(id: string, patch: Partial<TraceLabel>): void {
     const label = labelSet.value?.labels.find(l => l.id === id)
     if (!label) return
+    if (patch.folder !== undefined) label.folder = patch.folder
+    if (patch.base !== undefined) label.base = patch.base
     if (patch.orientation !== undefined) label.orientation = patch.orientation
     if (patch.pre_m !== undefined) label.pre_m = clampPrePost(patch.pre_m)
     if (patch.post_m !== undefined) label.post_m = clampPrePost(patch.post_m)
@@ -327,8 +335,9 @@ export const useLabelsStore = defineStore('labels', () => {
   }
 
   /**
-   * Déplace l'ancre d'une étiquette (glisser sur la timeline ou la carte).
-   * Structuré comme l'ajout/suppression : auto-persisté en debounce.
+   * Déplace l'ancre d'une étiquette le long de la timeline : la pointe revient
+   * **sur la trace** à la nouvelle distance (coordonnées géographiques
+   * effacées). Structuré comme l'ajout/suppression : auto-persisté en debounce.
    */
   function moveLabel(id: string, distanceM: number): void {
     const set = labelSet.value
@@ -336,7 +345,24 @@ export const useLabelsStore = defineStore('labels', () => {
     const label = set.labels.find(l => l.id === id)
     if (!label) return
     label.distance_from_start_m = distanceM
+    delete label.lng
+    delete label.lat
     sortLabels(set)
+    scheduleSave()
+  }
+
+  /**
+   * Positionne la pointe à une coordonnée géographique arbitraire (glisser
+   * carte, possiblement **hors de la trace**) **sans modifier la distance** :
+   * le rectangle de la timeline et la fenêtre pré/post restent à leur place.
+   */
+  function setLabelCoordinates(id: string, lng: number, lat: number): void {
+    const set = labelSet.value
+    if (!set) return
+    const label = set.labels.find(l => l.id === id)
+    if (!label) return
+    label.lng = lng
+    label.lat = lat
     scheduleSave()
   }
 
@@ -354,6 +380,7 @@ export const useLabelsStore = defineStore('labels', () => {
     // État : catalogue
     catalog,
     catalogLoaded,
+    svgCache,
     // État : source courante
     labelSet,
     variant,
@@ -374,6 +401,7 @@ export const useLabelsStore = defineStore('labels', () => {
     addLabel,
     updateLabel,
     moveLabel,
+    setLabelCoordinates,
     removeLabel,
   }
 })

@@ -41,7 +41,7 @@
  * - Données depuis les stores (pas de fetch direct)
  * - ResizeObserver pour resynchroniser le canvas au redimensionnement
  */
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useEditionMap } from '../../composables/useEditionMap'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
@@ -58,6 +58,12 @@ import {
   type KeyframeSet,
   type ViewportAspect,
 } from '../../algorithms/keyframeGenerator'
+import {
+  parseLabelGeometry,
+  labelMarkerOffset,
+  labelRenderedSize,
+} from '../../algorithms/labelGeometry'
+import type { TraceLabel } from '../../algorithms/labels'
 import { hexToRgbaString } from '../../utils/materialColors'
 
 // --- Stores ---
@@ -626,6 +632,7 @@ async function loadSelectedTrace() {
     updateMarkerSource()
     editionReady = true
     applyInterpolatedState()
+    syncLabelMarkers()
   }
 
   // L'occlusion par le relief (frustum) dépend du DEM Mapbox : régénérer les
@@ -864,6 +871,181 @@ function updateMarkerSource() {
   }
 }
 
+// --- Étiquettes SVG : marqueurs DOM ancrés à la pointe ---
+
+/** Un marqueur d'étiquette et son élément (registre par identifiant). */
+interface LabelMarkerEntry {
+  marker: mapboxgl.Marker
+  el: HTMLDivElement
+  renderedKey: string
+  labelId: string
+}
+
+/** Marqueurs d'étiquettes visibles, par identifiant. */
+const labelMarkers = new Map<string, LabelMarkerEntry>()
+
+/** Étiquette en cours de glisser (maintenue visible pendant le geste). */
+const draggingLabelId = ref<string | null>(null)
+
+/** Clé de rendu d'une étiquette (SVG / taille / pointe) — hors position. */
+function labelMarkerKey(label: TraceLabel): string {
+  return [label.folder, label.base, label.orientation, label.zoom_pct].join('|')
+}
+
+/**
+ * Injecte le SVG dans l'élément du marqueur, le redimensionne vectoriellement
+ * (`width`/`height`, `viewBox` inchangé) et recalcule l'offset de la pointe.
+ */
+function applyLabelElement(
+  entry: LabelMarkerEntry,
+  label: TraceLabel,
+  svg: string,
+): void {
+  entry.el.innerHTML = svg
+  const svgEl = entry.el.querySelector('svg')
+  const geometry = parseLabelGeometry(svg, label.orientation)
+  if (svgEl && geometry) {
+    const size = labelRenderedSize(geometry, label.zoom_pct)
+    svgEl.setAttribute('width', String(size.width))
+    svgEl.setAttribute('height', String(size.height))
+    svgEl.style.overflow = 'visible'
+    svgEl.style.display = 'block'
+    entry.marker.setOffset(labelMarkerOffset(geometry, label.zoom_pct))
+  }
+  entry.renderedKey = labelMarkerKey(label)
+}
+
+/** Crée un marqueur d'étiquette (clic = sélection ; glisser = déplacement 2D). */
+function createLabelMarker(
+  label: TraceLabel,
+  svg: string,
+  position: { lng: number; lat: number },
+): LabelMarkerEntry {
+  const el = document.createElement('div')
+  el.className = 'edition-label-marker'
+  el.style.lineHeight = '0'
+  el.style.pointerEvents = 'none'
+
+  const marker = new mapboxgl.Marker({ element: el, anchor: 'bottom', offset: [0, 0] })
+    .setLngLat([position.lng, position.lat])
+    .addTo(map!)
+
+  const entry: LabelMarkerEntry = {
+    marker,
+    el,
+    renderedKey: '',
+    labelId: label.id,
+  }
+  applyLabelElement(entry, label, svg)
+
+  el.addEventListener('click', event => {
+    event.stopPropagation()
+    if (!editionStore.labelMode) return
+    if (editionStore.isPlaying) editionStore.pause()
+    editionStore.seekToDistance(label.distance_from_start_m)
+  })
+
+  // Glisser : la carte passe en vue 2D (dessus) pour positionner la pointe.
+  marker.on('dragstart', () => {
+    draggingLabelId.value = label.id
+    map?.jumpTo({ pitch: 0, bearing: 0 })
+  })
+  marker.on('drag', () => {
+    // Seule la coordonnée géographique suit le geste : la distance (position
+    // sur la timeline) et la fenêtre pré/post ne bougent pas.
+    const { lng, lat } = marker.getLngLat()
+    labelsStore.setLabelCoordinates(label.id, lng, lat)
+  })
+  marker.on('dragend', () => {
+    draggingLabelId.value = null
+    // La pointe reste à la coordonnée déposée (éventuellement hors de la trace).
+    applyInterpolatedState()
+    syncLabelMarkers()
+  })
+
+  return entry
+}
+
+/**
+ * Étiquettes à rendre : celles dont la fenêtre pré/post contient la distance
+ * courante, **en édition comme en lecture**. Pendant un glisser, l'étiquette
+ * déplacée reste affichée même si elle sort de sa fenêtre (le geste ne doit
+ * pas être interrompu) ; la pointe conserve la coordonnée déposée.
+ */
+const shownLabels = computed<TraceLabel[]>(() => {
+  const visible = editionStore.visibleLabels
+  const draggedId = draggingLabelId.value
+  if (!draggedId || visible.some(label => label.id === draggedId)) return visible
+  const dragged = editionStore.activeLabels.find(label => label.id === draggedId)
+  return dragged ? [...visible, dragged] : visible
+})
+
+/**
+ * Synchronise les marqueurs avec les étiquettes à rendre, en édition comme en
+ * lecture.
+ *
+ * Diff par identifiant : création, mise à jour (SVG, taille, offset) et
+ * suppression. Les SVG inconnus sont demandés au store, dont le cache
+ * déclenche une nouvelle synchronisation.
+ */
+function syncLabelMarkers(): void {
+  if (!map || !editionReady) return
+
+  const shown = shownLabels.value
+  const wanted = new Set(shown.map(label => label.id))
+
+  for (const [id, entry] of labelMarkers) {
+    if (!wanted.has(id)) {
+      entry.marker.remove()
+      labelMarkers.delete(id)
+    }
+  }
+
+  for (const label of shown) {
+    // Coordonnée géographique propre (hors trace) ou position sur le parcours.
+    const position =
+      label.lng != null && label.lat != null
+        ? { lng: label.lng, lat: label.lat }
+        : editionStore.positionAtDistance(label.distance_from_start_m)
+    if (!position) continue
+    const svg = labelsStore.cachedSvg(label.folder, label.base, label.orientation)
+    if (!svg) {
+      void labelsStore.loadEtiquetteSvg(label.folder, label.base, label.orientation)
+      continue
+    }
+
+    let entry = labelMarkers.get(label.id)
+    if (!entry) {
+      entry = createLabelMarker(label, svg, position)
+      labelMarkers.set(label.id, entry)
+    } else {
+      if (entry.renderedKey !== labelMarkerKey(label)) {
+        applyLabelElement(entry, label, svg)
+      }
+      if (draggingLabelId.value !== label.id) {
+        entry.marker.setLngLat([position.lng, position.lat])
+      }
+    }
+    entry.el.style.pointerEvents = editionStore.labelMode ? 'auto' : 'none'
+    entry.el.style.cursor = editionStore.labelMode ? 'grab' : 'default'
+    entry.marker.setDraggable(editionStore.labelMode)
+  }
+}
+
+/** Signature des étiquettes rendues : déclenche les mises à jour de marqueurs. */
+const visibleLabelSignature = computed(() =>
+  shownLabels.value
+    .map(
+      label =>
+        `${label.id}|${labelMarkerKey(label)}|${Math.round(label.distance_from_start_m)}`,
+    )
+    .join(';'),
+)
+
+watch(visibleLabelSignature, () => syncLabelMarkers())
+watch(() => editionStore.labelMode, () => syncLabelMarkers())
+watch(() => labelsStore.svgCache, () => syncLabelMarkers())
+
 // --- Seek animé (déplacement caméra vers le curseur) ---
 
 /**
@@ -1093,6 +1275,8 @@ onUnmounted(() => {
   stopAnimation()
   cancelSeekAnimation()
   editionReady = false
+  for (const entry of labelMarkers.values()) entry.marker.remove()
+  labelMarkers.clear()
   // Écrire les pauses et étiquettes en attente puis libérer les jeux locaux :
   // la vue peut être quittée dans les 300 ms suivant une modification.
   void pausesStore.flushPendingSave()

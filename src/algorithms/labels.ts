@@ -37,6 +37,13 @@ export interface TraceLabel {
   id: string
   /** Distance cumulée de l'ancre depuis le départ (m). */
   distance_from_start_m: number
+  /**
+   * Coordonnée géographique de la pointe, quand l'étiquette est déplacée
+   * **hors de la trace**. Absente : la pointe se pose sur le parcours à
+   * `distance_from_start_m`.
+   */
+  lng?: number
+  lat?: number
   /** Sous-dossier du catalogue fusionné ('' pour la racine). */
   folder: string
   /** Nom de fichier sans `__<orientation>.svg` (ex. `start__green__500`). */
