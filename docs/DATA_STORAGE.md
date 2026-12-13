@@ -297,11 +297,12 @@ par le frontend, **snake_case**) :
   "labels": [
     {
       "id": "8f3c1d2e",
-      "distance_from_start_m": 1234.5,
-      "folder": "cols",
-      "base": "col__red__500",
+      "auto": "start",
+      "distance_from_start_m": 0,
+      "folder": "",
+      "base": "start__green__500",
       "orientation": "center",
-      "pre_m": 1000,
+      "pre_m": 0,
       "post_m": 1000,
       "zoom_pct": 100,
       "lng": 7.1234,
@@ -313,6 +314,11 @@ par le frontend, **snake_case**) :
 
 - `id` : identifiant UUID de l'étiquette (plusieurs étiquettes peuvent
   partager une même distance) ;
+- `auto` : **optionnel** — origine automatique `start` | `end` | `distance`
+  (issue des paramètres `Edition.Etiquettes.{Depart,Distance,Arrivee}`).
+  Absent = étiquette posée manuellement. Une étiquette automatique est
+  régénérée par le paramétrage, en lecture seule dans le widget et non
+  déplaçable sur la carte ; sa suppression (ou le décochage) la retire ;
 - `distance_from_start_m` : distance cumulée de l'ancre (m) — pilote la
   timeline, la fenêtre pré/post et la navigation ;
 - `folder` / `base` : source du SVG dans le catalogue fusionné (voir
@@ -330,9 +336,16 @@ par le frontend, **snake_case**) :
 
 Rust écrit le JSON de manière transparente (`serde_json::Value`), sans
 validation structurelle, avec une écriture atomique tmp + rename. L'existence
-(ajout/suppression) et les déplacements (timeline, carte) sont sauvegardés
-automatiquement (debounce 300 ms) ; orientation, fenêtre et zoom sont validés
-explicitement dans le widget.
+(ajout/suppression), les déplacements (timeline, carte) et la génération des
+étiquettes automatiques sont sauvegardés automatiquement (debounce 300 ms) ;
+orientation, fenêtre et zoom sont validés explicitement dans le widget.
+
+> **Étiquettes automatiques** : Départ (distance 0, sans pré-visualisation),
+> Arrivée (distance totale, sans post-visualisation) et Distance (un palier
+> tous les 10 km strictement avant l'arrivée, marge de 50 m). Le modèle choisi
+> pour Distance (`km-10__couleur__niveau`) fournit couleur et niveau ; les
+> paliers dérivent le préfixe `km-<n>`. Les trois sets sont régénérés quand
+> leurs paramètres changent.
 
 > **Invalidation** : la réécriture du GPX par l'audit supprime aussi
 > `labels.json` ; republier une trace alternative (`alternative_write_gpx`)

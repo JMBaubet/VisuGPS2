@@ -894,6 +894,13 @@ icon = "mdi-numeric" # Optionnel : icône MDI pour le drawer (défaut = icône p
 critical = false # Optionnel : paramètre sensible (icône affichée en orange dans le drawer)
 ```
 
+> **Type `label`** : la valeur est une référence `dossier|base` (dossier relatif au
+> catalogue fusionné, `base` sans suffixe d'orientation, dossier vide = racine),
+> ou `""` pour « aucune ». Elle est validée à l'enregistrement (format,
+> existence de la variante `center`, et `km-*` obligatoire pour un paramètre
+> dont le chemin contient `.Distance.`). Le composant `InputLabel.vue` propose
+> un navigateur de catalogue avec aperçus à 100 %.
+
 ### Étape 2 : Référencer le groupe dans `[_meta]`
 Pour que le paramètre s'affiche, ajoutez son groupe à `_meta` :
 
