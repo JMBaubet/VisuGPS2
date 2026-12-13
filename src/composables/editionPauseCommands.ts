@@ -17,10 +17,11 @@ const FALLBACK_PITCH_MAX = 85
 const FALLBACK_ZOOM_MIN = 0
 const FALLBACK_ZOOM_MAX = 22
 
-/** Pause courante, ou `null` si le mode pauses est inactif ou aucune pause. */
+/** Pause courante, ou `null` si le mode pauses est inactif, le mode étiquettes
+ * actif, ou aucune pause sous le curseur. */
 function editablePause() {
   const store = useEditionStore()
-  if (!store.pauseMode) return null
+  if (!store.pauseMode || store.labelMode) return null
   return store.currentPause
 }
 

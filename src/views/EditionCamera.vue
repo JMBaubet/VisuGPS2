@@ -29,6 +29,7 @@ import PlaybackControls from '../components/Edition/PlaybackControls.vue'
 import TelemetryHud from '../components/Edition/TelemetryHud.vue'
 import HeadingChangesPanel from '../components/Edition/HeadingChangesPanel.vue'
 import CameraEditor from '../components/Edition/CameraEditor.vue'
+import LabelEditor from '../components/Edition/LabelEditor.vue'
 import InheritedUnlockDialog from '../components/Edition/InheritedUnlockDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 
@@ -320,7 +321,8 @@ onUnmounted(() => {
             <ViewportFrame />
             <TelemetryHud />
             <HeadingChangesPanel />
-            <CameraEditor />
+            <CameraEditor v-if="!editionStore.labelMode" />
+            <LabelEditor v-else />
           </template>
         </div>
         <PlaybackControls
