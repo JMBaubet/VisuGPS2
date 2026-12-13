@@ -35,7 +35,7 @@
             (état par défaut). Disparaît quand un segment est verrouillé
             (mode validation ou bascule manuelle).
           -->
-          <g v-if="!editionStore.pauseMode" class="zone-rdv-locks">
+          <g v-if="!editionStore.pauseMode && !editionStore.labelMode" class="zone-rdv-locks">
             <rect
               v-for="(s, idx) in unlockedSegmentRects"
               :key="'lock-' + idx"
@@ -51,7 +51,7 @@
             Segments **hérités** de la trace principale : même emplacement que
             le trait rouge, en cyan. Double-clic = détachement confirmé.
           -->
-          <g v-if="!editionStore.pauseMode" class="zone-rdv-inherited">
+          <g v-if="!editionStore.pauseMode && !editionStore.labelMode" class="zone-rdv-inherited">
             <rect
               v-for="(s, idx) in inheritedSegmentRects"
               :key="'inherited-' + idx"
@@ -74,7 +74,7 @@
             (trait 2 px sous le seuil, puis +2 px par bande de 30 °/km :
             45, 75, 105, 135…). Sous le curseur orange pour ne pas le masquer.
           -->
-          <g v-if="!editionStore.pauseMode" class="zone-rdv-heading">
+          <g v-if="!editionStore.pauseMode && !editionStore.labelMode" class="zone-rdv-heading">
             <rect
               v-for="(h, idx) in headingChangeRects"
               :key="'hdc-' + idx"
@@ -105,7 +105,7 @@
             sinon orange (pitch ≠ défaut) / rouge (zoom ≠ défaut). Permet d'identifier
             les RdV « inhabituels » (changement de tilt/zoom au lieu d'un cap).
           -->
-          <g v-if="!editionStore.pauseMode" class="zone-rdv">
+          <g v-if="!editionStore.pauseMode && !editionStore.labelMode" class="zone-rdv">
             <template v-for="kf in keyframeTicks" :key="'rdv-' + kf.distance_from_start_m">
               <!-- Zone supérieure : ZOOM -->
               <rect
@@ -137,7 +137,7 @@
             carte) : trait vertical bleu au départ du segment. Disparaît quand
             le segment est verrouillé.
           -->
-          <g v-if="!editionStore.pauseMode" class="zone-rdv-marks">
+          <g v-if="!editionStore.pauseMode && !editionStore.labelMode" class="zone-rdv-marks">
             <rect
               v-for="(m, idx) in markedSegmentRects"
               :key="'mark-' + idx"
@@ -194,6 +194,43 @@
               stroke-width="1"
               pointer-events="none"
             />
+          </g>
+
+          <!--
+            Étiquettes SVG : rectangles bleus couvrant la fenêtre pré/post de
+            chaque étiquette, avec un tick d'ancre. **Uniquement en mode
+            étiquettes** : la timeline des keyframes n'affiche aucun repère
+            d'étiquette. Clic = seek sur l'ancre ; glisser = déplacer l'ancre.
+          -->
+          <g v-if="editionStore.labelMode" class="zone-labels">
+            <template v-for="l in labelRects" :key="'label-' + l.id">
+              <rect
+                :x="l.x"
+                :y="rdvZoneY"
+                :width="l.width"
+                :height="rdvZoneHeight"
+                :fill="LABEL_COLOR"
+                :fill-opacity="l.current ? 0.45 : 0.22"
+                :stroke="l.current ? '#FFFFFF' : LABEL_COLOR"
+                :stroke-width="l.current ? 1.5 : 1"
+                rx="2"
+                class="label-rect"
+                @mousedown.stop="onLabelDragStart($event, l.id, l.distance)"
+                @click.stop
+                @dblclick.stop
+              >
+                <title>{{ l.label }}</title>
+              </rect>
+              <!-- Tick d'ancre de l'étiquette (au centre de la fenêtre). -->
+              <rect
+                :x="l.anchorX - LABEL_ANCHOR_WIDTH / 2"
+                :y="rdvZoneY"
+                :width="LABEL_ANCHOR_WIDTH"
+                :height="rdvZoneHeight"
+                :fill="LABEL_COLOR"
+                pointer-events="none"
+              />
+            </template>
           </g>
 
           <!-- Séparateur fin -->
@@ -304,10 +341,15 @@
  * orange des pauses caméra, cliquables pour un seek exact. Hors mode pauses,
  * les pauses ne sont **pas** représentées sur la timeline des keyframes.
  *
+ * **Mode étiquettes** : mêmes masquages, la zone RdV n'affiche que les
+ * rectangles bleus des fenêtres pré/post (clic = seek sur l'ancre, glisser =
+ * déplacement de l'ancre).
+ *
  * Hauteur compacte (~58px). Échelle : 3 px / 100 m.
  */
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useEditionStore } from '../../stores/edition'
+import { useLabelsStore } from '../../stores/labels'
 import { hexToRgbaString } from '../../utils/materialColors'
 import {
   headingChangeThickness,
@@ -315,6 +357,7 @@ import {
 } from '../../algorithms/headingChanges'
 
 const editionStore = useEditionStore()
+const labelsStore = useLabelsStore()
 
 /** Demande le détachement confirmé d'un segment hérité (géré par EditionCamera). */
 const emit = defineEmits<{
@@ -549,6 +592,13 @@ const RDV_ZOOM_COLOR = '#F44336'    // rouge : zoom ≠ défaut
 /** Orange des pauses caméra (même charte que la toolbar et le ViewPort). */
 const PAUSE_COLOR = '#FF9800'
 
+/** Bleu des étiquettes SVG (même charte que la toolbar et le ViewPort). */
+const LABEL_COLOR = '#2196F3'
+/** Largeur minimale (px) du rectangle d'une étiquette sans fenêtre. */
+const LABEL_MIN_WIDTH = 6
+/** Largeur (px) du tick d'ancre d'une étiquette. */
+const LABEL_ANCHOR_WIDTH = 3
+
 /**
  * Ticks des Points de RdV (keyframes) avec X pré-calculé et les valeurs caméra
  * (zoom / pitch) — la zone supérieure du tick code le zoom, la zone inférieure
@@ -577,6 +627,36 @@ const pauseTicks = computed(() =>
 const currentPauseX = computed(() => {
   const pause = editionStore.currentPause
   return pause ? pause.distance_from_start_m * PX_PER_METER : null
+})
+
+/** Identifiant de l'étiquette sous le curseur (mise en évidence), ou null. */
+const currentLabelId = computed(() => editionStore.currentLabel?.id ?? null)
+
+/**
+ * Rectangles des étiquettes : fenêtre `[ancre − pré, ancre + post]` bornée à
+ * la trace, centrée sur l'ancre (largeur minimale pour une fenêtre nulle).
+ */
+const labelRects = computed(() => {
+  const total = totalDistanceM.value
+  const maxX = timelineWidthPx.value
+  return editionStore.activeLabels.map(label => {
+    const fromM = Math.max(0, label.distance_from_start_m - label.pre_m)
+    const toM = Math.min(total, label.distance_from_start_m + label.post_m)
+    const spanX = Math.max(0, (toM - fromM) * PX_PER_METER)
+    const width = Math.max(LABEL_MIN_WIDTH, spanX)
+    const rawX = fromM * PX_PER_METER + (spanX - width) / 2
+    return {
+      id: label.id,
+      distance: label.distance_from_start_m,
+      anchorX: label.distance_from_start_m * PX_PER_METER,
+      x: Math.max(0, Math.min(maxX - width, rawX)),
+      width,
+      current: label.id === currentLabelId.value,
+      label:
+        `${label.base} · ${label.orientation} · ` +
+        `−${label.pre_m} m / +${label.post_m} m · ${label.zoom_pct} %`,
+    }
+  })
 })
 
 /**
@@ -789,8 +869,9 @@ function performTimelineSeek(clientX: number) {
   const dist = timelineXToDistance(x)
   editionStore.seekToDistance(dist)
 
-  // En mode pauses, la timeline ne montre pas les keyframes : pas de sélection.
-  if (editionStore.pauseMode) return
+  // En modes pauses / étiquettes, la timeline ne montre pas les keyframes :
+  // pas de sélection.
+  if (editionStore.pauseMode || editionStore.labelMode) return
 
   // Sélectionner le keyframe le plus proche si le clic tombe dessus.
   const kfs = editionStore.keyframeSet?.keyframes ?? []
@@ -821,6 +902,50 @@ function onPauseClick(distanceM: number) {
   editionStore.seekToDistance(distanceM)
 }
 
+// --- Étiquettes : glisser le rectangle pour déplacer l'ancre ---
+
+/** État d'un glisser de rectangle d'étiquette en cours. */
+interface LabelDragState {
+  id: string
+  startX: number
+  startDistance: number
+  moved: boolean
+}
+
+let labelDrag: LabelDragState | null = null
+
+/** Démarre le glisser d'une étiquette (ou un simple clic si aucun mouvement). */
+function onLabelDragStart(event: MouseEvent, id: string, distanceM: number) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  if (singleClickTimer) {
+    clearTimeout(singleClickTimer)
+    singleClickTimer = null
+  }
+  labelDrag = { id, startX: event.clientX, startDistance: distanceM, moved: false }
+  window.addEventListener('mousemove', onLabelDragMove)
+  window.addEventListener('mouseup', onLabelDragEnd)
+}
+
+/** Déplace l'ancre de l'étiquette glissée (snap au mètre, auto-persisté). */
+function onLabelDragMove(event: MouseEvent) {
+  const drag = labelDrag
+  if (!drag) return
+  if (!drag.moved && Math.abs(event.clientX - drag.startX) < 3) return
+  drag.moved = true
+  const x = clientXToTimelineX(event.clientX)
+  labelsStore.moveLabel(drag.id, Math.round(timelineXToDistance(x)))
+}
+
+/** Termine le glisser ; un simple clic (sans mouvement) seek sur l'ancre. */
+function onLabelDragEnd() {
+  const drag = labelDrag
+  labelDrag = null
+  window.removeEventListener('mousemove', onLabelDragMove)
+  window.removeEventListener('mouseup', onLabelDragEnd)
+  if (drag && !drag.moved) editionStore.seekToDistance(drag.startDistance)
+}
+
 // --- Double-clic : bascule du verrou d'un segment ---
 
 /** Segment (bornes de distance) contenant `dist`, ou null. */
@@ -848,9 +973,9 @@ function onTimelineDblClick(event: MouseEvent) {
     clearTimeout(singleClickTimer)
     singleClickTimer = null
   }
-  // En mode pauses, la timeline ne montre pas les segments de keyframes : le
-  // double-clic de verrouillage n'a pas de cible.
-  if (editionStore.pauseMode) return
+  // En modes pauses / étiquettes, la timeline ne montre pas les segments de
+  // keyframes : le double-clic de verrouillage n'a pas de cible.
+  if (editionStore.pauseMode || editionStore.labelMode) return
   const x = clientXToTimelineX(event.clientX)
   const dist = timelineXToDistance(x)
   const seg = findSegmentAt(dist)
@@ -932,6 +1057,9 @@ onUnmounted(() => {
     clearTimeout(singleClickTimer)
     singleClickTimer = null
   }
+  labelDrag = null
+  window.removeEventListener('mousemove', onLabelDragMove)
+  window.removeEventListener('mouseup', onLabelDragEnd)
 })
 </script>
 

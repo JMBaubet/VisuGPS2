@@ -324,10 +324,20 @@ export const useLabelsStore = defineStore('labels', () => {
     if (patch.pre_m !== undefined) label.pre_m = clampPrePost(patch.pre_m)
     if (patch.post_m !== undefined) label.post_m = clampPrePost(patch.post_m)
     if (patch.zoom_pct !== undefined) label.zoom_pct = clampZoomPct(patch.zoom_pct)
-    if (patch.distance_from_start_m !== undefined) {
-      label.distance_from_start_m = patch.distance_from_start_m
-      sortLabels(labelSet.value!)
-    }
+  }
+
+  /**
+   * Déplace l'ancre d'une étiquette (glisser sur la timeline ou la carte).
+   * Structuré comme l'ajout/suppression : auto-persisté en debounce.
+   */
+  function moveLabel(id: string, distanceM: number): void {
+    const set = labelSet.value
+    if (!set) return
+    const label = set.labels.find(l => l.id === id)
+    if (!label) return
+    label.distance_from_start_m = distanceM
+    sortLabels(set)
+    scheduleSave()
   }
 
   /** Supprime une étiquette par identifiant (auto-persisté en debounce). */
@@ -363,6 +373,7 @@ export const useLabelsStore = defineStore('labels', () => {
     clearLabels,
     addLabel,
     updateLabel,
+    moveLabel,
     removeLabel,
   }
 })

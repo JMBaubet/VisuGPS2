@@ -137,35 +137,47 @@ const canGoEnd = computed(
   () => editionStore.currentDistanceM < editionStore.totalDistanceM - ROLLOVER_EPSILON_M,
 )
 
-// --- Chevrons : RdV (verts) ou pauses caméra (orange) selon le mode ---
+// --- Chevrons : RdV (verts), pauses (orange) ou étiquettes (bleues) ---
 
 /** Mode pauses : les chevrons passent en orange et naviguent entre les pauses. */
 const isPauseMode = computed(() => editionStore.pauseMode)
 
-const chevronColor = computed(() => (isPauseMode.value ? '#FF9800' : '#4CAF50'))
+/** Mode étiquettes : les chevrons passent en bleu et naviguent entre les ancres. */
+const isLabelMode = computed(() => editionStore.labelMode)
 
-const canGoPrev = computed(() =>
-  isPauseMode.value ? editionStore.canGoPrevPause : editionStore.canGoPrevRdv,
-)
-const canGoNext = computed(() =>
-  isPauseMode.value ? editionStore.canGoNextPause : editionStore.canGoNextRdv,
-)
-const prevTitle = computed(() =>
-  isPauseMode.value ? 'Pause précédente' : 'Point de RdV précédent',
-)
-const nextTitle = computed(() =>
-  isPauseMode.value ? 'Pause suivante' : 'Point de RdV suivant',
-)
+const chevronColor = computed(() => {
+  if (isLabelMode.value) return '#2196F3'
+  return isPauseMode.value ? '#FF9800' : '#4CAF50'
+})
 
-/** Navigation précédent : pause ou RdV selon le mode. */
+const canGoPrev = computed(() => {
+  if (isLabelMode.value) return editionStore.canGoPrevLabel
+  return isPauseMode.value ? editionStore.canGoPrevPause : editionStore.canGoPrevRdv
+})
+const canGoNext = computed(() => {
+  if (isLabelMode.value) return editionStore.canGoNextLabel
+  return isPauseMode.value ? editionStore.canGoNextPause : editionStore.canGoNextRdv
+})
+const prevTitle = computed(() => {
+  if (isLabelMode.value) return 'Étiquette précédente'
+  return isPauseMode.value ? 'Pause précédente' : 'Point de RdV précédent'
+})
+const nextTitle = computed(() => {
+  if (isLabelMode.value) return 'Étiquette suivante'
+  return isPauseMode.value ? 'Pause suivante' : 'Point de RdV suivant'
+})
+
+/** Navigation précédent : étiquette, pause ou RdV selon le mode. */
 function goToPrev() {
-  if (isPauseMode.value) editionStore.goToPrevPause()
+  if (isLabelMode.value) editionStore.goToPrevLabel()
+  else if (isPauseMode.value) editionStore.goToPrevPause()
   else editionStore.goToPrevRdv()
 }
 
-/** Navigation suivant : pause ou RdV selon le mode. */
+/** Navigation suivant : étiquette, pause ou RdV selon le mode. */
 function goToNext() {
-  if (isPauseMode.value) editionStore.goToNextPause()
+  if (isLabelMode.value) editionStore.goToNextLabel()
+  else if (isPauseMode.value) editionStore.goToNextPause()
   else editionStore.goToNextRdv()
 }
 </script>

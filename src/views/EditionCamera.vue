@@ -267,12 +267,14 @@ function onEditionKeydown(event: KeyboardEvent) {
       break
     case 'ArrowRight':
       event.preventDefault()
-      if (editionStore.pauseMode) editionStore.goToNextPause()
+      if (editionStore.labelMode) editionStore.goToNextLabel()
+      else if (editionStore.pauseMode) editionStore.goToNextPause()
       else editionStore.goToNextRdv()
       break
     case 'ArrowLeft':
       event.preventDefault()
-      if (editionStore.pauseMode) editionStore.goToPrevPause()
+      if (editionStore.labelMode) editionStore.goToPrevLabel()
+      else if (editionStore.pauseMode) editionStore.goToPrevPause()
       else editionStore.goToPrevRdv()
       break
   }
