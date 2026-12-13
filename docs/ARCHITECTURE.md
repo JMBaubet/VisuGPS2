@@ -253,7 +253,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            // 125 commandes : voir COMMANDS.md pour le catalogue complet
+            // 131 commandes : voir COMMANDS.md pour le catalogue complet
             exit_app, get_displays, open_second_window, close_second_window,
             gestionMode::*, settings::*, import_gpx::*, gpx_audit::commands::*,
             gpx_multiride::commands::*, gpx_communes::commands::*,
@@ -1174,7 +1174,7 @@ au pixel.
 | `audit_save_state(trace_id, params, total_distance_m, points, findings, edits, validated)` | Écrit l'**archive d'audit** (`audit.json`, écriture atomique) et retourne son horodatage. Appelée après la détection puis après **chaque** traitement ou édition ; `validated = true` après une validation réussie. Jamais appelée par les aperçus. |
 | `audit_load_archive(trace_id)` | Relit l'archive d'une trace (`None` si absente, illisible, d'une version inconnue ou d'une autre trace) — reprise d'une session interrompue et consultation d'un audit appliqué. |
 
-> Référence complète des **125 commandes** Tauri dans [COMMANDS.md](./COMMANDS.md).
+> Référence complète des **131 commandes** Tauri dans [COMMANDS.md](./COMMANDS.md).
 
 ### Paramètres (`Audit.*`)
 
@@ -2351,7 +2351,7 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 | `get_pauses` | Charge les pauses d'une source (`None` si absent). |
 | `delete_pauses` | Supprime `pauses.json` de la source (tolérant si absent). |
 
-> Référence complète des 125 commandes Tauri dans [COMMANDS.md](./COMMANDS.md).
+> Référence complète des 131 commandes Tauri dans [COMMANDS.md](./COMMANDS.md).
 
 ---
 

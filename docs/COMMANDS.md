@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (125 commandes)
+## Catalogue (131 commandes)
 
 ### Application
 
@@ -107,6 +107,34 @@ pub struct ModeInfo {
 | `save_pauses` | `async (app, trace_id: String, pauses_json: Value, variant: Option<String>) -> Result<(), String>` | Sauvegarde le `PauseSet` complet dans `traces/{trace_id}/pauses.json` (ou `alternative/pauses.json` pour la variante) ; écriture atomique. Pour l'alternative, exige un GPX publié. |
 | `get_pauses` | `async (app, trace_id: String, variant: Option<String>) -> Result<Option<Value>, String>` | Charge les pauses persistées d'une source. Retourne `None` si le fichier est absent. |
 | `delete_pauses` | `async (app, trace_id: String, variant: Option<String>) -> Result<(), String>` | Supprime `pauses.json` de la source demandée (tolérant si absent). |
+
+### Étiquettes (`trace_labels.rs`)
+
+> Étiquettes SVG posées sur le parcours de la vue d'édition : ancre, fenêtre
+> de pré/post-visualisation, orientation de la queue et zoom de rendu. Un seul
+> fichier `labels.json` par source, **indépendant du ratio** 16:9 / 4:3, dans
+> le dossier de la trace ou son sous-dossier `alternative/`. Écriture atomique
+> tmp + rename.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `save_labels` | `async (app, trace_id: String, labels_json: Value, variant: Option<String>) -> Result<(), String>` | Sauvegarde le `LabelSet` complet dans `traces/{trace_id}/labels.json` (ou `alternative/labels.json` pour la variante) ; écriture atomique. Pour l'alternative, exige un GPX publié. |
+| `get_labels` | `async (app, trace_id: String, variant: Option<String>) -> Result<Option<Value>, String>` | Charge les étiquettes persistées d'une source. Retourne `None` si le fichier est absent. |
+| `delete_labels` | `async (app, trace_id: String, variant: Option<String>) -> Result<(), String>` | Supprime `labels.json` de la source demandée (tolérant si absent). |
+
+### Dossiers d'étiquettes SVG (`etiquettes_catalog.rs`)
+
+> Fusionne les SVG livrés avec l'application (`{resource_dir}/etiquettes/`,
+> lecture seule) et ceux du dossier utilisateur
+> (`{app_data_dir}/../com.jean-marc.baubet.visugps2/etiquettes/`, créé au
+> besoin). À chemin relatif identique, le fichier utilisateur gagne. Seules
+> les variantes `*__center.svg` sont listées comme étiquettes posables ; les
+> bases `km*` sont exclues. Les sous-dossiers sont parcourus récursivement.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `get_etiquettes_catalog` | `async (app) -> Result<EtiquettesCatalog, String>` | Catalogue fusionné : `folders` (sous-dossiers relatifs, racine vide comprise) et `labels` (`folder`, `base`, `svg` de la variante center). |
+| `get_etiquette_svg` | `async (app, folder: String, base: String, orientation: String) -> Result<String, String>` | Contenu SVG d'une variante (`center`/`left`/`right`), dossier utilisateur prioritaire, repli sur `center` si la variante manque. Refuse les chemins absolus ou de traversée. |
 
 ### Trace alternative (`gpx_alternative/commands.rs`)
 

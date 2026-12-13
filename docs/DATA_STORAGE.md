@@ -41,7 +41,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 │           ├── trace.geojson           # LineString GeoJSON
 │           ├── keyframes_169.json      # keyframes ratio 16:9
 │           ├── keyframes_43.json       # keyframes ratio 4:3
-│           └── pauses.json             # pauses caméra (indépendantes du ratio)
+│           ├── pauses.json             # pauses caméra (indépendantes du ratio)
+│           └── labels.json             # étiquettes SVG (indépendantes du ratio)
 │
 └── EVAL_xxx/                    # Un dossier par mode d'évaluation créé
     ├── config.toml
@@ -58,7 +59,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
         ├── tunnels.json
         ├── trace.geojson
         ├── keyframes_169.json / keyframes_43.json
-        └── pauses.json
+        ├── pauses.json
+        └── labels.json
 ```
 
 > **Migration automatique** : au premier accès à un mode (point de passage
@@ -224,14 +226,14 @@ Le backend traite le JSON de manière transparente (`serde_json::Value`), sans v
 Écriture atomique (tmp + rename). Le dossier de la trace est créé automatiquement à la première sauvegarde.
 
 > **Invalidation par l'audit** : la réécriture du GPX par « Appliquer » supprime les **deux**
-> fichiers keyframes (16:9 et 4:3) **et `pauses.json`** — la géométrie a changé, l'édition caméra
-> repart de zéro. C'est la perte annoncée par le dialogue de déverrouillage d'un audit appliqué
-> (édition 3D au-dessus de `Audit.Application.seuilVerrouEdition`) et par la confirmation
-> d'application quand un taux > 0 est connu.
+> fichiers keyframes (16:9 et 4:3), **`pauses.json`** et **`labels.json`** — la géométrie a changé,
+> l'édition caméra repart de zéro. C'est la perte annoncée par le dialogue de déverrouillage d'un
+> audit appliqué (édition 3D au-dessus de `Audit.Application.seuilVerrouEdition`) et par la
+> confirmation d'application quand un taux > 0 est connu.
 
 > **Suppression** : quand une trace est supprimée (`delete_trace`), son **dossier entier**
 > `traces/{trace_id}/` est supprimé (GPX, backup `.orig`, archive d'audit, GeoJSON, keyframes,
-> pauses) — la cascade est implicite.
+> pauses, étiquettes) — la cascade est implicite.
 
 ### `traces/{trace_id}/pauses.json` — Pauses caméra (édition caméra)
 
@@ -277,6 +279,75 @@ des keyframes : chaque source a les siennes.
 > `pauses.json` ; republier une trace alternative (`alternative_write_gpx`)
 > supprime `alternative/pauses.json` avec les analyses et keyframes alternatifs.
 
+### `traces/{trace_id}/labels.json` — Étiquettes SVG (édition caméra)
+
+Étiquettes de la vue d'édition caméra : panneaux SVG posés à une distance du
+parcours, affichés de `pre_m` avant leur ancre à `post_m` après. **Un seul
+fichier par source**, indépendant du ratio d'écran :
+
+- principale : `traces/{trace_id}/labels.json` ;
+- alternative : `traces/{trace_id}/alternative/labels.json`.
+
+Le contenu est un `LabelSet` (type TS `src/algorithms/labels.ts`, sérialisé
+par le frontend, **snake_case**) :
+
+```json
+{
+  "trace_id": "cd9e49cb-40fb-43a6-896e-ef2fdde357de",
+  "labels": [
+    {
+      "id": "8f3c1d2e",
+      "distance_from_start_m": 1234.5,
+      "folder": "cols",
+      "base": "col__red__500",
+      "orientation": "center",
+      "pre_m": 300,
+      "post_m": 300,
+      "zoom_pct": 100
+    }
+  ]
+}
+```
+
+- `id` : identifiant UUID de l'étiquette (plusieurs étiquettes peuvent
+  partager une même distance) ;
+- `distance_from_start_m` : distance cumulée de l'ancre (m) ;
+- `folder` / `base` : source du SVG dans le catalogue fusionné (voir
+  ci-dessous) ;
+- `orientation` : `center` | `left` | `right` (variante de la queue) ;
+- `pre_m`, `post_m` : fenêtre de visibilité avant/après l'ancre, **0..5000 m**
+  par pas de 100 m ;
+- `zoom_pct` : zoom de rendu, **50..250 %** par pas de 10 % (redimensionnement
+  vectoriel du SVG, offset de la pointe recalculé).
+
+Rust écrit le JSON de manière transparente (`serde_json::Value`), sans
+validation structurelle, avec une écriture atomique tmp + rename. L'existence
+(ajout/suppression) est sauvegardée automatiquement (debounce 300 ms) ;
+orientation, fenêtre et zoom sont validés explicitement dans le widget.
+
+> **Invalidation** : la réécriture du GPX par l'audit supprime aussi
+> `labels.json` ; republier une trace alternative (`alternative_write_gpx`)
+> supprime `alternative/labels.json` avec les analyses, keyframes et pauses
+> alternatifs.
+
+### Catalogue des étiquettes SVG — dossiers fusionnés
+
+Le sélecteur d'étiquettes lit deux dossiers en **fusion** :
+
+| Source | Emplacement | Droits |
+|---|---|---|
+| Bundle | `{resource_dir}/etiquettes/` (déclaré dans `tauri.conf.json` → `bundle.resources`) | lecture seule |
+| Utilisateur | `{app_data_dir}/../com.jean-marc.baubet.visugps2/etiquettes/` (macOS : `~/Library/Application Support/com.jean-marc.baubet.visugps2/etiquettes/`) | lecture/écriture, créé au besoin |
+
+- Parcours **récursif** des sous-dossiers ; à chemin relatif identique, le
+  fichier utilisateur **surcharge** celui du bundle.
+- Seules les variantes `*__center.svg` sont listées comme étiquettes posables ;
+  les variantes `left`/`right` sont résolues à la demande (repli sur `center`).
+- Les bases commençant par `km` sont **exclues** du sélecteur (distances
+  parcourues : évolution ultérieure).
+- Convention de nommage : `Texte__couleur__intensité__orientation.svg`
+  (ex. `start__green__500__center.svg`).
+
 ### `traces/{trace_id}/alternative/` — Trace alternative
 
 Trace **dérivée** d'une trace principale `clean`, créée depuis la vue Audit par
@@ -292,7 +363,8 @@ traces/{trace_id}/alternative/
 ├── altimetrie.json | tunnels.json | communes.json | multiride.json
 ├── keyframes_169.json
 ├── keyframes_43.json
-└── pauses.json
+├── pauses.json
+└── labels.json
 ```
 
 **`alternative.json`** (écriture atomique) :

@@ -4,6 +4,8 @@ mod gestionMode;
 mod settings;
 mod import_gpx;
 mod trace_pauses;
+mod trace_labels;
+mod etiquettes_catalog;
 mod gpx_audit;
 mod gpx_alternative;
 mod gpx_multiride;
@@ -83,6 +85,11 @@ pub fn run() {
             trace_pauses::save_pauses,
             trace_pauses::get_pauses,
             trace_pauses::delete_pauses,
+            trace_labels::save_labels,
+            trace_labels::get_labels,
+            trace_labels::delete_labels,
+            etiquettes_catalog::get_etiquettes_catalog,
+            etiquettes_catalog::get_etiquette_svg,
             gpx_alternative::commands::alternative_open,
             gpx_alternative::commands::alternative_save_state,
             gpx_alternative::commands::alternative_delete,
