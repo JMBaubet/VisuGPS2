@@ -18,6 +18,7 @@ import InputString from './InputString.vue'
 import InputDirectory from './InputDirectory.vue'
 import InputSecret from './InputSecret.vue'
 import InputList from './InputList.vue'
+import InputLabel from './InputLabel.vue'
 import InputRgba from './InputRgba.vue'
 import InputMaterialPrimary from './InputMaterialPrimary.vue'
 import InputMaterialExtended from './InputMaterialExtended.vue'
@@ -152,6 +153,7 @@ const docHtml = computed(() => renderMarkdown(def.value?.documentation ?? ''))
       <InputDirectory v-else-if="def.type === 'directory'" v-model="draftValue" :def="def" />
       <InputSecret v-else-if="def.type === 'secret'" v-model="draftValue" :def="def" />
       <InputList v-else-if="def.type === 'list'" v-model="draftValue" :def="def" />
+      <InputLabel v-else-if="def.type === 'label'" v-model="draftValue" :def="def" />
       <InputRgba v-else-if="def.type === 'rgba'" v-model="draftValue" :def="def" />
       <InputMaterialPrimary
         v-else-if="def.type === 'material_primary'"

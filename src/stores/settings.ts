@@ -18,6 +18,7 @@ export type SettingType =
   | 'material_primary'
   | 'material_extended'
   | 'monitor'
+  | 'label'
   | (string & {})
 
 export interface SettingDefinition {

@@ -28,6 +28,21 @@ function lastSegment(path: string): string {
   return idx === -1 ? path : path.slice(idx + 1)
 }
 
+/**
+ * Vrai si `path` est un paramètre **direct** du groupe `groupId`.
+ *
+ * Les descendants ne sont pas inclus : un groupe parent qui possède des
+ * sous-groupes (ex. `Edition.Etiquettes` → `.Depart`, `.Distance`, `.Arrivee`)
+ * n'affiche que ses propres paramètres, les sous-groupes étant listés comme
+ * catégories distinctes.
+ */
+function isDirectParam(path: string, groupId: string): boolean {
+  if (path === groupId) return true
+  const prefix = groupId + '.'
+  if (!path.startsWith(prefix)) return false
+  return !path.slice(prefix.length).includes('.')
+}
+
 /** Paramètre enrichi pour l'affichage dans le drawer. */
 export interface ParamNode {
   def: SettingDefinition
@@ -74,7 +89,7 @@ function buildCategoryNodes(
     const handler = meta.system.handlers[groupId] ?? null
 
     const params: ParamNode[] = settings
-      .filter((s) => s.path === groupId || s.path.startsWith(groupId + '.'))
+      .filter((s) => isDirectParam(s.path, groupId))
       .map((def) => ({
         def,
         icon: def.icon ?? TYPE_ICONS[def.type] ?? 'mdi-cog-outline',

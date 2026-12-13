@@ -886,7 +886,7 @@ Ajoutez-le dans `src-tauri/settings.default.toml` :
 [MaNouvelle.Section.monParametre]
 description = "Description courte de ce paramètre"
 documentation = "Explication Markdown détaillée pour l'utilisateur"
-type = "int" # Actuellement gérés: "int", "float", "bool", "string", "directory", "secret", "list", "rgba", "material_primary", "material_extended", "monitor"
+type = "int" # Actuellement gérés: "int", "float", "bool", "string", "directory", "secret", "list", "rgba", "material_primary", "material_extended", "monitor", "label"
 default = 42
 min = 0 # Optionnel
 max = 100 # Optionnel

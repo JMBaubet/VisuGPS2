@@ -12,10 +12,11 @@
 //! parcourus récursivement ; le frontend s'en sert pour naviguer dans le
 //! catalogue.
 //!
-//! Seules les variantes `*__center.svg` sont listées comme étiquettes posables
-//! (les variantes `left`/`right` sont résolues à la demande via
-//! `get_etiquette_svg`). Les bases commençant par `km` sont exclues : les
-//! distances parcourues seront rendues par une évolution dédiée.
+//! Seules les variantes `*__center.svg` sont listées comme étiquettes du
+//! catalogue (les variantes `left`/`right` sont résolues à la demande via
+//! `get_etiquette_svg`). Les bases `km-*` y figurent : l'éditeur manuel les
+//! filtre, mais le paramétrage des étiquettes de distance doit pouvoir les
+//! choisir comme modèle.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -105,7 +106,7 @@ fn collect_catalog_impl(bundle_root: Option<&Path>, user_root: &Path) -> Etiquet
         let Some(base) = name.strip_suffix(CENTER_SUFFIX) else {
             continue;
         };
-        if base.is_empty() || base.starts_with("km") {
+        if base.is_empty() {
             continue;
         }
 
@@ -167,9 +168,73 @@ fn validate_base(base: &str) -> Result<(), String> {
         || base.contains('/')
         || base.contains('\\')
         || base.contains(':')
+        || base.contains('|')
         || base.contains("..")
     {
         return Err(format!("Nom d'étiquette invalide : « {} ».", base));
+    }
+    Ok(())
+}
+
+/**
+ * Valide et découpe une référence de paramétrage `dossier|base`.
+ *
+ * - chaîne vide = non configuré (`("", "")`) ;
+ * - `dossier` peut être vide (racine du catalogue) ;
+ * - `base` ne doit pas contenir de séparateur ;
+ * - `require_km` impose une base `km-*` (set Distance), et l'interdit sinon.
+ */
+pub(crate) fn parse_label_reference(
+    value: &str,
+    require_km: bool,
+) -> Result<(String, String), String> {
+    if value.is_empty() {
+        return Ok((String::new(), String::new()));
+    }
+    let (folder, base) = value
+        .split_once('|')
+        .ok_or_else(|| "Format attendu : « dossier|base ».".to_string())?;
+    if base.contains('|') {
+        return Err("Format attendu : « dossier|base » (un seul séparateur).".to_string());
+    }
+    validate_folder(folder)?;
+    validate_base(base)?;
+    if require_km && !base.starts_with("km-") {
+        return Err(format!(
+            "Le set Distance exige une étiquette « km-… » (reçu : « {} »).",
+            base
+        ));
+    }
+    if !require_km && base.starts_with("km-") {
+        return Err(format!(
+            "Ce set n'accepte pas une étiquette de distance « {} ».",
+            base
+        ));
+    }
+    Ok((folder.to_string(), base.to_string()))
+}
+
+/**
+ * Valide une référence `dossier|base` d'un paramètre de type `label` :
+ * format, contrainte `km-*` selon le set, et **existence** de la variante
+ * `center` dans le catalogue fusionné.
+ */
+pub(crate) fn validate_label_reference(
+    app: &tauri::AppHandle,
+    value: &str,
+    require_km: bool,
+) -> Result<(), String> {
+    let (folder, base) = parse_label_reference(value, require_km)?;
+    if base.is_empty() {
+        return Ok(());
+    }
+    let user_root = user_etiquettes_root(app)?;
+    let bundle_root = bundle_etiquettes_root(app)?;
+    if read_variant(bundle_root.as_deref(), &user_root, &folder, &base, "center").is_none() {
+        return Err(format!(
+            "Étiquette introuvable : {}/{}__center.svg.",
+            folder, base
+        ));
     }
     Ok(())
 }
@@ -230,7 +295,18 @@ fn read_etiquette_svg_impl(
 }
 
 /// Dossier des étiquettes livrées avec l'application (lecture seule).
+///
+/// En **développement**, le CLI Tauri peut laisser une copie obsolète des
+/// resources dans `target/debug` : on lit alors directement `src-tauri/
+/// etiquettes/` pour que les SVG ajoutés au dépôt soient visibles sans
+/// nettoyage manuel.
 fn bundle_etiquettes_root(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+    if cfg!(debug_assertions) {
+        let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(ETIQUETTES_DIR_NAME);
+        if dev_root.is_dir() {
+            return Ok(Some(dev_root));
+        }
+    }
     let root = app
         .path()
         .resource_dir()
@@ -320,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn collects_center_variants_and_folders_without_km() {
+    fn collects_center_variants_and_folders_including_km() {
         let bundle = temp_root("collect_bundle");
         write_svg(&bundle, "start__green__500__center.svg", "<svg>A</svg>");
         write_svg(&bundle, "cols/col__red__500__center.svg", "<svg>B</svg>");
@@ -335,15 +411,57 @@ mod tests {
             vec![String::new(), "cols".to_string()],
             "la racine et les sous-dossiers sont listés"
         );
-        assert_eq!(catalog.labels.len(), 2, "km* et variantes left sont exclues");
-        assert_eq!(catalog.labels[0].base, "start__green__500");
+        assert_eq!(catalog.labels.len(), 3, "les bases km-* sont incluses");
+        assert_eq!(catalog.labels[0].base, "km-10__blue-grey__500");
         assert_eq!(catalog.labels[0].folder, "");
-        assert_eq!(catalog.labels[0].svg, "<svg>A</svg>");
-        assert_eq!(catalog.labels[1].base, "col__red__500");
-        assert_eq!(catalog.labels[1].folder, "cols");
+        assert_eq!(catalog.labels[1].base, "start__green__500");
+        assert_eq!(catalog.labels[1].folder, "");
+        assert_eq!(catalog.labels[1].svg, "<svg>A</svg>");
+        assert_eq!(catalog.labels[2].base, "col__red__500");
+        assert_eq!(catalog.labels[2].folder, "cols");
 
         std::fs::remove_dir_all(&bundle).ok();
         std::fs::remove_dir_all(&user).ok();
+    }
+
+    #[test]
+    fn parse_label_reference_enforces_format_and_km_rule() {
+        assert_eq!(
+            parse_label_reference("", false).expect("vide accepté"),
+            (String::new(), String::new())
+        );
+        assert_eq!(
+            parse_label_reference("|start__green__500", false).expect("racine"),
+            (String::new(), "start__green__500".to_string())
+        );
+        assert_eq!(
+            parse_label_reference("cols|col__red__500", false).expect("dossier"),
+            ("cols".to_string(), "col__red__500".to_string())
+        );
+        assert!(
+            parse_label_reference("|km-10__blue-grey__900", false).is_err(),
+            "km-* interdit hors du set Distance"
+        );
+        assert!(
+            parse_label_reference("|start__green__500", true).is_err(),
+            "le set Distance exige km-*"
+        );
+        assert!(
+            parse_label_reference("|km-10__blue-grey__900", true).is_ok(),
+            "km-* accepté pour le set Distance"
+        );
+        assert!(
+            parse_label_reference("start__green__500", false).is_err(),
+            "séparateur manquant"
+        );
+        assert!(
+            parse_label_reference("a|b|c", true).is_err(),
+            "séparateur multiple refusé"
+        );
+        assert!(
+            parse_label_reference("../x|start", false).is_err(),
+            "traversée refusée"
+        );
     }
 
     #[test]

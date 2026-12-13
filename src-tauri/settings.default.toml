@@ -51,7 +51,7 @@ groups = ["Accueil", "Carte.Favoris", "Carte.Traces", "Carte.Clusters", "Commune
 [_meta.views.editionCamera]
 label = "Édition"
 icon = "mdi-camera"
-groups = ["Edition.Generation", "Edition.Camera", "Edition.Playback", "Edition.Couleurs", "Edition.Etiquettes", "Edition.Alternative"]
+groups = ["Edition.Generation", "Edition.Camera", "Edition.Playback", "Edition.Couleurs", "Edition.Etiquettes", "Edition.Etiquettes.Depart", "Edition.Etiquettes.Distance", "Edition.Etiquettes.Arrivee", "Edition.Alternative"]
 
 [_meta.views.audit]
 label = "Audit GPX"
@@ -174,6 +174,18 @@ icon = "mdi-palette"
 [_meta.groups."Edition.Etiquettes"]
 label = "Édition — Étiquettes"
 icon = "mdi-label"
+
+[_meta.groups."Edition.Etiquettes.Depart"]
+label = "Édition — Étiquettes : Départ"
+icon = "mdi-flag-variant"
+
+[_meta.groups."Edition.Etiquettes.Distance"]
+label = "Édition — Étiquettes : Distance"
+icon = "mdi-map-marker-distance"
+
+[_meta.groups."Edition.Etiquettes.Arrivee"]
+label = "Édition — Étiquettes : Arrivée"
+icon = "mdi-flag-checkered"
 
 [_meta.groups."Edition.Alternative"]
 label = "Édition — Alternative"
@@ -782,6 +794,168 @@ max = 250
 step = 10
 unit = "%"
 icon = "mdi-magnify"
+
+# --- Étiquettes automatiques : Départ -------------------------------------------------
+
+[Edition.Etiquettes.Depart.etiquette]
+description = "Étiquette du départ"
+documentation = """
+Étiquette SVG posée automatiquement au point de départ (km 0) quand la case
+« Départ » du widget est cochée. Laisser vide pour désactiver le set. La
+variante `center` sert de référence et de repli.
+"""
+type = "label"
+default = ""
+icon = "mdi-flag-variant"
+
+[Edition.Etiquettes.Depart.orientation]
+description = "Orientation de l'étiquette de départ"
+documentation = "Variante de la queue de l'étiquette de départ : Gauche, Centre ou Droite."
+type = "list"
+default = "center"
+choices = ["center", "left", "right"]
+icon = "mdi-label"
+
+[Edition.Etiquettes.Depart.zoom]
+description = "Zoom de l'étiquette de départ (%)"
+documentation = "Facteur d'échelle de l'étiquette de départ (50 à 250 %, pas de 10 %)."
+type = "int"
+default = 100
+min = 50
+max = 250
+step = 10
+unit = "%"
+icon = "mdi-magnify"
+
+[Edition.Etiquettes.Depart.pre]
+description = "Pré-visualisation de l'étiquette de départ (m)"
+documentation = "Distance avant le départ pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+type = "int"
+default = 1000
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-left"
+
+[Edition.Etiquettes.Depart.post]
+description = "Post-visualisation de l'étiquette de départ (m)"
+documentation = "Distance après le départ pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+type = "int"
+default = 1000
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-right"
+
+# --- Étiquettes automatiques : Distance -----------------------------------------------
+
+[Edition.Etiquettes.Distance.etiquette]
+description = "Étiquette de distance (modèle km-10)"
+documentation = """
+Étiquette modèle des distances : choisir une base `km-10__couleur__niveau` du
+catalogue. Les étiquettes des autres paliers (km-20, km-30, …) sont déduites en
+remplaçant le préfixe `km-<n>` ; couleur et niveau sont conservés. Laisser vide
+pour désactiver le set.
+"""
+type = "label"
+default = ""
+icon = "mdi-map-marker-distance"
+
+[Edition.Etiquettes.Distance.orientation]
+description = "Orientation des étiquettes de distance"
+documentation = "Variante de la queue appliquée à toutes les étiquettes de distance : Gauche, Centre ou Droite."
+type = "list"
+default = "center"
+choices = ["center", "left", "right"]
+icon = "mdi-label"
+
+[Edition.Etiquettes.Distance.zoom]
+description = "Zoom des étiquettes de distance (%)"
+documentation = "Facteur d'échelle de toutes les étiquettes de distance (50 à 250 %, pas de 10 %)."
+type = "int"
+default = 100
+min = 50
+max = 250
+step = 10
+unit = "%"
+icon = "mdi-magnify"
+
+[Edition.Etiquettes.Distance.pre]
+description = "Pré-visualisation des étiquettes de distance (m)"
+documentation = "Distance avant chaque palier pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+type = "int"
+default = 1000
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-left"
+
+[Edition.Etiquettes.Distance.post]
+description = "Post-visualisation des étiquettes de distance (m)"
+documentation = "Distance après chaque palier pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+type = "int"
+default = 1000
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-right"
+
+# --- Étiquettes automatiques : Arrivée ------------------------------------------------
+
+[Edition.Etiquettes.Arrivee.etiquette]
+description = "Étiquette de l'arrivée"
+documentation = """
+Étiquette SVG posée automatiquement au point d'arrivée (distance totale) quand
+la case « Arrivée » du widget est cochée. Laisser vide pour désactiver le set.
+"""
+type = "label"
+default = ""
+icon = "mdi-flag-checkered"
+
+[Edition.Etiquettes.Arrivee.orientation]
+description = "Orientation de l'étiquette d'arrivée"
+documentation = "Variante de la queue de l'étiquette d'arrivée : Gauche, Centre ou Droite."
+type = "list"
+default = "center"
+choices = ["center", "left", "right"]
+icon = "mdi-label"
+
+[Edition.Etiquettes.Arrivee.zoom]
+description = "Zoom de l'étiquette d'arrivée (%)"
+documentation = "Facteur d'échelle de l'étiquette d'arrivée (50 à 250 %, pas de 10 %)."
+type = "int"
+default = 100
+min = 50
+max = 250
+step = 10
+unit = "%"
+icon = "mdi-magnify"
+
+[Edition.Etiquettes.Arrivee.pre]
+description = "Pré-visualisation de l'étiquette d'arrivée (m)"
+documentation = "Distance avant l'arrivée pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+type = "int"
+default = 1000
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-left"
+
+[Edition.Etiquettes.Arrivee.post]
+description = "Post-visualisation de l'étiquette d'arrivée (m)"
+documentation = "Distance après l'arrivée pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+type = "int"
+default = 1000
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-right"
 
 [Edition.Alternative.raccordM]
 description = "Distance de raccord principale ↔ alternative (m)"

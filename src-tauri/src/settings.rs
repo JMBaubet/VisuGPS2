@@ -539,10 +539,30 @@ fn get_merged_settings(
 }
 
 // Initialise le state de configuration
-pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<SettingsState>>, String> {
-    let default_toml_path = app_handle.path().resource_dir()
+/// Résout le chemin du `settings.default.toml` livré.
+///
+/// En **développement**, le CLI Tauri peut laisser dans `target/debug` une
+/// copie de resources obsolète (mise à jour irrégulière entre deux runs) :
+/// lire directement la source du projet garantit que les paramètres ajoutés
+/// sont visibles sans nettoyage manuel. En release, la ressource bundle est
+/// utilisée normalement.
+fn resolve_default_toml(app_handle: &AppHandle) -> Result<PathBuf, String> {
+    if cfg!(debug_assertions) {
+        let dev_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("settings.default.toml");
+        if dev_path.is_file() {
+            return Ok(dev_path);
+        }
+    }
+    Ok(app_handle
+        .path()
+        .resource_dir()
         .map_err(|e| format!("Dossier ressources introuvable : {}", e))?
-        .join("settings.default.toml");
+        .join("settings.default.toml"))
+}
+
+pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<SettingsState>>, String> {
+    let default_toml_path = resolve_default_toml(app_handle)?;
         
     let default_toml_str = std::fs::read_to_string(&default_toml_path)
         .map_err(|e| format!("Impossible de lire settings.default.toml dans {:?} : {}", default_toml_path, e))?;
@@ -633,6 +653,7 @@ pub async fn get_settings_meta(
 // Commande Tauri : Met à jour un paramètre
 #[tauri::command]
 pub async fn update_setting(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Arc<RwLock<SettingsState>>>,
     path: String,
     value: serde_json::Value,
@@ -723,6 +744,16 @@ pub async fn update_setting(
             if !is_hex_alpha(val_str) {
                 return Err("Couleur invalide : format attendu #RRGGBBAA".to_string());
             }
+            toml::Value::String(val_str.to_string())
+        }
+        // Référence d'étiquette `dossier|base` (base sans suffixe d'orientation).
+        // Le set Distance n'accepte que les bases `km-*`, les autres les refusent ;
+        // la variante `center` doit exister dans le catalogue fusionné.
+        "label" => {
+            let val_str = value.as_str()
+                .ok_or_else(|| format!("Valeur invalide pour une étiquette : {:?}", value))?;
+            let require_km = def.path.contains(".Distance.");
+            crate::etiquettes_catalog::validate_label_reference(&app, val_str, require_km)?;
             toml::Value::String(val_str.to_string())
         }
         _ => {

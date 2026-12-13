@@ -155,9 +155,17 @@ export const useLabelsStore = defineStore('labels', () => {
     }
   }
 
-  /** Entrées du catalogue d'un sous-dossier (racine : `''`). */
+  /**
+   * Entrées du catalogue d'un sous-dossier (racine : `''`).
+   *
+   * Le sélecteur manuel **exclut les bases `km-*`** : ce sont les distances
+   * parcourues, proposées uniquement au paramétrage des étiquettes
+   * automatiques.
+   */
   function entriesInFolder(folder: string): LabelCatalogEntry[] {
-    return (catalog.value?.labels ?? []).filter(entry => entry.folder === folder)
+    return (catalog.value?.labels ?? []).filter(
+      entry => entry.folder === folder && !entry.base.startsWith('km'),
+    )
   }
 
   // --- Jeu de la source courante ---

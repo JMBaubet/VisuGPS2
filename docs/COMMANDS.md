@@ -127,9 +127,10 @@ pub struct ModeInfo {
 > Fusionne les SVG livrés avec l'application (`{resource_dir}/etiquettes/`,
 > lecture seule) et ceux du dossier utilisateur
 > (`{app_data_dir}/../com.jean-marc.baubet.visugps2/etiquettes/`, créé au
-> besoin). À chemin relatif identique, le fichier utilisateur gagne. Seules
-> les variantes `*__center.svg` sont listées comme étiquettes posables ; les
-> bases `km*` sont exclues. Les sous-dossiers sont parcourus récursivement.
+> besoin). À chemin relatif identique, le fichier utilisateur gagne. Toutes
+> les variantes `*__center.svg` sont listées, **y compris les `km-*`** (le
+> sélecteur manuel les filtre ; le paramétrage des étiquettes de distance les
+> utilise comme modèle). Les sous-dossiers sont parcourus récursivement.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|

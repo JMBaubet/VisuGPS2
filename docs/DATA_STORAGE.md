@@ -350,10 +350,11 @@ Le sélecteur d'étiquettes lit deux dossiers en **fusion** :
 
 - Parcours **récursif** des sous-dossiers ; à chemin relatif identique, le
   fichier utilisateur **surcharge** celui du bundle.
-- Seules les variantes `*__center.svg` sont listées comme étiquettes posables ;
-  les variantes `left`/`right` sont résolues à la demande (repli sur `center`).
-- Les bases commençant par `km` sont **exclues** du sélecteur (distances
-  parcourues : évolution ultérieure).
+- Seules les variantes `*__center.svg` sont listées ; les variantes
+  `left`/`right` sont résolues à la demande (repli sur `center`).
+- Les bases `km-*` figurent dans le catalogue : le **sélecteur manuel** les
+  exclut, tandis que le **paramétrage des étiquettes de distance** choisit une
+  base `km-10…` comme modèle (les autres paliers sont déduits).
 - Convention de nommage : `Texte__couleur__intensité__orientation.svg`
   (ex. `start__green__500__center.svg`).
 
