@@ -301,9 +301,11 @@ par le frontend, **snake_case**) :
       "folder": "cols",
       "base": "col__red__500",
       "orientation": "center",
-      "pre_m": 300,
-      "post_m": 300,
-      "zoom_pct": 100
+      "pre_m": 1000,
+      "post_m": 1000,
+      "zoom_pct": 100,
+      "lng": 7.1234,
+      "lat": 43.5678
     }
   ]
 }
@@ -311,19 +313,26 @@ par le frontend, **snake_case**) :
 
 - `id` : identifiant UUID de l'étiquette (plusieurs étiquettes peuvent
   partager une même distance) ;
-- `distance_from_start_m` : distance cumulée de l'ancre (m) ;
+- `distance_from_start_m` : distance cumulée de l'ancre (m) — pilote la
+  timeline, la fenêtre pré/post et la navigation ;
 - `folder` / `base` : source du SVG dans le catalogue fusionné (voir
   ci-dessous) ;
 - `orientation` : `center` | `left` | `right` (variante de la queue) ;
 - `pre_m`, `post_m` : fenêtre de visibilité avant/après l'ancre, **0..5000 m**
-  par pas de 100 m ;
+  par pas de 100 m (**1000 m par défaut**, paramétrable) ;
 - `zoom_pct` : zoom de rendu, **50..250 %** par pas de 10 % (redimensionnement
-  vectoriel du SVG, offset de la pointe recalculé).
+  vectoriel du SVG, offset de la pointe recalculé) ;
+- `lng`, `lat` : **optionnels** — coordonnée géographique de la pointe quand
+  l'étiquette est déplacée sur la carte, **éventuellement hors de la trace**.
+  Absents, la pointe se pose sur le parcours à `distance_from_start_m`. Un
+  déplacement sur la timeline efface ces champs (retour sur la trace) ; un
+  déplacement sur la carte ne change ni la distance ni la fenêtre pré/post.
 
 Rust écrit le JSON de manière transparente (`serde_json::Value`), sans
 validation structurelle, avec une écriture atomique tmp + rename. L'existence
-(ajout/suppression) est sauvegardée automatiquement (debounce 300 ms) ;
-orientation, fenêtre et zoom sont validés explicitement dans le widget.
+(ajout/suppression) et les déplacements (timeline, carte) sont sauvegardés
+automatiquement (debounce 300 ms) ; orientation, fenêtre et zoom sont validés
+explicitement dans le widget.
 
 > **Invalidation** : la réécriture du GPX par l'audit supprime aussi
 > `labels.json` ; republier une trace alternative (`alternative_write_gpx`)
@@ -1244,4 +1253,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-12-05
+**Dernière mise à jour** : 2026-12-13
