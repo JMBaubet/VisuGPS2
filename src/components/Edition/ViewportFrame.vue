@@ -60,6 +60,9 @@ const viewportLabel = computed(() => {
 /** Couleur du liseré en mode pauses (identique au bouton de la toolbar). */
 const PAUSE_COLOR = '#FF9800'
 
+/** Couleur du liseré en mode étiquettes (bleu Material 500). */
+const LABEL_COLOR = '#2196F3'
+
 /**
  * Couleur du repère de validation : vert pour la trace principale, violet pour
  * la trace alternative — la même charte que le libellé de source de la toolbar.
@@ -69,10 +72,11 @@ const validationColor = computed(() =>
 )
 
 /**
- * Libellé : orange en mode pauses, couleur de la source en mode validation
- * (modes exclusifs), blanc sinon.
+ * Libellé : bleu en mode étiquettes, orange en mode pauses, couleur de la
+ * source en mode validation (modes exclusifs), blanc sinon.
  */
 const labelStyle = computed(() => {
+  if (editionStore.labelMode) return { color: LABEL_COLOR }
   if (editionStore.pauseMode) return { color: PAUSE_COLOR }
   return editionStore.validationMode ? { color: validationColor.value } : {}
 })
@@ -84,7 +88,8 @@ const labelStyle = computed(() => {
  *
  * En **mode validation**, la bordure prend la couleur de la source éditée :
  * vert pour la trace principale, violet pour l'alternative. En **mode pauses**,
- * elle est orange (même charte que l'icône `mdi-panorama-outline`).
+ * elle est orange, et en **mode étiquettes** bleue (même charte que leurs
+ * icônes de toolbar).
  */
 const rectStyle = computed(() => {
   const w = containerWidth.value
@@ -110,7 +115,8 @@ const rectStyle = computed(() => {
     width: `${rectW}px`,
     height: `${rectH}px`,
   }
-  if (editionStore.pauseMode) style.borderColor = PAUSE_COLOR
+  if (editionStore.labelMode) style.borderColor = LABEL_COLOR
+  else if (editionStore.pauseMode) style.borderColor = PAUSE_COLOR
   else if (editionStore.validationMode) style.borderColor = validationColor.value
   return style
 })

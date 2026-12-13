@@ -80,8 +80,17 @@
       <v-icon>mdi-panorama-outline</v-icon>
     </v-btn>
 
-    <!-- Étiquettes : mode à venir (placeholder désactivé) -->
-    <v-btn icon disabled title="Étiquettes — développement ultérieur">
+    <!-- Mode étiquettes : pose et édition des panneaux SVG (bleu) -->
+    <v-btn
+      icon
+      :color="editionStore.labelMode ? '#2196F3' : ''"
+      :title="
+        editionStore.labelMode
+          ? 'Mode étiquettes actif — catalogue SVG, fenêtre pré/post et zoom ; chevrons bleus = étiquette précédente/suivante'
+          : 'Mode étiquettes (poser des panneaux SVG sur le parcours)'
+      "
+      @click="editionStore.toggleLabelMode()"
+    >
       <v-icon>mdi-label</v-icon>
     </v-btn>
 
@@ -121,9 +130,11 @@
  *     un clic carte signale un problème (segment déverrouillé), les segments
  *     sans clic sont verrouillés
  *   - le bouton **Mode pauses** (`mdi-panorama-outline`, orange quand actif) :
- *     pose et édition des arrêts caméra (exclusif du mode validation) ; le
- *     bouton **Étiquettes** (`mdi-label`) est un placeholder désactivé en
- *     attendant l'évolution dédiée
+ *     pose et édition des arrêts caméra (exclusif des modes validation et
+ *     étiquettes)
+ *   - le bouton **Mode étiquettes** (`mdi-label`, bleu quand actif) : catalogue
+ *     SVG, pose sur le parcours et réglage de la fenêtre pré/post et du zoom
+ *     (exclusif des modes validation et pauses)
  *   - le bouton **Paramètres** (`mdi-cog-outline`, comme la toolbar Accueil) :
  *     ouvre le panneau Paramètres de la vue (algorithme, gap min, zoom/pitch,
  *     viewport et couleurs y sont gérés)
