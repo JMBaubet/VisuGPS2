@@ -31,10 +31,19 @@ export const LABEL_ANCHOR_EPSILON_M = 1
 /** Tolérance (m) de la navigation entre ancres. */
 export const LABEL_NAV_EPSILON_M = 0.5
 
+/** Origine d'une étiquette générée automatiquement. */
+export type LabelAutoKind = 'start' | 'end' | 'distance'
+
 /** Une étiquette posée sur la trace. */
 export interface TraceLabel {
   /** Identifiant unique (plusieurs étiquettes par distance sont permises). */
   id: string
+  /**
+   * Origine automatique (`start`, `end`, `distance`), ou absente pour une
+   * étiquette posée manuellement. Une étiquette automatique est régénérée par
+   * le paramétrage et n'est pas éditable dans le widget.
+   */
+  auto?: LabelAutoKind
   /** Distance cumulée de l'ancre depuis le départ (m). */
   distance_from_start_m: number
   /**

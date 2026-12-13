@@ -24,12 +24,14 @@ import {
   clampPrePost,
   clampZoomPct,
   createLabelId,
+  type LabelAutoKind,
   type LabelCatalog,
   type LabelCatalogEntry,
   type LabelOrientation,
   type LabelSet,
   type TraceLabel,
 } from '../algorithms/labels'
+import type { AutoLabelSpec } from '../algorithms/autoLabels'
 import type { TraceVariant } from './traces'
 
 /** Délai de regroupement des sauvegardes automatiques (ms). */
@@ -384,6 +386,68 @@ export const useLabelsStore = defineStore('labels', () => {
     scheduleSave()
   }
 
+  // --- Étiquettes automatiques (Départ / Distance / Arrivée) ---
+
+  /** Étiquettes automatiques d'un type donné. */
+  function autoLabels(kind: LabelAutoKind): TraceLabel[] {
+    return labels.value.filter(label => label.auto === kind)
+  }
+
+  /** `true` si au moins une étiquette automatique de ce type existe. */
+  function hasAuto(kind: LabelAutoKind): boolean {
+    return labels.value.some(label => label.auto === kind)
+  }
+
+  /**
+   * Remplace les étiquettes automatiques d'un type par les spécifications
+   * fournies, enregistrées immédiatement (debounce).
+   *
+   * `positionAt` fournit la coordonnée de la trace à la distance de la
+   * spécification (pointe posée sur le parcours).
+   */
+  function generateAutoLabels(
+    kind: LabelAutoKind,
+    specs: AutoLabelSpec[],
+    positionAt: (distanceM: number) => { lng: number; lat: number } | null,
+  ): TraceLabel[] {
+    const set = labelSet.value
+    if (!set) return []
+    set.labels = set.labels.filter(label => label.auto !== kind)
+    const created: TraceLabel[] = []
+    for (const spec of specs) {
+      const label: TraceLabel = {
+        id: createLabelId(),
+        distance_from_start_m: spec.distance_from_start_m,
+        folder: spec.folder,
+        base: spec.base,
+        orientation: spec.orientation,
+        pre_m: spec.pre_m,
+        post_m: spec.post_m,
+        zoom_pct: spec.zoom_pct,
+        auto: kind,
+      }
+      const position = positionAt(spec.distance_from_start_m)
+      if (position) {
+        label.lng = position.lng
+        label.lat = position.lat
+      }
+      set.labels.push(label)
+      created.push(label)
+    }
+    sortLabels(set)
+    scheduleSave()
+    return created
+  }
+
+  /** Supprime toutes les étiquettes automatiques d'un type. */
+  function removeAutoLabels(kind: LabelAutoKind): void {
+    const set = labelSet.value
+    if (!set) return
+    const before = set.labels.length
+    set.labels = set.labels.filter(label => label.auto !== kind)
+    if (set.labels.length !== before) scheduleSave()
+  }
+
   return {
     // État : catalogue
     catalog,
@@ -411,5 +475,9 @@ export const useLabelsStore = defineStore('labels', () => {
     moveLabel,
     setLabelCoordinates,
     removeLabel,
+    autoLabels,
+    hasAuto,
+    generateAutoLabels,
+    removeAutoLabels,
   }
 })

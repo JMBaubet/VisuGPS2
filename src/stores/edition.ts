@@ -55,6 +55,7 @@ import {
   type LabelOrientation,
   type TraceLabel,
 } from '../algorithms/labels'
+import type { AutoLabelSettings } from '../algorithms/autoLabels'
 import { bearing, bearingDelta, haversineMeters } from '../utils/geo'
 import { useKeyframesStore } from './keyframes'
 import { usePausesStore } from './pauses'
@@ -273,9 +274,30 @@ export const useEditionStore = defineStore('edition', () => {
    * et zoom de rendu (%).
    */
   const labelDefaultOrientation = ref<LabelOrientation>('center')
-  const labelDefaultPreM = ref(300)
-  const labelDefaultPostM = ref(300)
+  const labelDefaultPreM = ref(1000)
+  const labelDefaultPostM = ref(1000)
   const labelDefaultZoomPct = ref(LABEL_ZOOM_DEFAULT_PCT)
+
+  /** Configuration vide d'un set automatique (base absente = set inactif). */
+  function emptyAutoSettings(): AutoLabelSettings {
+    return {
+      folder: '',
+      base: '',
+      orientation: 'center',
+      preM: 1000,
+      postM: 1000,
+      zoomPct: LABEL_ZOOM_DEFAULT_PCT,
+    }
+  }
+
+  /**
+   * Configurations des trois sets d'étiquettes automatiques (paramètres
+   * `Edition.Etiquettes.{Depart,Distance,Arrivee}.*`), relues à chaque
+   * sauvegarde de paramètre.
+   */
+  const labelAutoStart = ref<AutoLabelSettings>(emptyAutoSettings())
+  const labelAutoDistance = ref<AutoLabelSettings>(emptyAutoSettings())
+  const labelAutoEnd = ref<AutoLabelSettings>(emptyAutoSettings())
 
   /**
    * Mode **validation** : pendant la lecture, un clic sur la carte signale un
@@ -1027,6 +1049,36 @@ export const useEditionStore = defineStore('edition', () => {
       labelDefaultZoomPct.value = clampZoomPct(labelZoom)
     }
 
+    // Étiquettes automatiques : trois sets `Edition.Etiquettes.<Set>.*`.
+    const readAutoSettings = (prefix: string): AutoLabelSettings => {
+      const raw = read(`${prefix}.etiquette`, '')
+      let folder = ''
+      let base = ''
+      if (typeof raw === 'string') {
+        const separator = raw.indexOf('|')
+        if (separator >= 0) {
+          folder = raw.slice(0, separator)
+          base = raw.slice(separator + 1)
+        }
+      }
+      const orientation = read(`${prefix}.orientation`, 'center')
+      const zoom = Number(read(`${prefix}.zoom`, LABEL_ZOOM_DEFAULT_PCT))
+      const pre = Number(read(`${prefix}.pre`, 1000))
+      const post = Number(read(`${prefix}.post`, 1000))
+      return {
+        folder,
+        base,
+        orientation:
+          orientation === 'left' || orientation === 'right' ? orientation : 'center',
+        zoomPct: clampZoomPct(zoom),
+        preM: clampPrePost(pre, 1000),
+        postM: clampPrePost(post, 1000),
+      }
+    }
+    labelAutoStart.value = readAutoSettings('Edition.Etiquettes.Depart')
+    labelAutoDistance.value = readAutoSettings('Edition.Etiquettes.Distance')
+    labelAutoEnd.value = readAutoSettings('Edition.Etiquettes.Arrivee')
+
     // Viewport / affichages (télémétrie, caps) : appliqués à l'ouverture
     // (`includeViewport`) — la valeur initiale. En cours de session, les mises à
     // jour live sont pilotées par des watchers dédiés sur les valeurs persistées
@@ -1570,6 +1622,9 @@ export const useEditionStore = defineStore('edition', () => {
     labelDefaultPreM,
     labelDefaultPostM,
     labelDefaultZoomPct,
+    labelAutoStart,
+    labelAutoDistance,
+    labelAutoEnd,
     traceColor,
     cursorColor,
     traceWidth,
