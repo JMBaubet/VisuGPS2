@@ -1,7 +1,8 @@
 <template>
   <div v-if="editionStore.hasKeyframes" class="label-editor">
-    <div class="panel">
-      <!-- Colonne 1 : catalogue fusionné (dossiers + étiquettes) -->
+    <div class="dock">
+    <div class="selector-panel">
+      <!-- Sélecteur : catalogue fusionné (dossiers + étiquettes), panneau étroit -->
       <section class="catalog">
         <header class="catalog-header">
           <v-btn
@@ -56,11 +57,11 @@
             type="button"
             class="entry"
             :class="{ 'entry-selected': selectedEntryKey === entryKey(entry) }"
-            :title="entry.base"
+            :title="editedLabel ? `${entry.base} — double-clic pour appliquer` : entry.base"
             @click="selectedEntryKey = entryKey(entry)"
+            @dblclick.stop="applyEntryToDraft(entry)"
           >
             <span class="entry-svg" v-html="entry.svg" />
-            <span class="entry-name">{{ entry.base }}</span>
           </button>
           <p v-if="!catalogLoaded" class="empty">Chargement du catalogue…</p>
           <p v-else-if="entries.length === 0" class="empty">
@@ -68,32 +69,23 @@
           </p>
         </div>
       </section>
+    </div>
 
-      <!-- Colonne 2 : aperçu + étiquettes posées -->
+    <div class="settings-panel">
+      <!-- Aperçu -->
       <section class="middle">
-        <div class="preview" v-html="previewSvg" />
+        <div
+          ref="previewEl"
+          class="preview"
+          :style="{ height: previewHeight + 'px' }"
+          v-html="previewSvg"
+        />
         <p v-if="orientationMissing" class="warn">
-          Variante {{ previewOrientation }} indisponible — Center utilisée.
+          Variante {{ previewOrientation }} indisponible — Centre utilisée.
         </p>
-        <div class="placed">
-          <span class="placed-title">Étiquettes posées</span>
-          <div class="placed-list">
-            <v-chip
-              v-for="label in labelsStore.labels"
-              :key="label.id"
-              size="x-small"
-              variant="tonal"
-              :color="label.id === selectedId ? '#2196F3' : undefined"
-              @click="selectPlaced(label)"
-            >
-              {{ label.base }} · {{ (label.distance_from_start_m / 1000).toFixed(2) }} km
-            </v-chip>
-            <span v-if="labelsStore.labels.length === 0" class="empty">—</span>
-          </div>
-        </div>
       </section>
 
-      <!-- Colonne 3 : réglages et actions -->
+      <!-- Réglages et actions -->
       <section class="controls">
         <div class="control-row">
           <span class="control-label">Orientation</span>
@@ -105,12 +97,20 @@
             variant="outlined"
             color="#2196F3"
           >
-            <v-btn value="center" size="x-small">Center</v-btn>
-            <v-btn value="left" size="x-small">Left</v-btn>
-            <v-btn value="right" size="x-small">Right</v-btn>
+            <v-btn value="left" size="x-small">Gauche</v-btn>
+            <v-btn value="center" size="x-small">Centre</v-btn>
+            <v-btn value="right" size="x-small">Droite</v-btn>
           </v-btn-toggle>
+        </div>
 
-          <span class="control-label zoom-label">Zoom {{ zoomValue }} %</span>
+        <div class="control-row">
+          <span
+            class="control-label zoom-label clickable"
+            :title="`Clic pour remettre ${editionStore.labelDefaultZoomPct} %`"
+            @click="resetZoom"
+          >
+            Zoom {{ zoomValue }} %
+          </span>
           <v-slider
             v-model="zoomValue"
             class="zoom-slider"
@@ -125,7 +125,13 @@
 
         <!-- Mini-timeline pré/post : deux curseurs autour de l'ancre. -->
         <div class="prepost">
-          <span class="pp-value">Pré {{ preValue }} m</span>
+          <span
+            class="pp-value clickable"
+            :title="`Clic pour remettre ${editionStore.labelDefaultPreM} m`"
+            @click="resetPre"
+          >
+            Pré {{ preValue }} m
+          </span>
           <div ref="ppTrack" class="pp-track" @pointerdown="onTrackDown">
             <div
               class="pp-band"
@@ -145,46 +151,50 @@
               @pointerdown.stop="startPpDrag('post', $event)"
             />
           </div>
-          <span class="pp-value">Post {{ postValue }} m</span>
+          <span
+            class="pp-value clickable"
+            :title="`Clic pour remettre ${editionStore.labelDefaultPostM} m`"
+            @click="resetPost"
+          >
+            Post {{ postValue }} m
+          </span>
         </div>
 
         <div class="actions">
           <DistanceHud />
-          <template v-if="editedLabel">
-            <template v-if="dirty">
-              <v-btn
-                size="small"
-                color="primary"
-                variant="flat"
-                prepend-icon="mdi-undo"
-                title="Annuler les modifications"
-                @click="cancelDraft"
-              >
-                Annuler
-              </v-btn>
-              <v-btn
-                size="small"
-                color="#2196F3"
-                variant="flat"
-                prepend-icon="mdi-content-save"
-                title="Enregistrer les modifications de l'étiquette"
-                @click="validateDraft"
-              >
-                Valider
-              </v-btn>
-            </template>
+          <div v-if="editedLabel && dirty" class="action-buttons">
             <v-btn
-              v-else
               size="small"
-              color="error"
+              color="primary"
               variant="flat"
-              prepend-icon="mdi-delete"
-              title="Supprimer l'étiquette"
-              @click="removeEdited"
+              prepend-icon="mdi-undo"
+              title="Annuler les modifications"
+              @click="cancelDraft"
             >
-              Supprimer l'étiquette
+              Annuler
             </v-btn>
-          </template>
+            <v-btn
+              size="small"
+              color="#2196F3"
+              variant="flat"
+              prepend-icon="mdi-content-save"
+              title="Enregistrer les modifications de l'étiquette"
+              @click="validateDraft"
+            >
+              Valider
+            </v-btn>
+          </div>
+          <v-btn
+            v-else-if="editedLabel"
+            size="small"
+            color="error"
+            variant="flat"
+            prepend-icon="mdi-delete"
+            title="Supprimer l'étiquette"
+            @click="removeEdited"
+          >
+            Supprimer l'étiquette
+          </v-btn>
           <v-btn
             v-else
             size="small"
@@ -192,13 +202,14 @@
             variant="flat"
             prepend-icon="mdi-plus"
             :disabled="!selectedEntry"
-            title="Ajouter l'étiquette sélectionnée à la position du curseur"
+            title="Ajouter une étiquette à la position du curseur"
             @click="addAtCursor"
           >
-            Ajouter au curseur
+            Ajouter une étiquette
           </v-btn>
         </div>
       </section>
+    </div>
     </div>
   </div>
 </template>
@@ -207,23 +218,30 @@
 /**
  * Widget dédié au **mode étiquettes** (barre basse, comme l'éditeur de pause).
  *
- * Trois zones :
- *   1. **catalogue** : navigation dans les sous-dossiers du catalogue fusionné
- *      (bundle + dossier utilisateur), liste scrollable des `*__center.svg`
- *      avec aperçu ;
- *   2. **aperçu** : SVG de l'étiquette en cours (variante de queue courante) et
- *      liste des étiquettes posées (clic = seek sur l'ancre) ;
- *   3. **réglages** : orientation, zoom (50–250 %, pas de 10 %), mini-timeline
- *      pré/post (0–5000 m, pas de 100 m) et boutons Valider / Annuler /
- *      Supprimer / Ajouter au curseur.
+ * Deux panneaux empilés en colonne, ancrés en bas à droite, pour limiter la
+ * surface d'affichage :
+ *   1. **sélecteur** (au-dessus, étroit) : navigation dans les sous-dossiers du
+ *      catalogue fusionné (bundle + dossier utilisateur), liste défilante
+ *      verticalement des `*__center.svg` affichés à **100 %** (sans nom de
+ *      fichier). Un **double-clic** sur une entrée applique son SVG à
+ *      l'étiquette en cours d'édition (brouillon) ;
+ *   2. **réglages** (en dessous, largeur minimale contenant toutes les
+ *      informations) : aperçu, orientation (Gauche / Centre / Droite), zoom
+ *      (50–250 %, pas de 10 %), mini-timeline pré/post (0–5000 m, pas de
+ *      100 m) et boutons Valider / Annuler / Supprimer / Ajouter au curseur.
  *
  * Les réglages d'une étiquette existante sont **staged dans un brouillon
  * local** : la carte et le store ne changent qu'à « Valider » ; « Annuler »
  * restaure l'état enregistré. Une étiquette fraîchement ajoutée est retirée par
  * « Annuler ». Copier les valeurs dans le brouillon évite qu'une sauvegarde
  * automatique en attente n'écrive des réglages non validés.
+ *
+ * **L'étiquette éditée est celle dont l'ancre est sous le curseur
+ * d'avancement** : dès que le curseur s'en écarte, l'édition se ferme et le
+ * bouton « Ajouter au curseur » redevient disponible pour poser une autre
+ * étiquette.
  */
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
   LABEL_PREPOST_MAX_M,
   LABEL_ZOOM_MAX_PCT,
@@ -235,6 +253,7 @@ import {
   type LabelOrientation,
   type TraceLabel,
 } from '../../algorithms/labels'
+import { parseLabelGeometry } from '../../algorithms/labelGeometry'
 import { useEditionStore } from '../../stores/edition'
 import { useLabelsStore } from '../../stores/labels'
 import DistanceHud from './DistanceHud.vue'
@@ -248,12 +267,14 @@ const currentFolder = ref('')
 /** Clé `folder|base` de l'entrée du catalogue sélectionnée. */
 const selectedEntryKey = ref<string | null>(null)
 
-/** Étiquette ciblée par l'éditeur (identifiant), ou null. */
-const selectedId = ref<string | null>(null)
+/** Étiquette fraîchement ajoutée (son « Annuler » la supprime). */
+let justAddedId: string | null = null
 
 /** Brouillon des réglages de l'étiquette éditée (non persisté avant Valider). */
 interface LabelDraft {
   id: string
+  folder: string
+  base: string
   orientation: LabelOrientation
   pre_m: number
   post_m: number
@@ -265,14 +286,24 @@ const draft = ref<LabelDraft | null>(null)
 
 /** Valeurs par défaut de la prochaine étiquette ajoutée (sans étiquette ciblée). */
 const pendingOrientation = ref<LabelOrientation>('center')
-const pendingPre = ref(300)
-const pendingPost = ref(300)
+const pendingPre = ref(1000)
+const pendingPost = ref(1000)
 const pendingZoom = ref(100)
 
 /** Aperçu SVG de l'entrée/étiquette courante. */
 const previewSvg = ref('')
 /** `true` si la variante demandée est absente et que Center est utilisée. */
 const orientationMissing = ref(false)
+
+/** Élément d'aperçu et géométrie naturelle du SVG (pour l'échelle). */
+const previewEl = ref<HTMLElement | null>(null)
+const previewGeometry = ref<{ width: number; height: number } | null>(null)
+
+/** Hauteur du cadre d'aperçu, ajustée au zoom (le widget grandit si besoin). */
+const previewHeight = computed(() => {
+  const baseHeight = previewGeometry.value?.height ?? 70
+  return Math.round(baseHeight * (zoomValue.value / 100) + 12)
+})
 
 /** Piste de la mini-timeline pré/post. */
 const ppTrack = ref<HTMLElement | null>(null)
@@ -328,20 +359,20 @@ const selectedEntry = computed<LabelCatalogEntry | null>(() => {
 
 // --- Étiquette éditée ---
 
-const editedLabel = computed<TraceLabel | null>(() => {
-  const id = selectedId.value
-  if (id) {
-    const label = labelsStore.labels.find(l => l.id === id)
-    if (label) return label
-  }
-  return editionStore.currentLabel
-})
+/**
+ * Étiquette éditée : **uniquement** celle dont l'ancre est sous le curseur
+ * d'avancement. On quitte donc l'édition dès que le curseur quitte l'ancre, ce
+ * qui permet de poser une autre étiquette au curseur.
+ */
+const editedLabel = computed<TraceLabel | null>(() => editionStore.currentLabel)
 
 const dirty = computed(() => {
   const label = editedLabel.value
   const d = draft.value
   if (!label || !d || d.id !== label.id) return false
   return (
+    d.folder !== label.folder ||
+    d.base !== label.base ||
     d.orientation !== label.orientation ||
     d.pre_m !== label.pre_m ||
     d.post_m !== label.post_m ||
@@ -352,6 +383,8 @@ const dirty = computed(() => {
 function captureDraft(label: TraceLabel, isNew = false): void {
   draft.value = {
     id: label.id,
+    folder: label.folder,
+    base: label.base,
     orientation: label.orientation,
     pre_m: label.pre_m,
     post_m: label.post_m,
@@ -395,6 +428,21 @@ const zoomValue = computed<number>({
     else pendingZoom.value = clamped
   },
 })
+
+/** Remet le zoom à la valeur par défaut (paramètre `zoomDefautPct`). */
+function resetZoom(): void {
+  zoomValue.value = editionStore.labelDefaultZoomPct
+}
+
+/** Remet la pré-visualisation à la valeur par défaut (paramètre). */
+function resetPre(): void {
+  preValue.value = editionStore.labelDefaultPreM
+}
+
+/** Remet la post-visualisation à la valeur par défaut (paramètre). */
+function resetPost(): void {
+  postValue.value = editionStore.labelDefaultPostM
+}
 
 // --- Mini-timeline pré/post ---
 
@@ -443,8 +491,8 @@ function onTrackDown(event: PointerEvent): void {
 // --- Aperçu ---
 
 const previewSource = computed<{ folder: string; base: string } | null>(() => {
-  const label = editedLabel.value
-  if (label) return { folder: label.folder, base: label.base }
+  const d = draft.value
+  if (d) return { folder: d.folder, base: d.base }
   return selectedEntry.value
     ? { folder: selectedEntry.value.folder, base: selectedEntry.value.base }
     : null
@@ -461,6 +509,20 @@ const previewKey = computed(() => {
     : ''
 })
 
+/** Applique le zoom courant à l'aperçu (redimensionnement vectoriel). */
+function applyPreviewScale(): void {
+  const svgEl = previewEl.value?.querySelector('svg')
+  const geometry = previewGeometry.value
+  if (!svgEl || !geometry) return
+  const scale = zoomValue.value / 100
+  svgEl.setAttribute('width', String(geometry.width * scale))
+  svgEl.setAttribute('height', String(geometry.height * scale))
+  svgEl.style.display = 'block'
+  svgEl.style.overflow = 'visible'
+}
+
+watch(zoomValue, () => applyPreviewScale())
+
 watch(
   previewKey,
   async () => {
@@ -468,6 +530,7 @@ watch(
     orientationMissing.value = false
     if (!source) {
       previewSvg.value = ''
+      previewGeometry.value = null
       return
     }
     const orientation = previewOrientation.value
@@ -485,24 +548,39 @@ watch(
       )
       orientationMissing.value = svg === center
     }
+    await nextTick()
+    const geometry = svg ? parseLabelGeometry(svg, orientation) : null
+    previewGeometry.value = geometry
+      ? { width: geometry.width, height: geometry.height }
+      : null
+    applyPreviewScale()
   },
   { immediate: true },
 )
 
 // --- Actions ---
 
-function selectPlaced(label: TraceLabel): void {
-  if (editionStore.isPlaying) editionStore.pause()
-  selectedId.value = label.id
-  editionStore.seekToDistance(label.distance_from_start_m)
+/**
+ * Double-clic sur une entrée du sélecteur : **remplace la source SVG de
+ * l'étiquette en cours** (dossier + base), en brouillon. La modification n'est
+ * persistée qu'au bouton « Valider ». Sans étiquette ciblée, le double-clic se
+ * contente de sélectionner l'entrée.
+ */
+function applyEntryToDraft(entry: LabelCatalogEntry): void {
+  selectedEntryKey.value = entryKey(entry)
+  if (!draft.value) return
+  draft.value.folder = entry.folder
+  draft.value.base = entry.base
 }
 
 function addAtCursor(): void {
   const entry = selectedEntry.value
   if (!entry) return
   if (editionStore.isPlaying) editionStore.pause()
+  const distance = editionStore.currentDistanceM
+  const anchor = editionStore.positionAtDistance(distance)
   const label = labelsStore.addLabel(
-    editionStore.currentDistanceM,
+    distance,
     entry,
     {
       orientation: pendingOrientation.value,
@@ -510,10 +588,11 @@ function addAtCursor(): void {
       postM: pendingPost.value,
       zoomPct: pendingZoom.value,
     },
+    anchor ?? undefined,
   )
   if (!label) return
-  selectedId.value = label.id
-  captureDraft(label, true)
+  justAddedId = label.id
+  // Le curseur est sur l'ancre : l'étiquette est sélectionnée automatiquement.
 }
 
 async function validateDraft(): Promise<void> {
@@ -521,12 +600,15 @@ async function validateDraft(): Promise<void> {
   const d = draft.value
   if (!label || !d) return
   labelsStore.updateLabel(label.id, {
+    folder: d.folder,
+    base: d.base,
     orientation: d.orientation,
     pre_m: d.pre_m,
     post_m: d.post_m,
     zoom_pct: d.zoom_pct,
   })
   d.isNew = false
+  justAddedId = null
   await labelsStore.saveNow()
 }
 
@@ -537,7 +619,7 @@ function cancelDraft(): void {
   if (d.isNew) {
     labelsStore.removeLabel(label.id)
     void labelsStore.saveNow()
-    selectedId.value = null
+    justAddedId = null
     draft.value = null
     return
   }
@@ -548,7 +630,7 @@ function removeEdited(): void {
   const label = editedLabel.value
   if (!label) return
   labelsStore.removeLabel(label.id)
-  selectedId.value = null
+  justAddedId = null
   draft.value = null
 }
 
@@ -566,15 +648,8 @@ watch(
   { immediate: true },
 )
 
-// Le curseur sur une ancre sélectionne l'étiquette correspondante.
-watch(
-  () => editionStore.currentLabel?.id ?? null,
-  id => {
-    if (id) selectedId.value = id
-  },
-)
-
-// Nouvelle étiquette ciblée : capture d'un brouillon ; cible absente : fin.
+// Nouvelle étiquette ciblée : capture d'un brouillon (marquée « nouvelle » si
+// elle vient d'être ajoutée) ; cible absente : fin de l'édition.
 watch(
   () => editedLabel.value?.id ?? null,
   () => {
@@ -584,7 +659,7 @@ watch(
       return
     }
     if (draft.value?.id === label.id) return
-    captureDraft(label)
+    captureDraft(label, label.id === justAddedId)
   },
   { immediate: true },
 )
@@ -595,7 +670,7 @@ watch(
   active => {
     if (!active) {
       draft.value = null
-      selectedId.value = null
+      justAddedId = null
       return
     }
     pendingOrientation.value = editionStore.labelDefaultOrientation
@@ -624,16 +699,27 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-.panel {
+.dock {
   position: absolute;
-  left: 12px;
   right: 12px;
   bottom: 12px;
-  max-height: 240px;
-  display: grid;
-  grid-template-columns: 300px 220px minmax(0, 1fr);
-  gap: 14px;
-  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-height: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.selector-panel {
+  position: static;
+  width: 240px;
+  max-height: 45vh;
+  min-height: 120px;
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
   background: rgba(0, 0, 0, 0.84);
   border: 1px solid rgba(33, 150, 243, 0.55);
   border-radius: 10px;
@@ -642,10 +728,26 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+.settings-panel {
+  position: static;
+  width: 320px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(0, 0, 0, 0.84);
+  border: 1px solid rgba(33, 150, 243, 0.55);
+  border-radius: 10px;
+  color: #ffffff;
+  pointer-events: auto;
+}
+
 /* --- Catalogue --- */
 .catalog {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-height: 0;
 }
 .catalog-header {
@@ -658,8 +760,12 @@ onUnmounted(() => {
   align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
   white-space: nowrap;
+  scrollbar-width: none;
+}
+.crumbs::-webkit-scrollbar {
+  display: none;
 }
 .crumb {
   background: none;
@@ -689,12 +795,25 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 4px;
   margin-top: 4px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
+}
+.entry-list::-webkit-scrollbar {
+  width: 8px;
+}
+.entry-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.4);
+  border-radius: 4px;
+}
+.entry-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 .entry {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 6px;
+  justify-content: center;
+  padding: 4px 6px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid transparent;
   border-radius: 6px;
@@ -711,35 +830,26 @@ onUnmounted(() => {
 }
 .entry-svg {
   flex: 0 0 auto;
-  width: 74px;
-  height: 34px;
+  width: 100%;
+  height: 72px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
 }
 .entry-svg :deep(svg) {
-  max-width: 100%;
-  max-height: 34px;
   display: block;
 }
-.entry-name {
-  font-size: 11px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-/* --- Aperçu + étiquettes posées --- */
+/* --- Aperçu --- */
 .middle {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  flex: 0 0 auto;
   gap: 6px;
 }
 .preview {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -749,8 +859,6 @@ onUnmounted(() => {
   padding: 4px;
 }
 .preview :deep(svg) {
-  max-width: 100%;
-  max-height: 100px;
   display: block;
 }
 .warn {
@@ -758,27 +866,12 @@ onUnmounted(() => {
   font-size: 11px;
   color: #ffb74d;
 }
-.placed {
-  flex: 0 0 auto;
-}
-.placed-title {
-  display: block;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.6);
-  margin-bottom: 2px;
-}
-.placed-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  max-height: 58px;
-  overflow-y: auto;
-}
 
 /* --- Réglages --- */
 .controls {
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
   gap: 8px;
   min-width: 0;
 }
@@ -792,6 +885,12 @@ onUnmounted(() => {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.7);
   white-space: nowrap;
+}
+.clickable {
+  cursor: pointer;
+}
+.clickable:hover {
+  text-decoration: underline;
 }
 .zoom-slider {
   flex: 1 1 120px;
@@ -864,8 +963,15 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: auto;
+}
+/* Annuler et Valider restent sur la même ligne. */
+.action-buttons {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
 }
 .actions :deep(.distance-hud) {
   position: static;

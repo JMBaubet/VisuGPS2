@@ -746,7 +746,7 @@ Distance avant l'ancre pendant laquelle une nouvelle étiquette reste affichée,
 en mètres (0 à 5000, pas de 100 m). Réglable étiquette par étiquette.
 """
 type = "int"
-default = 300
+default = 1000
 min = 0
 max = 5000
 step = 100
@@ -760,7 +760,7 @@ Distance après l'ancre pendant laquelle une nouvelle étiquette reste affichée
 en mètres (0 à 5000, pas de 100 m). Réglable étiquette par étiquette.
 """
 type = "int"
-default = 300
+default = 1000
 min = 0
 max = 5000
 step = 100
