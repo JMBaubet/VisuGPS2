@@ -80,12 +80,16 @@ export function buildAutoLabelSpecs(
   }
 
   if (kind === 'start') {
-    return [{ distance_from_start_m: 0, base: settings.base, ...common }]
+    // Le départ est au début de la trace : aucune pré-visualisation.
+    return [{ distance_from_start_m: 0, base: settings.base, ...common, pre_m: 0 }]
   }
 
   if (kind === 'end') {
     if (totalDistanceM <= 0) return []
-    return [{ distance_from_start_m: totalDistanceM, base: settings.base, ...common }]
+    // L'arrivée est à la fin de la trace : aucune post-visualisation.
+    return [
+      { distance_from_start_m: totalDistanceM, base: settings.base, ...common, post_m: 0 },
+    ]
   }
 
   const specs: AutoLabelSpec[] = []

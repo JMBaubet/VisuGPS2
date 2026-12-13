@@ -827,20 +827,9 @@ step = 10
 unit = "%"
 icon = "mdi-magnify"
 
-[Edition.Etiquettes.Depart.pre]
-description = "Pré-visualisation de l'étiquette de départ (m)"
-documentation = "Distance avant le départ pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
-type = "int"
-default = 1000
-min = 0
-max = 5000
-step = 100
-unit = "m"
-icon = "mdi-arrow-collapse-left"
-
 [Edition.Etiquettes.Depart.post]
 description = "Post-visualisation de l'étiquette de départ (m)"
-documentation = "Distance après le départ pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+documentation = "Distance après le départ pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m). La pré-visualisation est inutile : le départ est au début de la trace."
 type = "int"
 default = 1000
 min = 0
@@ -937,7 +926,7 @@ icon = "mdi-magnify"
 
 [Edition.Etiquettes.Arrivee.pre]
 description = "Pré-visualisation de l'étiquette d'arrivée (m)"
-documentation = "Distance avant l'arrivée pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
+documentation = "Distance avant l'arrivée pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m). La post-visualisation est inutile : l'arrivée est à la fin de la trace."
 type = "int"
 default = 1000
 min = 0
@@ -945,17 +934,6 @@ max = 5000
 step = 100
 unit = "m"
 icon = "mdi-arrow-collapse-left"
-
-[Edition.Etiquettes.Arrivee.post]
-description = "Post-visualisation de l'étiquette d'arrivée (m)"
-documentation = "Distance après l'arrivée pendant laquelle l'étiquette reste affichée (0 à 5000 m, pas de 100 m)."
-type = "int"
-default = 1000
-min = 0
-max = 5000
-step = 100
-unit = "m"
-icon = "mdi-arrow-collapse-right"
 
 [Edition.Alternative.raccordM]
 description = "Distance de raccord principale ↔ alternative (m)"

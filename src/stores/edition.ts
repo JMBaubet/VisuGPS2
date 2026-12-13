@@ -1050,7 +1050,14 @@ export const useEditionStore = defineStore('edition', () => {
     }
 
     // Étiquettes automatiques : trois sets `Edition.Etiquettes.<Set>.*`.
-    const readAutoSettings = (prefix: string): AutoLabelSettings => {
+    // Départ : pas de pré-visualisation (début de trace) ; Arrivée : pas de
+    // post-visualisation (fin de trace) — les paramètres correspondants
+    // n'existent pas.
+    const readAutoSettings = (
+      prefix: string,
+      fixedPre?: number,
+      fixedPost?: number,
+    ): AutoLabelSettings => {
       const raw = read(`${prefix}.etiquette`, '')
       let folder = ''
       let base = ''
@@ -1063,21 +1070,21 @@ export const useEditionStore = defineStore('edition', () => {
       }
       const orientation = read(`${prefix}.orientation`, 'center')
       const zoom = Number(read(`${prefix}.zoom`, LABEL_ZOOM_DEFAULT_PCT))
-      const pre = Number(read(`${prefix}.pre`, 1000))
-      const post = Number(read(`${prefix}.post`, 1000))
+      const pre = fixedPre ?? Number(read(`${prefix}.pre`, 1000))
+      const post = fixedPost ?? Number(read(`${prefix}.post`, 1000))
       return {
         folder,
         base,
         orientation:
           orientation === 'left' || orientation === 'right' ? orientation : 'center',
         zoomPct: clampZoomPct(zoom),
-        preM: clampPrePost(pre, 1000),
-        postM: clampPrePost(post, 1000),
+        preM: clampPrePost(pre, fixedPre ?? 1000),
+        postM: clampPrePost(post, fixedPost ?? 1000),
       }
     }
-    labelAutoStart.value = readAutoSettings('Edition.Etiquettes.Depart')
+    labelAutoStart.value = readAutoSettings('Edition.Etiquettes.Depart', 0)
     labelAutoDistance.value = readAutoSettings('Edition.Etiquettes.Distance')
-    labelAutoEnd.value = readAutoSettings('Edition.Etiquettes.Arrivee')
+    labelAutoEnd.value = readAutoSettings('Edition.Etiquettes.Arrivee', undefined, 0)
 
     // Viewport / affichages (télémétrie, caps) : appliqués à l'ouverture
     // (`includeViewport`) — la valeur initiale. En cours de session, les mises à
