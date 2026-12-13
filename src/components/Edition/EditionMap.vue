@@ -1028,7 +1028,8 @@ function syncLabelMarkers(): void {
     }
     entry.el.style.pointerEvents = editionStore.labelMode ? 'auto' : 'none'
     entry.el.style.cursor = editionStore.labelMode ? 'grab' : 'default'
-    entry.marker.setDraggable(editionStore.labelMode)
+    // Les étiquettes automatiques découlent du paramétrage : non déplaçables.
+    entry.marker.setDraggable(editionStore.labelMode && !label.auto)
   }
 }
 

@@ -96,6 +96,7 @@
             density="compact"
             variant="outlined"
             color="#2196F3"
+            :disabled="isAutoEditing"
           >
             <v-btn value="left" size="x-small">Gauche</v-btn>
             <v-btn value="center" size="x-small">Centre</v-btn>
@@ -120,11 +121,12 @@
             color="#2196F3"
             density="compact"
             hide-details
+            :disabled="isAutoEditing"
           />
         </div>
 
         <!-- Mini-timeline pré/post : deux curseurs autour de l'ancre. -->
-        <div class="prepost">
+        <div class="prepost" :class="{ 'prepost-disabled': isAutoEditing }">
           <span
             class="pp-value clickable"
             :title="`Clic pour remettre ${editionStore.labelDefaultPreM} m`"
@@ -159,6 +161,26 @@
             Post {{ postValue }} m
           </span>
         </div>
+
+        <!-- Étiquettes automatiques : Départ / Distance / Arrivée -->
+        <div class="auto-toggles">
+          <v-checkbox
+            v-for="auto in AUTO_KINDS"
+            :key="auto.kind"
+            :model-value="autoChecked(auto.kind)"
+            :disabled="!autoAvailable(auto.kind)"
+            :label="auto.label"
+            :title="autoTitle(auto.kind)"
+            color="#2196F3"
+            density="compact"
+            hide-details
+            class="auto-checkbox"
+            @update:model-value="toggleAuto(auto.kind, $event === true)"
+          />
+        </div>
+        <p v-if="isAutoEditing" class="auto-note">
+          Étiquette automatique — réglée dans Edition › Étiquettes.
+        </p>
 
         <div class="actions">
           <DistanceHud />
@@ -238,8 +260,14 @@
  *
  * **L'étiquette éditée est celle dont l'ancre est sous le curseur
  * d'avancement** : dès que le curseur s'en écarte, l'édition se ferme et le
- * bouton « Ajouter au curseur » redevient disponible pour poser une autre
+ * bouton « Ajouter une étiquette » redevient disponible pour poser une autre
  * étiquette.
+ *
+ * **Étiquettes automatiques** : trois cases à cocher (Départ, Distance,
+ * Arrivée) créent les étiquettes issues du paramétrage
+ * `Edition.Etiquettes.{Depart,Distance,Arrivee}` ; leur état reflète la
+ * présence des étiquettes. Toute modification des paramètres régénère les
+ * types présents. Ces étiquettes sont **en lecture seule** dans le widget.
  */
 import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import {
@@ -249,10 +277,12 @@ import {
   LABEL_ZOOM_STEP_PCT,
   clampPrePost,
   clampZoomPct,
+  type LabelAutoKind,
   type LabelCatalogEntry,
   type LabelOrientation,
   type TraceLabel,
 } from '../../algorithms/labels'
+import { buildAutoLabelSpecs, type AutoLabelSettings } from '../../algorithms/autoLabels'
 import { parseLabelGeometry } from '../../algorithms/labelGeometry'
 import { useEditionStore } from '../../stores/edition'
 import { useLabelsStore } from '../../stores/labels'
@@ -393,6 +423,103 @@ function captureDraft(label: TraceLabel, isNew = false): void {
   }
 }
 
+// --- Étiquettes automatiques (Départ / Distance / Arrivée) ---
+
+/** Les trois sets automatiques et leurs libellés. */
+const AUTO_KINDS: { kind: LabelAutoKind; label: string }[] = [
+  { kind: 'start', label: 'Départ' },
+  { kind: 'distance', label: 'Distance' },
+  { kind: 'end', label: 'Arrivée' },
+]
+
+/** Configuration courante de chaque set (relue par `applySettings`). */
+const autoConfigs = computed<Record<LabelAutoKind, AutoLabelSettings>>(() => ({
+  start: editionStore.labelAutoStart,
+  distance: editionStore.labelAutoDistance,
+  end: editionStore.labelAutoEnd,
+}))
+
+/** `true` quand l'étiquette éditée est générée par le paramétrage. */
+const isAutoEditing = computed(() => !!editedLabel.value?.auto)
+
+/** Spécifications à créer pour un set (vide si non configuré / trace trop courte). */
+function autoSpecs(kind: LabelAutoKind) {
+  return buildAutoLabelSpecs(kind, autoConfigs.value[kind], editionStore.totalDistanceM)
+}
+
+function autoAvailable(kind: LabelAutoKind): boolean {
+  return autoSpecs(kind).length > 0
+}
+
+function autoChecked(kind: LabelAutoKind): boolean {
+  return labelsStore.hasAuto(kind)
+}
+
+/** Infobulle explicative d'une case (configuration manquante, trace trop courte). */
+function autoTitle(kind: LabelAutoKind): string {
+  if (!autoConfigs.value[kind].base) {
+    return 'Choisir une étiquette dans Edition › Étiquettes'
+  }
+  if (autoSpecs(kind).length === 0) {
+    return kind === 'distance'
+      ? 'Trace trop courte pour un palier de 10 km'
+      : 'Trace non chargée'
+  }
+  return 'Cocher pour créer les étiquettes paramétrées'
+}
+
+/** Cocher crée le set, décocher le supprime. */
+function toggleAuto(kind: LabelAutoKind, checked: boolean): void {
+  if (checked) {
+    if (editionStore.isPlaying) editionStore.pause()
+    labelsStore.generateAutoLabels(
+      kind,
+      autoSpecs(kind),
+      editionStore.positionAtDistance,
+    )
+  } else {
+    labelsStore.removeAutoLabels(kind)
+  }
+}
+
+/** Régénère les sets déjà présents (après un changement de paramètres). */
+function regenerateExistingAutoLabels(): void {
+  for (const { kind } of AUTO_KINDS) {
+    if (!labelsStore.hasAuto(kind)) continue
+    labelsStore.generateAutoLabels(
+      kind,
+      autoSpecs(kind),
+      editionStore.positionAtDistance,
+    )
+  }
+}
+
+/** Signature des trois configurations : déclenche la régénération. */
+function autoConfigSignature(config: AutoLabelSettings): string {
+  return [
+    config.folder,
+    config.base,
+    config.orientation,
+    config.preM,
+    config.postM,
+    config.zoomPct,
+  ].join('|')
+}
+
+const autoConfigsSignature = computed(() =>
+  AUTO_KINDS.map(({ kind }) => autoConfigSignature(autoConfigs.value[kind])).join('§'),
+)
+
+watch(autoConfigsSignature, () => regenerateExistingAutoLabels())
+
+watch(
+  () => editionStore.labelMode,
+  active => {
+    // Entrée dans le mode : aligne les sets présents sur les paramètres courants.
+    if (active) regenerateExistingAutoLabels()
+  },
+)
+
 /** Valeurs des contrôles : brouillon si une étiquette est éditée, sinon attente. */
 const orientationValue = computed<LabelOrientation>({
   get: () => draft.value?.orientation ?? pendingOrientation.value,
@@ -431,16 +558,19 @@ const zoomValue = computed<number>({
 
 /** Remet le zoom à la valeur par défaut (paramètre `zoomDefautPct`). */
 function resetZoom(): void {
+  if (isAutoEditing.value) return
   zoomValue.value = editionStore.labelDefaultZoomPct
 }
 
 /** Remet la pré-visualisation à la valeur par défaut (paramètre). */
 function resetPre(): void {
+  if (isAutoEditing.value) return
   preValue.value = editionStore.labelDefaultPreM
 }
 
 /** Remet la post-visualisation à la valeur par défaut (paramètre). */
 function resetPost(): void {
+  if (isAutoEditing.value) return
   postValue.value = editionStore.labelDefaultPostM
 }
 
@@ -457,6 +587,7 @@ const bandLeft = computed(() => Math.min(prePct.value, postPct.value))
 const bandWidth = computed(() => Math.max(0, postPct.value - prePct.value))
 
 function startPpDrag(kind: 'pre' | 'post', event: PointerEvent): void {
+  if (isAutoEditing.value) return
   event.preventDefault()
   ppDrag = kind
   window.addEventListener('pointermove', onPpMove)
@@ -480,7 +611,7 @@ function endPpDrag(): void {
 }
 
 function onTrackDown(event: PointerEvent): void {
-  if (!ppTrack.value) return
+  if (isAutoEditing.value || !ppTrack.value) return
   const rect = ppTrack.value.getBoundingClientRect()
   if (rect.width <= 0) return
   const ratio = (event.clientX - rect.left) / rect.width
@@ -568,7 +699,7 @@ watch(
  */
 function applyEntryToDraft(entry: LabelCatalogEntry): void {
   selectedEntryKey.value = entryKey(entry)
-  if (!draft.value) return
+  if (!draft.value || isAutoEditing.value) return
   draft.value.folder = entry.folder
   draft.value.base = entry.base
 }
@@ -898,6 +1029,29 @@ onUnmounted(() => {
 }
 .zoom-label {
   min-width: 64px;
+}
+/* Cases des étiquettes automatiques. */
+.auto-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+.auto-checkbox {
+  flex: 0 0 auto;
+}
+.auto-checkbox :deep(.v-label) {
+  font-size: 12px;
+  opacity: 0.9;
+}
+.auto-note {
+  margin: 0;
+  font-size: 11px;
+  color: #90caf9;
+}
+.prepost-disabled {
+  opacity: 0.5;
+  pointer-events: none;
 }
 .prepost {
   display: flex;
