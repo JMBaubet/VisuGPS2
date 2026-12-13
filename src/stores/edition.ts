@@ -29,6 +29,7 @@ import {
   buildTracePolyline,
   buildTracePolylineFromPoints,
   samplePolylineAt,
+  nearestDistanceOnPolyline,
   MS_PER_METER,
 } from '../algorithms/keyframeGenerator'
 import {
@@ -44,9 +45,21 @@ import {
   PAUSE_EPSILON_M,
   type TracePause,
 } from '../algorithms/pauses'
+import {
+  clampPrePost,
+  clampZoomPct,
+  findLabelAt,
+  findNextLabel,
+  findPrevLabel,
+  labelsVisibleAt,
+  LABEL_ZOOM_DEFAULT_PCT,
+  type LabelOrientation,
+  type TraceLabel,
+} from '../algorithms/labels'
 import { bearing, bearingDelta, haversineMeters } from '../utils/geo'
 import { useKeyframesStore } from './keyframes'
 import { usePausesStore } from './pauses'
+import { useLabelsStore } from './labels'
 import { useSettingsStore } from './settings'
 import type { TraceVariant } from './traces'
 import { isValidHexAlpha } from '../utils/materialColors'
@@ -74,10 +87,17 @@ const SETTING_PLAYBACK_ACCELERATION = 'Edition.Playback.acceleration'
 const SETTING_TRACE_COLOR = 'Edition.Couleurs.trace'
 const SETTING_CURSOR_COLOR = 'Edition.Couleurs.curseur'
 const SETTING_TRACE_WIDTH = 'Edition.Couleurs.epaisseurTrace'
+const SETTING_LABEL_ORIENTATION = 'Edition.Etiquettes.orientationDefaut'
+const SETTING_LABEL_PRE = 'Edition.Etiquettes.preVisualisationDefautM'
+const SETTING_LABEL_POST = 'Edition.Etiquettes.postVisualisationDefautM'
+const SETTING_LABEL_ZOOM = 'Edition.Etiquettes.zoomDefautPct'
 
 export const useEditionStore = defineStore('edition', () => {
   /** Store des pauses caméra (persistance et jeu de la source courante). */
   const pausesStore = usePausesStore()
+
+  /** Store des étiquettes SVG (catalogue et jeu de la source courante). */
+  const labelsStore = useLabelsStore()
 
   /**
    * Identifiant de la trace en cours d'édition, ou null.
@@ -249,6 +269,16 @@ export const useEditionStore = defineStore('edition', () => {
   const showHeadingChangesPanel = ref(false)
 
   /**
+   * Valeurs par défaut des nouvelles étiquettes (paramètres
+   * `Edition.Etiquettes.*`) : orientation de la queue, fenêtres pré/post (m)
+   * et zoom de rendu (%).
+   */
+  const labelDefaultOrientation = ref<LabelOrientation>('center')
+  const labelDefaultPreM = ref(300)
+  const labelDefaultPostM = ref(300)
+  const labelDefaultZoomPct = ref(LABEL_ZOOM_DEFAULT_PCT)
+
+  /**
    * Mode **validation** : pendant la lecture, un clic sur la carte signale un
    * « problème » sur le segment courant (il reste déverrouillé) ; les segments
    * traversés sans clic sont **verrouillés** automatiquement. Bascule via le
@@ -262,6 +292,14 @@ export const useEditionStore = defineStore('edition', () => {
    * validation. Bascule via le bouton `mdi-panorama-outline`.
    */
   const pauseMode = ref(false)
+
+  /**
+   * Mode **étiquettes** : l'éditeur du bas cible les étiquettes SVG (pose,
+   * orientation, fenêtre pré/post, zoom) et la timeline masque les keyframes.
+   * Exclusif avec les modes validation et pauses. Bascule via le bouton
+   * `mdi-label`.
+   */
+  const labelMode = ref(false)
 
   /**
    * Distance (m) du keyframe sélectionné pour l'édition (Composant B), ou
@@ -332,6 +370,41 @@ export const useEditionStore = defineStore('edition', () => {
 
   /** `true` si une pause précédant le curseur existe. */
   const canGoPrevPause = computed(() => prevPause.value !== null)
+
+  /**
+   * Étiquettes de la trace courante. Tant que le jeu chargé appartient à une
+   * autre trace (chargement en cours), la liste est vide.
+   */
+  const activeLabels = computed<TraceLabel[]>(() => {
+    const set = labelsStore.labelSet
+    return set && set.trace_id === selectedTraceId.value ? set.labels : []
+  })
+
+  /** Étiquettes dont la fenêtre pré/post contient la distance courante. */
+  const visibleLabels = computed<TraceLabel[]>(() =>
+    labelsVisibleAt(activeLabels.value, currentDistanceM.value),
+  )
+
+  /** Étiquette dont l'ancre est sous le curseur (tolérance 1 m), ou null. */
+  const currentLabel = computed<TraceLabel | null>(() =>
+    findLabelAt(activeLabels.value, currentDistanceM.value),
+  )
+
+  /** Étiquette suivante (ancre strictement après le curseur), ou null. */
+  const nextLabel = computed<TraceLabel | null>(() =>
+    findNextLabel(activeLabels.value, currentDistanceM.value),
+  )
+
+  /** Étiquette précédente (ancre strictement avant le curseur), ou null. */
+  const prevLabel = computed<TraceLabel | null>(() =>
+    findPrevLabel(activeLabels.value, currentDistanceM.value),
+  )
+
+  /** `true` si une étiquette suivant le curseur existe. */
+  const canGoNextLabel = computed(() => nextLabel.value !== null)
+
+  /** `true` si une étiquette précédant le curseur existe. */
+  const canGoPrevLabel = computed(() => prevLabel.value !== null)
 
   /** Caméra interpolée de la trace, sans override de pause (base des blends). */
   function baseCamAtCurrentTime(): CamState | null {
@@ -419,6 +492,34 @@ export const useEditionStore = defineStore('edition', () => {
       const p = samplePolylineAt(poly, distanceM)
       return p?.altitude ?? null
     }
+  })
+
+  /**
+   * Position (lng/lat) sur la trace à une distance cumulée donnée, ou null.
+   *
+   * Closure computed sur la polyligne courante : sert à placer les marqueurs
+   * d'étiquettes sur la carte, y compris hors du curseur courant.
+   */
+  const positionAtDistance = computed<
+    (m: number) => { lng: number; lat: number } | null
+  >(() => {
+    const poly = tracePolyline.value
+    return (distanceM: number) => {
+      if (poly.length === 0) return null
+      const p = samplePolylineAt(poly, distanceM)
+      return p ? { lng: p.lng, lat: p.lat } : null
+    }
+  })
+
+  /**
+   * Distance cumulée du point de la trace le plus proche d'une coordonnée
+   * (reprojection du glisser-déposer d'une étiquette), ou null.
+   */
+  const distanceAtLngLat = computed<
+    (lng: number, lat: number) => number | null
+  >(() => {
+    const poly = tracePolyline.value
+    return (lng: number, lat: number) => nearestDistanceOnPolyline(poly, lng, lat)
   })
 
   /**
@@ -547,6 +648,7 @@ export const useEditionStore = defineStore('edition', () => {
     selectedVariant.value = variant
     validationMode.value = false
     pauseMode.value = false
+    labelMode.value = false
     resetPausePlayback()
     remoteTargeting.value = false
     validationClicks.clear()
@@ -919,6 +1021,24 @@ export const useEditionStore = defineStore('edition', () => {
     const accel = Number(read(SETTING_PLAYBACK_ACCELERATION, 2))
     if (!Number.isNaN(accel)) acceleration.value = Math.min(8, Math.max(1.5, accel))
 
+    // Valeurs par défaut des étiquettes (mode étiquettes).
+    const orientation = read(SETTING_LABEL_ORIENTATION, 'center')
+    if (
+      orientation === 'center' ||
+      orientation === 'left' ||
+      orientation === 'right'
+    ) {
+      labelDefaultOrientation.value = orientation
+    }
+    const pre = Number(read(SETTING_LABEL_PRE, 300))
+    if (!Number.isNaN(pre)) labelDefaultPreM.value = clampPrePost(pre, 300)
+    const post = Number(read(SETTING_LABEL_POST, 300))
+    if (!Number.isNaN(post)) labelDefaultPostM.value = clampPrePost(post, 300)
+    const labelZoom = Number(read(SETTING_LABEL_ZOOM, LABEL_ZOOM_DEFAULT_PCT))
+    if (!Number.isNaN(labelZoom)) {
+      labelDefaultZoomPct.value = clampZoomPct(labelZoom)
+    }
+
     // Viewport / affichages (télémétrie, caps) : appliqués à l'ouverture
     // (`includeViewport`) — la valeur initiale. En cours de session, les mises à
     // jour live sont pilotées par des watchers dédiés sur les valeurs persistées
@@ -988,21 +1108,42 @@ export const useEditionStore = defineStore('edition', () => {
   /** Bascule le mode validation (réinitialise l'état transitoire). */
   function toggleValidationMode() {
     validationMode.value = !validationMode.value
-    if (validationMode.value) pauseMode.value = false
+    if (validationMode.value) {
+      pauseMode.value = false
+      labelMode.value = false
+    }
     validationClicks.clear()
     previousSegmentFromDistance = currentSegmentFromDistance.value
     suppressAutoLock = false
   }
 
   /**
-   * Bascule le mode pauses (exclusif avec le mode validation). En entrant
-   * dans le mode, l'état transitoire du parcours de validation est remis à
-   * zéro : aucun segment ne doit être verrouillé par un reste de session.
+   * Bascule le mode pauses (exclusif avec les modes validation et étiquettes).
+   * En entrant dans le mode, l'état transitoire du parcours de validation est
+   * remis à zéro : aucun segment ne doit être verrouillé par un reste de
+   * session.
    */
   function togglePauseMode() {
     pauseMode.value = !pauseMode.value
     if (!pauseMode.value) return
     validationMode.value = false
+    labelMode.value = false
+    validationClicks.clear()
+    previousSegmentFromDistance = null
+    suppressAutoLock = false
+  }
+
+  /**
+   * Bascule le mode étiquettes (exclusif avec les modes validation et pauses).
+   * En entrant dans le mode, l'état transitoire du parcours de validation est
+   * remis à zéro et toute pause de lecture est annulée.
+   */
+  function toggleLabelMode() {
+    labelMode.value = !labelMode.value
+    if (!labelMode.value) return
+    validationMode.value = false
+    pauseMode.value = false
+    resetPausePlayback()
     validationClicks.clear()
     previousSegmentFromDistance = null
     suppressAutoLock = false
@@ -1240,6 +1381,28 @@ export const useEditionStore = defineStore('edition', () => {
     seekToDistance(target.distance_from_start_m)
   }
 
+  /**
+   * Va à l'étiquette suivante et place son ancre sous le curseur.
+   * **Met en pause** si la lecture est active.
+   */
+  function goToNextLabel() {
+    const target = nextLabel.value
+    if (!target) return
+    if (isPlaying.value) pause()
+    seekToDistance(target.distance_from_start_m)
+  }
+
+  /**
+   * Va à l'étiquette précédente et place son ancre sous le curseur.
+   * **Met en pause** si la lecture est active.
+   */
+  function goToPrevLabel() {
+    const target = prevLabel.value
+    if (!target) return
+    if (isPlaying.value) pause()
+    seekToDistance(target.distance_from_start_m)
+  }
+
   // --- Lecture : phases de pause caméra ---
 
   /** Remet la lecture dans l'état sans pause (fin, seek, nouveau jeu). */
@@ -1390,6 +1553,13 @@ export const useEditionStore = defineStore('edition', () => {
     currentPause,
     canGoNextPause,
     canGoPrevPause,
+    activeLabels,
+    visibleLabels,
+    currentLabel,
+    canGoNextLabel,
+    canGoPrevLabel,
+    positionAtDistance,
+    distanceAtLngLat,
     // État : analyse des changements de cap
     headingChanges,
     brutalHeadingChanges,
@@ -1398,6 +1568,7 @@ export const useEditionStore = defineStore('edition', () => {
     // État : verrous de segments (mode validation)
     validationMode,
     pauseMode,
+    labelMode,
     lockedSegmentFromDistances,
     currentSegmentFromDistance,
     // État : édition keyframes
@@ -1408,6 +1579,10 @@ export const useEditionStore = defineStore('edition', () => {
     // État : paramètres d'édition (panneau Paramètres)
     defaultZoom,
     defaultPitch,
+    labelDefaultOrientation,
+    labelDefaultPreM,
+    labelDefaultPostM,
+    labelDefaultZoomPct,
     traceColor,
     cursorColor,
     traceWidth,
@@ -1429,6 +1604,7 @@ export const useEditionStore = defineStore('edition', () => {
     // Actions : mode validation & verrous
     toggleValidationMode,
     togglePauseMode,
+    toggleLabelMode,
     markValidationClick,
     toggleSegmentLock,
     validateCurrentSegment,
@@ -1463,5 +1639,8 @@ export const useEditionStore = defineStore('edition', () => {
     // Navigation entre pauses caméra
     goToNextPause,
     goToPrevPause,
+    // Navigation entre étiquettes
+    goToNextLabel,
+    goToPrevLabel,
   }
 })

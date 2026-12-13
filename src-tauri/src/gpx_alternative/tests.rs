@@ -359,7 +359,7 @@ fn publish_writes_the_gpx_geojson_and_meta() {
 }
 
 #[test]
-fn publish_removes_stale_analyses_keyframes_and_pauses() {
+fn publish_removes_stale_analyses_keyframes_pauses_and_labels() {
     let mode = test_mode_dir("publish_stale");
     seed(&mode, "clean");
     save_modified(&mode);
@@ -373,6 +373,7 @@ fn publish_removes_stale_analyses_keyframes_and_pauses() {
         "keyframes_169.json",
         "keyframes_43.json",
         "pauses.json",
+        "labels.json",
     ];
     for name in stale {
         std::fs::write(alt_dir.join(name), "{}").expect("fichier factice");

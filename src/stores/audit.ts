@@ -23,6 +23,7 @@ import { useCommunesStore } from './communes'
 import { useTunnelsStore } from './tunnels'
 import { useKeyframesStore } from './keyframes'
 import { usePausesStore } from './pauses'
+import { useLabelsStore } from './labels'
 import { useTracesStore } from './traces'
 import { useUiStore } from './ui'
 import { EDITION_ASPECTS } from '../utils/editionProgress'
@@ -1524,12 +1525,18 @@ export const useAuditStore = defineStore('audit', () => {
         console.warn(`[audit] Keyframes non supprimés (${aspect}) :`, error)
       }
     }
-    // Les pauses caméra sont indexées par distance : la géométrie a changé,
-    // elles ne décrivent plus la trace. Même invalidation que les keyframes.
+    // Les pauses caméra et les étiquettes sont indexées par distance : la
+    // géométrie a changé, elles ne décrivent plus la trace. Même invalidation
+    // que les keyframes.
     try {
       await usePausesStore().clearPauses(traceId)
     } catch (error) {
       console.warn('[audit] Pauses non supprimées :', error)
+    }
+    try {
+      await useLabelsStore().clearLabels(traceId)
+    } catch (error) {
+      console.warn('[audit] Étiquettes non supprimées :', error)
     }
     await persistOrWarn(true)
     dirty.value = false

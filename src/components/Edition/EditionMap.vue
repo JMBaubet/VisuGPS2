@@ -50,6 +50,7 @@ import { useTracesStore } from '../../stores/traces'
 import { useEditionStore } from '../../stores/edition'
 import { useKeyframesStore } from '../../stores/keyframes'
 import { usePausesStore } from '../../stores/pauses'
+import { useLabelsStore } from '../../stores/labels'
 import {
   generateKeyframes,
   KEYFRAME_STEP_M,
@@ -66,6 +67,7 @@ const tracesStore = useTracesStore()
 const editionStore = useEditionStore()
 const keyframesStore = useKeyframesStore()
 const pausesStore = usePausesStore()
+const labelsStore = useLabelsStore()
 
 // Instance Mapbox partagée avec les widgets d'édition (CameraEditor).
 const { map: mapRef } = useEditionMap()
@@ -538,6 +540,8 @@ async function loadSelectedTrace() {
   // avant de charger l'autre source, puis repartir d'un état vide.
   await pausesStore.flushPendingSave()
   pausesStore.clearPauseSet()
+  await labelsStore.flushPendingSave()
+  labelsStore.clearLabelSet()
 
   // Réinitialiser l'état terrain : la grille fine est propre à chaque trace.
   terrainGrid.clear()
@@ -586,6 +590,18 @@ async function loadSelectedTrace() {
     pauseSet ?? { trace_id: traceId, pauses: [] },
     editionStore.selectedVariant,
   )
+
+  // Étiquettes de la source (indépendantes du ratio) : fichier absent → jeu
+  // vide, l'édition peut commencer. Le catalogue des SVG est chargé une fois.
+  const labelSet = await labelsStore.loadLabels(
+    traceId,
+    editionStore.selectedVariant,
+  )
+  labelsStore.setLabelSet(
+    labelSet ?? { trace_id: traceId, labels: [] },
+    editionStore.selectedVariant,
+  )
+  void labelsStore.loadCatalog()
 
   // Charger les keyframes persistés du ratio actif ; sinon générer + sauvegarder.
   // L'autre ratio est garanti en arrière-plan (les deux fichiers existent).
@@ -1077,10 +1093,12 @@ onUnmounted(() => {
   stopAnimation()
   cancelSeekAnimation()
   editionReady = false
-  // Écrire les pauses en attente puis libérer le jeu local : la vue peut
-  // être quittée dans les 300 ms suivant une modification.
+  // Écrire les pauses et étiquettes en attente puis libérer les jeux locaux :
+  // la vue peut être quittée dans les 300 ms suivant une modification.
   void pausesStore.flushPendingSave()
   pausesStore.clearPauseSet()
+  void labelsStore.flushPendingSave()
+  labelsStore.clearLabelSet()
   // Annuler une éventuelle attente de révélation et masquer la vue à nouveau.
   if (revealFallbackTimer) {
     clearTimeout(revealFallbackTimer)

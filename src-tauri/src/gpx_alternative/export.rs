@@ -48,6 +48,7 @@ const STALE_FILES: &[&str] = &[
     "keyframes_169.json",
     "keyframes_43.json",
     "pauses.json",
+    "labels.json",
 ];
 
 /// Publie le GPX alternatif depuis l'état persisté.

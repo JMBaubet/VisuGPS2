@@ -431,6 +431,57 @@ export function samplePolylineAt(
   return pointAtDistance(poly, d)
 }
 
+/**
+ * Distance cumulée du point de la polyligne le plus proche d'une coordonnée.
+ *
+ * Projection orthogonale segment par segment dans une approximation plane
+ * locale (équirectangulaire) : suffisant à l'échelle d'une trace pour
+ * reprojeter le glisser-déposer d'une étiquette sur le parcours.
+ *
+ * @returns La distance cumulée (m), ou `null` si la polyligne est vide.
+ */
+export function nearestDistanceOnPolyline(
+  poly: PolyVertex[],
+  lng: number,
+  lat: number,
+): number | null {
+  if (poly.length === 0) return null
+  if (poly.length === 1) return poly[0].d
+
+  const cosLat = Math.cos((lat * Math.PI) / 180)
+  const px = lng * cosLat
+  const py = lat
+
+  let bestDistance = poly[0].d
+  let bestSquared = Number.POSITIVE_INFINITY
+
+  for (let i = 1; i < poly.length; i++) {
+    const a = poly[i - 1]
+    const b = poly[i]
+    const ax = a.lng * cosLat
+    const ay = a.lat
+    const bx = b.lng * cosLat
+    const by = b.lat
+
+    const dx = bx - ax
+    const dy = by - ay
+    const lengthSquared = dx * dx + dy * dy
+    let t = lengthSquared > 0 ? ((px - ax) * dx + (py - ay) * dy) / lengthSquared : 0
+    t = Math.min(1, Math.max(0, t))
+
+    const qx = ax + t * dx
+    const qy = ay + t * dy
+    const squared = (px - qx) * (px - qx) + (py - qy) * (py - qy)
+
+    if (squared < bestSquared) {
+      bestSquared = squared
+      bestDistance = a.d + t * (b.d - a.d)
+    }
+  }
+
+  return bestDistance
+}
+
 // --- Internes : primitives ---
 
 /** Extrait les coordonnées `[lon, lat]` d'une Feature LineString. */

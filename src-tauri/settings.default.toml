@@ -51,7 +51,7 @@ groups = ["Accueil", "Carte.Favoris", "Carte.Traces", "Carte.Clusters", "Commune
 [_meta.views.editionCamera]
 label = "Édition"
 icon = "mdi-camera"
-groups = ["Edition.Generation", "Edition.Camera", "Edition.Playback", "Edition.Couleurs", "Edition.Alternative"]
+groups = ["Edition.Generation", "Edition.Camera", "Edition.Playback", "Edition.Couleurs", "Edition.Etiquettes", "Edition.Alternative"]
 
 [_meta.views.audit]
 label = "Audit GPX"
@@ -170,6 +170,10 @@ icon = "mdi-play-speed"
 [_meta.groups."Edition.Couleurs"]
 label = "Édition — Couleurs"
 icon = "mdi-palette"
+
+[_meta.groups."Edition.Etiquettes"]
+label = "Édition — Étiquettes"
+icon = "mdi-label"
 
 [_meta.groups."Edition.Alternative"]
 label = "Édition — Alternative"
@@ -722,6 +726,62 @@ max = 20
 step = 1
 unit = "px"
 icon = "mdi-format-line-weight"
+
+[Edition.Etiquettes.orientationDefaut]
+description = "Orientation par défaut des étiquettes"
+documentation = """
+Variante de la queue appliquée aux nouvelles étiquettes SVG : `center` (queue
+centrée), `left` (bulle décalée à droite) ou `right` (bulle décalée à gauche).
+Modifiable étiquette par étiquette dans le mode Étiquettes.
+"""
+type = "list"
+default = "center"
+choices = ["center", "left", "right"]
+icon = "mdi-label"
+
+[Edition.Etiquettes.preVisualisationDefautM]
+description = "Pré-visualisation par défaut (m)"
+documentation = """
+Distance avant l'ancre pendant laquelle une nouvelle étiquette reste affichée,
+en mètres (0 à 5000, pas de 100 m). Réglable étiquette par étiquette.
+"""
+type = "int"
+default = 300
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-left"
+
+[Edition.Etiquettes.postVisualisationDefautM]
+description = "Post-visualisation par défaut (m)"
+documentation = """
+Distance après l'ancre pendant laquelle une nouvelle étiquette reste affichée,
+en mètres (0 à 5000, pas de 100 m). Réglable étiquette par étiquette.
+"""
+type = "int"
+default = 300
+min = 0
+max = 5000
+step = 100
+unit = "m"
+icon = "mdi-arrow-collapse-right"
+
+[Edition.Etiquettes.zoomDefautPct]
+description = "Zoom par défaut des étiquettes (%)"
+documentation = """
+Facteur d'échelle appliqué aux nouvelles étiquettes SVG, en pourcentage (50 à
+250 %, pas de 10 %). Le redimensionnement est vectoriel : le `viewBox` reste
+inchangé et l'ancrage de la pointe est recalculé. Réglable étiquette par
+étiquette.
+"""
+type = "int"
+default = 100
+min = 50
+max = 250
+step = 10
+unit = "%"
+icon = "mdi-magnify"
 
 [Edition.Alternative.raccordM]
 description = "Distance de raccord principale ↔ alternative (m)"
