@@ -137,3 +137,30 @@ export function labelRenderedSize(
   const scale = labelScale(zoomPct)
   return { width: geometry.width * scale, height: geometry.height * scale }
 }
+
+/**
+ * Couleur principale de l'étiquette, lue sur le **dégradé de la bulle**
+ * (stop à 45 % du PRD, sinon le stop du milieu). Sert à colorer le rectangle
+ * de la timeline à la couleur de l'étiquette.
+ *
+ * @returns La couleur (`#RRGGBB`), ou `null` si le SVG n'expose pas de dégradé.
+ */
+export function extractLabelColor(svg: string): string | null {
+  if (typeof DOMParser === 'undefined') return null
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  const gradient = doc.querySelector('linearGradient')
+  if (!gradient) return null
+  const stops = Array.from(gradient.querySelectorAll('stop'))
+  if (stops.length === 0) return null
+
+  let chosen = stops[Math.min(1, stops.length - 1)]
+  for (const stop of stops) {
+    const offset = (stop.getAttribute('offset') ?? '').trim()
+    if (offset.startsWith('45')) {
+      chosen = stop
+      break
+    }
+  }
+  const color = chosen.getAttribute('stop-color')?.trim()
+  return color ? color : null
+}

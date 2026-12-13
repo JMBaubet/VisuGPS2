@@ -206,14 +206,14 @@
             <template v-for="l in labelRects" :key="'label-' + l.id">
               <rect
                 :x="l.x"
-                :y="rdvZoneY"
+                :y="l.y"
                 :width="l.width"
-                :height="rdvZoneHeight"
-                :fill="LABEL_COLOR"
-                :fill-opacity="l.current ? 0.45 : 0.22"
-                :stroke="l.current ? '#FFFFFF' : LABEL_COLOR"
+                :height="l.height"
+                :fill="l.color"
+                :fill-opacity="l.current ? 0.95 : 0.78"
+                :stroke="l.current ? '#FFFFFF' : 'rgba(0, 0, 0, 0.55)'"
                 :stroke-width="l.current ? 1.5 : 1"
-                rx="2"
+                rx="1.5"
                 class="label-rect"
                 @mousedown.stop="onLabelDragStart($event, l.id, l.distance)"
                 @click.stop
@@ -221,13 +221,13 @@
               >
                 <title>{{ l.label }}</title>
               </rect>
-              <!-- Tick d'ancre de l'étiquette (au centre de la fenêtre). -->
+              <!-- Tick d'ancre de l'étiquette, au centre de sa piste. -->
               <rect
                 :x="l.anchorX - LABEL_ANCHOR_WIDTH / 2"
-                :y="rdvZoneY"
+                :y="l.y"
                 :width="LABEL_ANCHOR_WIDTH"
-                :height="rdvZoneHeight"
-                :fill="LABEL_COLOR"
+                :height="l.height"
+                fill="#FFFFFF"
                 pointer-events="none"
               />
             </template>
@@ -350,6 +350,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useEditionStore } from '../../stores/edition'
 import { useLabelsStore } from '../../stores/labels'
+import { extractLabelColor } from '../../algorithms/labelGeometry'
 import { hexToRgbaString } from '../../utils/materialColors'
 import {
   headingChangeThickness,
@@ -598,6 +599,12 @@ const LABEL_COLOR = '#2196F3'
 const LABEL_MIN_WIDTH = 6
 /** Largeur (px) du tick d'ancre d'une étiquette. */
 const LABEL_ANCHOR_WIDTH = 3
+/** Hauteur (px) d'une piste verticale de rectangle d'étiquette. */
+const LABEL_LANE_HEIGHT = 8
+/** Espacement (px) entre deux pistes de rectangles d'étiquette. */
+const LABEL_LANE_GAP = 1
+/** Nombre maximal de pistes tenant dans la zone RdV. */
+const LABEL_MAX_LANES = 3
 
 /**
  * Ticks des Points de RdV (keyframes) avec X pré-calculé et les valeurs caméra
@@ -635,22 +642,50 @@ const currentLabelId = computed(() => editionStore.currentLabel?.id ?? null)
 /**
  * Rectangles des étiquettes : fenêtre `[ancre − pré, ancre + post]` bornée à
  * la trace, centrée sur l'ancre (largeur minimale pour une fenêtre nulle).
+ *
+ * Les rectangles n'occupent qu'une **piste** de la zone RdV : plusieurs
+ * fenêtres qui se chevauchent sont réparties verticalement (glouton par début
+ * croissant), et le fond prend la **couleur de l'étiquette** (dégradé du SVG).
  */
 const labelRects = computed(() => {
   const total = totalDistanceM.value
   const maxX = timelineWidthPx.value
-  return editionStore.activeLabels.map(label => {
-    const fromM = Math.max(0, label.distance_from_start_m - label.pre_m)
-    const toM = Math.min(total, label.distance_from_start_m + label.post_m)
-    const spanX = Math.max(0, (toM - fromM) * PX_PER_METER)
+
+  const items = editionStore.activeLabels
+    .map(label => {
+      const fromM = Math.max(0, label.distance_from_start_m - label.pre_m)
+      const toM = Math.min(total, label.distance_from_start_m + label.post_m)
+      return { label, fromM, toM }
+    })
+    .sort((a, b) => a.fromM - b.fromM)
+
+  // Répartition verticale : chaque rectangle prend la première piste dont la
+  // dernière fenêtre est terminée avant son début.
+  const laneEnds: number[] = []
+  return items.map(item => {
+    let lane = laneEnds.findIndex(end => end <= item.fromM)
+    if (lane === -1) {
+      lane = laneEnds.length
+      laneEnds.push(0)
+    }
+    laneEnds[lane] = item.toM
+
+    const label = item.label
+    const spanX = Math.max(0, (item.toM - item.fromM) * PX_PER_METER)
     const width = Math.max(LABEL_MIN_WIDTH, spanX)
-    const rawX = fromM * PX_PER_METER + (spanX - width) / 2
+    const rawX = item.fromM * PX_PER_METER + (spanX - width) / 2
+    const svg = labelsStore.cachedSvg(label.folder, label.base, label.orientation)
+    const laneIndex = lane % LABEL_MAX_LANES
+
     return {
       id: label.id,
       distance: label.distance_from_start_m,
       anchorX: label.distance_from_start_m * PX_PER_METER,
       x: Math.max(0, Math.min(maxX - width, rawX)),
       width,
+      y: rdvZoneY + laneIndex * (LABEL_LANE_HEIGHT + LABEL_LANE_GAP),
+      height: LABEL_LANE_HEIGHT,
+      color: (svg && extractLabelColor(svg)) || LABEL_COLOR,
       current: label.id === currentLabelId.value,
       label:
         `${label.base} · ${label.orientation} · ` +
@@ -1008,6 +1043,28 @@ watch(
   () => {
     if (!editionStore.isPlaying) applyAutoScroll()
   },
+)
+
+// Charge les SVG des étiquettes pour colorer leurs rectangles (couleur du
+// dégradé de la bulle), quand le mode étiquettes est actif.
+const labelSvgSignature = computed(() =>
+  editionStore.activeLabels
+    .map(label => `${label.folder}|${label.base}|${label.orientation}`)
+    .join(';'),
+)
+watch(
+  [labelSvgSignature, () => editionStore.labelMode],
+  () => {
+    if (!editionStore.labelMode) return
+    for (const label of editionStore.activeLabels) {
+      void labelsStore.loadEtiquetteSvg(
+        label.folder,
+        label.base,
+        label.orientation,
+      )
+    }
+  },
+  { immediate: true },
 )
 
 // --- Cycle de vie ---
