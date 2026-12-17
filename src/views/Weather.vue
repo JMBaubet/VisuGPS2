@@ -96,11 +96,21 @@
       <WeatherGroupsDialog
         v-model="groupsDialogOpen"
         :groups="weatherStore.groups"
+        :captains="weatherStore.captains"
         :saving="weatherStore.saving"
         :error="weatherStore.error"
         :alternative-available="alternativeAvailable"
         :active-source="weatherStore.activeSource"
+        @manage-captains="openCaptainsDialog"
         @save="onSaveGroups"
+      />
+
+      <WeatherCaptainsDialog
+        v-model="captainsDialogOpen"
+        :captains="weatherStore.captains"
+        :saving="weatherStore.captainsSaving"
+        :error="weatherStore.captainsError"
+        @save="onSaveCaptains"
       />
     </v-layout>
   </v-app>
@@ -121,6 +131,7 @@ import WeatherChartsDialog from '../components/Weather/WeatherChartsDialog.vue'
 import WeatherMap from '../components/Weather/WeatherMap.vue'
 import WeatherDayDialog from '../components/Weather/WeatherDayDialog.vue'
 import WeatherGroupsDialog from '../components/Weather/WeatherGroupsDialog.vue'
+import WeatherCaptainsDialog from '../components/Weather/WeatherCaptainsDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import {
   formatWeatherDateLong,
@@ -160,6 +171,7 @@ const now = useWeatherClock()
 
 const dayDialogOpen = ref(false)
 const groupsDialogOpen = ref(false)
+const captainsDialogOpen = ref(false)
 const chartsOpen = ref(false)
 const fatalError = ref<string | null>(null)
 
@@ -260,6 +272,16 @@ function openGroupsDialog(): void {
   if (!ready.value) return
   weatherStore.clearError()
   groupsDialogOpen.value = true
+}
+
+function openCaptainsDialog(): void {
+  weatherStore.clearCaptainsError()
+  captainsDialogOpen.value = true
+}
+
+async function onSaveCaptains(captains: string[]): Promise<void> {
+  const saved = await weatherStore.saveCaptains(captains)
+  if (saved) captainsDialogOpen.value = false
 }
 
 function openCharts(): void {

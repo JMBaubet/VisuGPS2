@@ -29,6 +29,22 @@
           linéaire sur tout le parcours.
         </p>
 
+        <div class="d-flex align-center ga-2 mb-3">
+          <span class="text-caption text-medium-emphasis">
+            Les prénoms de capitaine proviennent de la liste JSON autorisée.
+          </span>
+          <v-spacer />
+          <v-btn
+            size="small"
+            variant="tonal"
+            prepend-icon="mdi-account-cog-outline"
+            :disabled="saving"
+            @click="emit('manage-captains')"
+          >
+            Gérer les capitaines
+          </v-btn>
+        </div>
+
         <v-alert
           v-if="error"
           type="error"
@@ -74,14 +90,16 @@
 
             <v-row dense>
               <v-col cols="12" sm="6" md="3">
-                <v-text-field
+                <v-select
                   v-model="group.captain"
                   label="Prénom du capitaine"
+                  :items="captains"
                   density="compact"
                   variant="outlined"
                   hide-details="auto"
                   :error-messages="captainError(group) ? [captainError(group)!] : []"
                   :disabled="saving"
+                  no-data-text="Aucun prénom autorisé"
                 />
               </v-col>
               <v-col cols="6" sm="4" md="2">
@@ -171,11 +189,13 @@ const props = defineProps<{
   error: string | null
   alternativeAvailable: boolean
   activeSource: TraceVariant
+  captains: string[]
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   save: [groups: WeatherGroup[]]
+  'manage-captains': []
 }>()
 
 const draft = ref<WeatherGroup[]>([])
@@ -220,7 +240,9 @@ watch(
 )
 
 function captainError(group: WeatherGroup): string | null {
-  return group.captain.trim() ? null : 'Prénom requis'
+  const captain = group.captain.trim()
+  if (!captain) return 'Prénom requis'
+  return props.captains.includes(captain) ? null : 'Choisissez un prénom de la liste'
 }
 
 function departureError(group: WeatherGroup): string | null {
