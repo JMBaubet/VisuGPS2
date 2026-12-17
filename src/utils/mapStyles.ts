@@ -1,5 +1,5 @@
-// Catalogue des styles de carte partagé par les vues Audit, Multiride et
-// Altimétrie.
+// Catalogue des styles de carte partagé par les vues Audit, Multiride,
+// Altimétrie et Météo.
 //
 // La valeur persistée par les réglages `Carte.Style.<vue>.style` est
 // l'**identifiant court** (`outdoors`, `satellite`…) et non l'URL Mapbox : il

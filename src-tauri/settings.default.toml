@@ -102,6 +102,7 @@ groups = [
   "Weather.Visualisation.CouleursTemperature",
   "Weather.Visualisation.CouleursVent",
   "Weather.Visualisation.CouleursProfil",
+  "Carte.Style.weather",
 ]
 
 # --- Métadonnées d'affichage des catégories (libellé / icône) ---
@@ -184,6 +185,10 @@ icon = "mdi-format-list-numbered"
 
 [_meta.groups."Carte.Style"]
 label = "Carte — Style et relief"
+icon = "mdi-palette-outline"
+
+[_meta.groups."Carte.Style.weather"]
+label = "Météo — Style et relief"
 icon = "mdi-palette-outline"
 
 [_meta.groups."Edition.Generation"]
@@ -563,6 +568,29 @@ bornes et tunnels. Le widget de la carte porte la même bascule.
 """
 type = "bool"
 default = true
+icon = "mdi-rotate-3d-variant"
+
+[Carte.Style.weather.style]
+description = "Style de la carte — vue Météo"
+documentation = """
+Style Mapbox par défaut de la carte météo du parcours. Le widget de la carte en
+change à tout moment et enregistre aussitôt le choix.
+Identifiants : `outdoors` (extérieur), `streets` (rues), `satellite`,
+`standard`, `light` (clair), `dark` (sombre).
+"""
+type = "list"
+default = "outdoors"
+choices = ["outdoors", "streets", "satellite", "standard", "light", "dark"]
+icon = "mdi-palette"
+
+[Carte.Style.weather.mode3D]
+description = "Relief 3D — vue Météo"
+documentation = """
+Active le relief Mapbox (tuiles `terrain-rgb`, inclinaison de 60°) sur la carte
+météo. Le widget de la carte porte la même bascule.
+"""
+type = "bool"
+default = false
 icon = "mdi-rotate-3d-variant"
 
 # --- Vue carte mémorisée (centrage / zoom) ---

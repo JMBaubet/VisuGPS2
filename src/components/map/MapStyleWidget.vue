@@ -63,8 +63,8 @@
 
 <script setup lang="ts">
 /**
- * Widget de style de carte, partagé par les vues Audit, Multiride et
- * Altimétrie.
+ * Widget de style de carte, partagé par les vues Audit, Multiride, Altimétrie
+ * et Météo.
  *
  * Il est posé à gauche de la boussole (coin supérieur droit). Il lit et écrit
  * lui-même les réglages de la vue — `Carte.Style.<vue>.style` et `.mode3D` —
@@ -81,7 +81,7 @@ import {
 const props = withDefaults(
   defineProps<{
     /** Vue propriétaire du widget : choisit le jeu de réglages. */
-    view: 'audit' | 'multiride' | 'altimetrie'
+    view: 'audit' | 'multiride' | 'altimetrie' | 'weather'
     /** Altimétrie : proposer la bascule « colorer les pentes ». */
     slope?: boolean
   }>(),

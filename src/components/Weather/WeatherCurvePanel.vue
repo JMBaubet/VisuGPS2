@@ -57,6 +57,7 @@
             kind="temperature"
             :temperature-colors="settings.temperatureColors"
             :wind-colors="settings.windColors"
+            :elevation-color="settings.elevationColor"
           />
           <div class="weather-curve-card__foot">
             <div class="weather-curve-card__swatches">
@@ -93,6 +94,7 @@
             kind="wind"
             :temperature-colors="settings.temperatureColors"
             :wind-colors="settings.windColors"
+            :elevation-color="settings.elevationColor"
           />
           <div class="weather-curve-card__foot">
             <div class="weather-curve-card__swatches">
@@ -129,6 +131,7 @@
             kind="precipitation"
             :temperature-colors="settings.temperatureColors"
             :wind-colors="settings.windColors"
+            :elevation-color="settings.elevationColor"
           />
           <div class="weather-curve-card__foot">
             <span class="weather-curve-card__precip-key">mm/h</span>

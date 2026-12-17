@@ -46,16 +46,26 @@
           @close="chartsOpen = false"
         />
 
+        <WeatherMap
+          v-else-if="ready && trace"
+          :key="mapKey"
+          :trace-id="trace.id"
+          :variant="weatherStore.activeSource"
+          :profile="weatherStore.selectedProfile"
+          :profile-loading="weatherStore.selectedProfileLoading"
+          :profile-error="weatherStore.selectedProfileError"
+        />
+
         <div v-else class="weather-stage">
           <v-progress-circular
-            v-if="weatherStore.loading"
+            v-if="!fatalError"
             :size="58"
             :width="6"
             color="primary"
             indeterminate
           />
 
-          <v-card v-else-if="fatalError" class="weather-empty" variant="outlined">
+          <v-card v-else class="weather-empty" variant="outlined">
             <v-icon
               icon="mdi-alert-circle-outline"
               size="48"
@@ -67,64 +77,6 @@
             <v-btn variant="text" prepend-icon="mdi-home" class="mt-4" @click="goHome">
               Retour à l'accueil
             </v-btn>
-          </v-card>
-
-          <v-card v-else class="weather-empty" variant="outlined">
-            <v-icon
-              icon="mdi-weather-partly-cloudy"
-              size="50"
-              color="primary"
-              class="mb-2"
-            />
-            <h2 class="text-h6 mb-1">
-              {{ preparationHeadline }}
-            </h2>
-            <p class="text-body-2 text-medium-emphasis mb-1">
-              {{ selectedDateLong }} · {{ sourceLabel }}
-            </p>
-            <p class="text-body-2 mb-4">
-              {{ preparationDetails }}
-            </p>
-
-            <div v-if="selectedSummary" class="weather-empty__summary mb-4">
-              <v-chip
-                size="small"
-                variant="tonal"
-                :prepend-icon="'mdi-circle'"
-                :style="{ color: selectedFreshness.color }"
-              >
-                {{ selectedFreshness.label }} · {{ selectedFreshness.ageLabel }}
-              </v-chip>
-              <v-chip size="small" variant="tonal">
-                {{ selectedSummary.sampleCount }} échantillons
-              </v-chip>
-              <v-chip size="small" variant="tonal">
-                {{ selectedSummary.timezone }}
-              </v-chip>
-            </div>
-
-            <div class="weather-empty__actions">
-              <v-btn
-                variant="tonal"
-                color="primary"
-                prepend-icon="mdi-calendar-month-outline"
-                @click="openDayDialog"
-              >
-                Choisir une date
-              </v-btn>
-              <v-btn
-                variant="tonal"
-                prepend-icon="mdi-account-group"
-                @click="openGroupsDialog"
-              >
-                Gérer les groupes
-              </v-btn>
-            </div>
-
-            <p class="text-caption text-medium-emphasis mt-5">
-              Les courbes sont disponibles dans la colonne de gauche. La carte
-              météo sera affichée ici à partir de cette préparation.
-            </p>
           </v-card>
         </div>
       </v-main>
@@ -155,7 +107,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import { useTracesStore } from '../stores/traces'
@@ -166,6 +118,7 @@ import WeatherToolbar from '../components/Weather/WeatherToolbar.vue'
 import WeatherGroupPanel from '../components/Weather/WeatherGroupPanel.vue'
 import WeatherCurvePanel from '../components/Weather/WeatherCurvePanel.vue'
 import WeatherChartsDialog from '../components/Weather/WeatherChartsDialog.vue'
+import WeatherMap from '../components/Weather/WeatherMap.vue'
 import WeatherDayDialog from '../components/Weather/WeatherDayDialog.vue'
 import WeatherGroupsDialog from '../components/Weather/WeatherGroupsDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
@@ -230,6 +183,21 @@ const alternativeAvailable = computed(() => {
   )
 })
 
+/**
+ * Identité de la géométrie affichée. Le hash invalide la carte si le GPX est
+ * réécrit ; la source et l'identifiant couvrent un changement de trace ou de
+ * trace alternative.
+ */
+const mapKey = computed(() => {
+  const entry = trace.value
+  if (!entry) return ''
+  const geometryHash =
+    weatherStore.activeSource === 'alternative'
+      ? entry.alternative?.gpx_hash ?? ''
+      : entry.hash
+  return `${entry.id}:${weatherStore.activeSource}:${geometryHash}`
+})
+
 const ready = computed(
   () => !!trace.value && !weatherStore.loading && !fatalError.value,
 )
@@ -240,12 +208,6 @@ const selectedDateLong = computed(() =>
 
 const selectedDateShort = computed(() =>
   formatWeatherDateShort(weatherStore.selectedDay),
-)
-
-const sourceLabel = computed(() =>
-  weatherStore.activeSource === 'alternative'
-    ? 'trace alternative'
-    : 'trace principale',
 )
 
 const selectedSummary = computed(() => weatherStore.selectedSourceSummary)
@@ -260,26 +222,6 @@ const weatherTitle = computed(() => {
   const head = `Météo du ${selectedDateShort.value}`
   if (!selectedSummary.value) return `${head} — aucune donnée récupérée`
   return `${head} — ${selectedFreshness.value.label} (${selectedFreshness.value.ageLabel})`
-})
-
-const preparationHeadline = computed(() => {
-  if (!selectedSummary.value) return 'Aucune donnée pour cette date'
-  if (!weatherStore.selectedGroup) return 'Données prêtes, groupe à définir'
-  return 'Préparation météo prête'
-})
-
-const preparationDetails = computed(() => {
-  const group = weatherStore.selectedGroup
-  if (!selectedSummary.value && !group) {
-    return "Récupérez les prévisions de cette date puis créez un groupe pour préparer les courbes."
-  }
-  if (!selectedSummary.value) {
-    return `Utilisez le calendrier pour récupérer les prévisions de la ${sourceLabel.value}.`
-  }
-  if (!group) {
-    return "Créez un groupe avec son heure de départ et sa vitesse pour calculer les courbes."
-  }
-  return `${group.captain}, départ ${group.departure}, ${group.speedKmh.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km/h.`
 })
 
 const curvesEmptyMessage = computed(() => {
@@ -364,8 +306,8 @@ function onKeydown(event: KeyboardEvent): void {
   weatherStore.selectGroup(groupId)
 }
 
-onMounted(async () => {
-  window.addEventListener('keydown', onKeydown)
+async function loadTraceContext(): Promise<void> {
+  fatalError.value = null
   await tracesStore.loadTraces()
   if (!traceId.value) {
     fatalError.value = "Aucune trace n'est sélectionnée."
@@ -382,10 +324,23 @@ onMounted(async () => {
   if (!loaded) {
     fatalError.value = weatherStore.error ?? 'Chargement météo impossible.'
   }
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', onKeydown)
+  await loadTraceContext()
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
+})
+
+watch(traceId, (next, previous) => {
+  if (!next || next === previous) return
+  chartsOpen.value = false
+  dayDialogOpen.value = false
+  groupsDialogOpen.value = false
+  void loadTraceContext()
 })
 </script>
 
@@ -421,17 +376,4 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.weather-empty__summary {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-
-.weather-empty__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-}
 </style>

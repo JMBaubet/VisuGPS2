@@ -1780,13 +1780,14 @@ mod tests {
         let weather = meta.views.get("weather").expect("vue `weather` déclarée");
         assert_eq!(weather.label, "Météo");
         assert_eq!(weather.icon, "mdi-weather-partly-cloudy");
-        assert_eq!(weather.groups.len(), 5);
+        assert_eq!(weather.groups.len(), 6);
         for group_id in [
             "Weather.Visualisation.Axe",
             "Weather.Visualisation.Echelles",
             "Weather.Visualisation.CouleursTemperature",
             "Weather.Visualisation.CouleursVent",
             "Weather.Visualisation.CouleursProfil",
+            "Carte.Style.weather",
         ] {
             assert!(
                 weather.groups.contains(&group_id.to_string()),
@@ -1847,5 +1848,12 @@ mod tests {
             .expect("couleur de température déclarée");
         assert_eq!(high_temp.setting_type, "rgba");
         assert_eq!(high_temp.default.as_str(), Some("#F44336FF"));
+
+        let map_style = defs
+            .iter()
+            .find(|d| d.path == "Carte.Style.weather.style")
+            .expect("style de carte météo déclaré");
+        assert_eq!(map_style.setting_type, "list");
+        assert_eq!(map_style.default.as_str(), Some("outdoors"));
     }
 }

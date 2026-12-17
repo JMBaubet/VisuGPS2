@@ -26,11 +26,17 @@
       </linearGradient>
     </defs>
 
+    <path
+      v-if="elevationArea"
+      :d="elevationArea"
+      :fill="elevationColor"
+    />
+
     <line
       x1="4"
-      y1="92"
+      :y1="BASELINE_Y"
       x2="316"
-      y2="92"
+      :y2="BASELINE_Y"
       class="weather-curve-chart__baseline"
     />
 
@@ -54,6 +60,7 @@ import { computed, useId } from 'vue'
 import type { WeatherProfile } from '../../stores/weather'
 import {
   buildColorRuns,
+  buildElevationArea,
   buildLinePath,
   computeBounds,
   gradientStops,
@@ -68,6 +75,7 @@ const props = defineProps<{
   kind: 'temperature' | 'wind' | 'precipitation'
   temperatureColors: string[]
   windColors: string[]
+  elevationColor: string
 }>()
 
 const uid = useId()
@@ -75,12 +83,24 @@ const PLOT_LEFT = 4
 const PLOT_WIDTH = 312
 const PLOT_TOP = 5
 const PLOT_HEIGHT = 78
+const BASELINE_Y = 92
 
 const colors = computed<ThresholdColorSet>(() => ({
   temperatureColors: props.temperatureColors,
   windColors: props.windColors,
   elevationColor: '',
 }))
+
+const elevationArea = computed(() =>
+  buildElevationArea(
+    props.profile.points,
+    props.profile.totalDistanceM,
+    PLOT_LEFT,
+    PLOT_WIDTH,
+    PLOT_TOP,
+    BASELINE_Y - PLOT_TOP,
+  ),
+)
 
 const temperature = computed(() => {
   const values = props.profile.points.map(point => point.temperatureC)
