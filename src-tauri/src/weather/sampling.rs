@@ -38,6 +38,19 @@ struct Position {
 /// une distance non monotone n'est pas corrigé silencieusement par un tri : la
 /// grille suit l'ordre fourni.
 pub fn sample_route(points: &[TracePoint], step_m: f64) -> Vec<SampledPoint> {
+    sample_route_with_marker_interval(points, step_m, step_m)
+}
+
+/// Construit une grille de parcours à un pas donné, en marquant les points
+/// tous les `marker_step_m` mètres.
+///
+/// Sert aux profils météo : le calcul suit le parcours tous les 500 m, tandis
+/// que les widgets de carte restent espacés de 5 km.
+pub fn sample_route_with_marker_interval(
+    points: &[TracePoint],
+    step_m: f64,
+    marker_step_m: f64,
+) -> Vec<SampledPoint> {
     if points.is_empty() {
         return Vec::new();
     }
@@ -45,6 +58,11 @@ pub fn sample_route(points: &[TracePoint], step_m: f64) -> Vec<SampledPoint> {
         step_m
     } else {
         DEFAULT_STEP_M
+    };
+    let marker_step = if marker_step_m.is_finite() && marker_step_m > 0.0 {
+        marker_step_m
+    } else {
+        step
     };
     let total = points
         .last()
@@ -79,7 +97,7 @@ pub fn sample_route(points: &[TracePoint], step_m: f64) -> Vec<SampledPoint> {
                 lon: position.lon,
                 elevation_m: position.elevation_m,
                 heading_deg: heading_at(points, target, total),
-                marker: is_marker(target, step),
+                marker: is_marker(target, marker_step),
             }
         })
         .collect()

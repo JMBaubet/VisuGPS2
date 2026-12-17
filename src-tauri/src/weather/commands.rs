@@ -12,6 +12,7 @@ use crate::import_gpx::{
 
 use super::file;
 use super::open_meteo;
+use super::profile::{build_profile, sample_profile_route, WeatherProfile};
 use super::sampling::{sample_route, DEFAULT_STEP_M};
 use super::types::{WeatherDocumentView, WeatherGroup, WeatherSourceDay};
 
@@ -162,4 +163,78 @@ pub async fn weather_fetch_day(
         },
     )
     .await
+}
+
+/// Construit le profil de passage d'un groupe à partir du cache météo.
+///
+/// Le GPX source est relu pour calculer les distances et les caps ; son
+/// empreinte doit correspondre à celle enregistrée lors de la récupération. Un
+/// profil ne déclenche aucun appel réseau et ne modifie aucun fichier.
+pub(crate) fn profile_impl(
+    mode_dir: &std::path::Path,
+    trace_id: &str,
+    date: &str,
+    group_id: u8,
+) -> Result<WeatherProfile, String> {
+    validate_date(date)?;
+    ensure_trace_exists(mode_dir, trace_id)?;
+    let path = file::file_path(mode_dir, trace_id);
+    let document = file::load_document(&path, trace_id)?
+        .ok_or_else(|| "Aucune donnée météo n'a été récupérée pour ce circuit.".to_string())?;
+    let group = document
+        .groups
+        .iter()
+        .find(|group| group.id == group_id)
+        .ok_or_else(|| format!("Groupe météo introuvable : {}.", group_id))?;
+    let day = document
+        .days
+        .get(date)
+        .ok_or_else(|| format!("Prévisions météo non récupérées pour le {}.", date))?;
+    let source = match group.variant.as_str() {
+        "main" => day.main.as_ref(),
+        "alternative" => day.alternative.as_ref(),
+        other => {
+            return Err(format!(
+                "Source météo invalide : « {} » (main ou alternative attendu).",
+                other
+            ));
+        }
+    }
+    .ok_or_else(|| {
+        format!(
+            "Prévisions météo non récupérées pour le {} (source {}).",
+            date, group.variant
+        )
+    })?;
+
+    let gpx_variant = variant_argument(&group.variant)?;
+    let gpx_path = variant_gpx_path(mode_dir, trace_id, gpx_variant)?;
+    if !gpx_path.exists() {
+        return Err(format!(
+            "GPX source introuvable pour la trace (id={}, source={}).",
+            trace_id, group.variant
+        ));
+    }
+    let current_hash = compute_file_hash(&gpx_path)?;
+    if current_hash != source.gpx_hash {
+        return Err(
+            "Les prévisions de cette date ont été calculées sur une autre version de la trace ; rafraîchissez-les."
+                .to_string(),
+        );
+    }
+    let points = read_trace_points(&gpx_path)?;
+    let route = sample_profile_route(&points);
+    build_profile(trace_id, group, date, source, &route)
+}
+
+/// Profil de passage d'un groupe : courbes, marqueurs et couleurs de trace.
+#[tauri::command]
+pub async fn weather_profile(
+    app: AppHandle,
+    trace_id: String,
+    date: String,
+    group_id: u8,
+) -> Result<WeatherProfile, String> {
+    let mode_dir = get_mode_dir(&app)?;
+    profile_impl(&mode_dir, &trace_id, &date, group_id)
 }

@@ -5,15 +5,17 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::import_gpx::{
-    get_traces_path, load_registry, save_registry, TraceMetadata, TracePoint,
+    compute_file_hash, get_traces_path, load_registry, save_registry, TraceMetadata,
+    TracePoint,
 };
 
-use super::commands::fetch_day_impl;
+use super::commands::{fetch_day_impl, profile_impl};
 use super::file;
 use super::open_meteo::{
     build_query, compose_source_day, hourly_variables, parse_forecast_response,
     select_wind_at_altitude, BATCH_SIZE,
 };
+use super::profile::{build_profile, headwind_component, sample_profile_route};
 use super::sampling::{sample_route, SampledPoint};
 use super::types::{
     WeatherDay, WeatherDocument, WeatherGroup, WeatherSample, WeatherSourceDay,
@@ -545,6 +547,290 @@ async fn a_failed_fetch_leaves_the_weather_cache_and_registry_untouched() {
         Some("2026-12-17T12:00:00Z")
     );
     let _ = fs::remove_dir_all(&mode);
+}
+
+fn constant_series(value: f64) -> Vec<Option<f64>> {
+    vec![Some(value); 13]
+}
+
+fn series_at(entries: &[(usize, f64)]) -> Vec<Option<f64>> {
+    let mut series = vec![None; 13];
+    for (index, value) in entries {
+        series[*index] = Some(*value);
+    }
+    series
+}
+
+fn profile_sample(distance_m: f64) -> WeatherSample {
+    WeatherSample {
+        distance_m,
+        lat: 45.0,
+        lon: 2.0,
+        elevation_m: Some(800.0),
+        heading_deg: 90.0,
+        marker: true,
+        temperature_c: constant_series(10.0),
+        wind_kmh: constant_series(20.0),
+        wind_gust_kmh: constant_series(30.0),
+        wind_direction_deg: constant_series(90.0),
+        precipitation_mm: constant_series(0.0),
+        cloud_cover_pct: constant_series(50.0),
+        weather_code: vec![Some(3); 13],
+        snowfall_cm: constant_series(0.0),
+        sunshine_duration_s: constant_series(0.0),
+        freezing_level_m: constant_series(2000.0),
+        wind_at_altitude: vec![None; 13],
+    }
+}
+
+fn profile_source(samples: Vec<WeatherSample>) -> WeatherSourceDay {
+    WeatherSourceDay {
+        fetched_at: "2026-12-17T13:00:00Z".to_string(),
+        timezone: "Europe/Paris".to_string(),
+        utc_offset_seconds: 3600,
+        gpx_hash: "sha256:test".to_string(),
+        model: "best_match".to_string(),
+        hours: (7..=19).map(|hour| format!("{:02}:00", hour)).collect(),
+        samples,
+    }
+}
+
+fn profile_group(departure: &str, speed_kmh: f64) -> WeatherGroup {
+    WeatherGroup {
+        id: 1,
+        captain: "Jean".to_string(),
+        departure: departure.to_string(),
+        speed_kmh,
+        variant: "main".to_string(),
+    }
+}
+
+fn profile_route(distances: &[f64]) -> Vec<SampledPoint> {
+    distances
+        .iter()
+        .map(|distance| SampledPoint {
+            distance_m: *distance,
+            lat: 45.0,
+            lon: 2.0,
+            elevation_m: Some(800.0),
+            heading_deg: 90.0,
+            marker: true,
+        })
+        .collect()
+}
+
+#[test]
+fn profile_interpolates_time_and_direction_at_arrival() {
+    let mut sample = profile_sample(0.0);
+    sample.temperature_c = series_at(&[(1, 10.0), (2, 20.0)]);
+    sample.wind_direction_deg = series_at(&[(1, 350.0), (2, 10.0)]);
+    sample.weather_code = {
+        let mut codes = vec![None; 13];
+        codes[1] = Some(61);
+        codes[2] = Some(3);
+        codes
+    };
+    let source = profile_source(vec![sample]);
+    let profile = build_profile(
+        "trace-1",
+        &profile_group("08:30", 20.0),
+        "2026-12-18",
+        &source,
+        &profile_route(&[0.0]),
+    )
+    .unwrap();
+
+    let point = &profile.points[0];
+    assert_eq!(point.temperature_c, Some(15.0));
+    let direction = point.wind_direction_deg.unwrap();
+    assert!(
+        direction < 1.0 || direction > 359.0,
+        "direction circulaire attendue autour de 0°, obtenue {}",
+        direction
+    );
+    assert_eq!(point.weather_code, Some(3), "code le plus proche");
+    assert_eq!(profile.departure_local, "2026-12-18T08:30");
+    assert_eq!(profile.points[0].passage_local, "2026-12-18T08:30:00");
+}
+
+#[test]
+fn profile_interpolates_space_between_weather_samples() {
+    let mut first = profile_sample(0.0);
+    first.temperature_c = constant_series(10.0);
+    first.wind_direction_deg = constant_series(350.0);
+    let mut second = profile_sample(5_000.0);
+    second.temperature_c = constant_series(20.0);
+    second.wind_direction_deg = constant_series(10.0);
+    let source = profile_source(vec![first, second]);
+    let profile = build_profile(
+        "trace-1",
+        &profile_group("08:00", 20.0),
+        "2026-12-18",
+        &source,
+        &profile_route(&[0.0, 2_500.0, 5_000.0]),
+    )
+    .unwrap();
+
+    assert_eq!(profile.points[1].temperature_c, Some(15.0));
+    let direction = profile.points[1].wind_direction_deg.unwrap();
+    assert!(
+        direction < 1.0 || direction > 359.0,
+        "interpolation circulaire attendue autour de 0°, obtenue {}",
+        direction
+    );
+}
+
+#[test]
+fn profile_clips_values_outside_the_local_07_to_19_window() {
+    let source = profile_source(vec![
+        profile_sample(0.0),
+        profile_sample(5_000.0),
+        profile_sample(20_000.0),
+    ]);
+    let profile = build_profile(
+        "trace-1",
+        &profile_group("18:30", 30.0),
+        "2026-12-18",
+        &source,
+        &profile_route(&[0.0, 5_000.0, 20_000.0]),
+    )
+    .unwrap();
+
+    assert!(profile.points[0].temperature_c.is_some());
+    assert!(profile.points[1].temperature_c.is_some());
+    assert_eq!(profile.points[2].temperature_c, None);
+    assert_eq!(profile.points[2].wind_kmh, None);
+    assert_eq!(profile.points[2].weather_code, None);
+    assert_eq!(profile.points[2].passage_local, "2026-12-18T19:10:00");
+}
+
+#[test]
+fn profile_recomputes_for_a_new_schedule_without_touching_the_source() {
+    let source = profile_source(vec![profile_sample(0.0), profile_sample(5_000.0)]);
+    let route = profile_route(&[0.0, 5_000.0]);
+    let slow = build_profile(
+        "trace-1",
+        &profile_group("08:30", 10.0),
+        "2026-12-18",
+        &source,
+        &route,
+    )
+    .unwrap();
+    let fast = build_profile(
+        "trace-1",
+        &profile_group("08:00", 40.0),
+        "2026-12-18",
+        &source,
+        &route,
+    )
+    .unwrap();
+    assert_ne!(
+        slow.points[1].passage_local,
+        fast.points[1].passage_local
+    );
+    assert_ne!(slow.departure_utc_ms, fast.departure_utc_ms);
+}
+
+#[test]
+fn profile_sampling_marks_every_five_km() {
+    let route = sample_profile_route(&sample_points());
+    let distances: Vec<f64> = route.iter().map(|point| point.distance_m).collect();
+    assert_eq!(distances.first().copied(), Some(0.0));
+    assert_eq!(distances.last().copied(), Some(12_000.0));
+    assert_eq!(distances.len(), 25);
+    let marker_distances: Vec<f64> = route
+        .iter()
+        .filter(|point| point.marker)
+        .map(|point| point.distance_m)
+        .collect();
+    assert_eq!(marker_distances, vec![0.0, 5_000.0, 10_000.0]);
+}
+
+#[test]
+fn trace_colors_use_the_signed_headwind_component() {
+    assert!((headwind_component(20.0, 90.0, 90.0) - 20.0).abs() < 1e-9);
+    assert!((headwind_component(20.0, 270.0, 90.0) + 20.0).abs() < 1e-9);
+    assert!(headwind_component(20.0, 0.0, 90.0).abs() < 1e-9);
+
+    let source = profile_source(vec![profile_sample(0.0)]);
+    let route = profile_route(&[0.0]);
+    let headwind = build_profile(
+        "trace-1",
+        &profile_group("08:00", 20.0),
+        "2026-12-18",
+        &source,
+        &route,
+    )
+    .unwrap();
+    assert_ne!(headwind.trace_stops[0].color, "#78909C");
+
+    let mut calm_sample = profile_sample(0.0);
+    calm_sample.wind_kmh = constant_series(0.5);
+    let calm = build_profile(
+        "trace-1",
+        &profile_group("08:00", 20.0),
+        "2026-12-18",
+        &profile_source(vec![calm_sample]),
+        &route,
+    )
+    .unwrap();
+    assert_eq!(calm.trace_stops[0].color, "#78909C");
+}
+
+#[test]
+fn trace_stops_are_capped_for_long_routes() {
+    let source = profile_source(vec![profile_sample(0.0)]);
+    let route: Vec<SampledPoint> = (0..1_000)
+        .map(|index| SampledPoint {
+            distance_m: f64::from(index),
+            lat: 45.0,
+            lon: 2.0,
+            elevation_m: Some(800.0),
+            heading_deg: 90.0,
+            marker: index % 5_000 == 0,
+        })
+        .collect();
+    let profile = build_profile(
+        "trace-1",
+        &profile_group("08:00", 20.0),
+        "2026-12-18",
+        &source,
+        &route,
+    )
+    .unwrap();
+    assert!(profile.trace_stops.len() <= 500);
+    assert_eq!(profile.trace_stops.first().unwrap().progress, 0.0);
+    assert_eq!(profile.trace_stops.last().unwrap().progress, 1.0);
+}
+
+#[test]
+fn profile_command_rejects_a_gpx_that_no_longer_matches_the_cache() {
+    let mode = setup_fetch_mode("profile-stale");
+    let gpx_path = mode.join("traces").join("trace-1").join("trace.gpx");
+    let hash = compute_file_hash(&gpx_path).unwrap();
+    let mut source = profile_source(vec![profile_sample(0.0)]);
+    source.gpx_hash = hash.clone();
+    let mut document = WeatherDocument::new("trace-1");
+    document.groups = vec![profile_group("08:30", 20.0)];
+    document.days.insert(
+        "2026-12-18".to_string(),
+        WeatherDay {
+            main: Some(source),
+            alternative: None,
+        },
+    );
+    let weather_path = file::file_path(&mode, "trace-1");
+    file::save_document(&weather_path, &document).unwrap();
+
+    let profile = profile_impl(&mode, "trace-1", "2026-12-18", 1).unwrap();
+    assert_eq!(profile.points.len(), 2);
+    assert_eq!(profile.trace_id, "trace-1");
+
+    document.days.get_mut("2026-12-18").unwrap().main.as_mut().unwrap().gpx_hash =
+        "sha256:autre".to_string();
+    file::save_document(&weather_path, &document).unwrap();
+    let error = profile_impl(&mode, "trace-1", "2026-12-18", 1).unwrap_err();
+    assert!(error.contains("rafraîchissez"), "message : {}", error);
 }
 
 #[test]

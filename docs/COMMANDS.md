@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (134 commandes)
+## Catalogue (135 commandes)
 
 ### Application
 
@@ -111,11 +111,20 @@ pub struct ModeInfo {
 | `weather_load` | `async (app, trace_id: String) -> Result<WeatherDocumentView, String>` | Groupes et résumé des journées/sources d'un circuit ; document vide si `weather.json` n'existe pas encore. |
 | `weather_save_groups` | `async (app, trace_id: String, groups: Vec<WeatherGroup>) -> Result<WeatherDocumentView, String>` | Valide (**crans 1–10 uniques**, prénom non vide, `HH:MM`, vitesse positive, source `main`/`alternative`) et enregistre les groupes sans modifier les journées déjà récupérées. |
 | `weather_fetch_day` | `async (app, trace_id: String, variant: String, date: String, timezone: String) -> Result<WeatherDocumentView, String>` | Échantillonne le GPX de la source tous les 5 km, interroge Open-Meteo pour la date cible et la plage locale 07:00–19:00, écrit la source-date dans `weather.json` et met à jour `weather_updated_at`. |
+| `weather_profile` | `async (app, trace_id: String, date: String, group_id: u8) -> Result<WeatherProfile, String>` | Calcule le profil du groupe depuis le cache : horaire linéaire, interpolation distance/temps, points tous les 500 m (2 000 maximum), marqueurs 5 km, arrêts de couleur de trace. Aucun accès réseau, aucune écriture. Refuse un GPX dont l'empreinte ne correspond plus aux prévisions. |
 
 **Types** : `WeatherGroup` (`id`, `captain`, `departure`, `speedKmh`,
 `variant`), `WeatherSourceSummary` (`fetchedAt`, `timezone`,
 `utcOffsetSeconds`, `model`, `sampleCount`) et `WeatherDaySummary` (`date`,
 `main`, `alternative`). Les noms sont en camelCase dans les échanges IPC.
+
+`weather_profile` renvoie `WeatherProfile` : `traceId`, `groupId`, `date`,
+`variant`, `departureLocal`, `timezone`, `utcOffsetSeconds`, `departureUtcMs`,
+`totalDistanceM`, `points` et `traceStops`. Chaque point porte sa distance, son
+temps écoulé, son horaire local et UTC, son indicateur de marqueur 5 km, son
+altitude, son cap, la température, le vent, les rafales, la direction, les
+précipitations, la couverture nuageuse et le code WMO. `traceStops` contient au
+plus 500 arrêts (progression 0–1, couleur hexadécimale) pour le `line-gradient`.
 
 ### Pauses caméra (`trace_pauses.rs`)
 

@@ -445,6 +445,11 @@ antérieur reste consultable. La date `fetchedAt` est l'horodatage UTC de
 l'écriture ; `weather_updated_at` du registre reprend la plus récente de toutes
 les sources et dates du circuit.
 
+Le **profil de passage** d'un groupe n'est pas persisté :
+`weather_profile` le recalcule à partir de cette grille et du GPX source à
+chaque changement d'horaire, de vitesse ou de groupe. Il n'écrit ni fichier ni
+registre.
+
 ### `traces/{trace_id}/alternative/` — Trace alternative
 
 Trace **dérivée** d'une trace principale `clean`, créée depuis la vue Audit par
