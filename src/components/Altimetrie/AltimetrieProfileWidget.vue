@@ -68,6 +68,7 @@
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAppStore } from '../../stores/app'
+import { useSettingsStore } from '../../stores/settings'
 import type {
   AltimetrieClimb,
   AltimetrieFile,
@@ -206,6 +207,7 @@ interface ThemeColors {
 }
 
 const appStore = useAppStore()
+const settingsStore = useSettingsStore()
 
 const rootRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
@@ -282,8 +284,35 @@ const totalDistanceM = computed(() => {
 
 const totalKm = computed(() => totalDistanceM.value / 1000)
 
+const forcedAltBounds = computed<{ min: number; max: number } | null>(() => {
+  if (
+    settingsStore.getParamDef('Altimetrie.Visualisation.echelleY')?.value !==
+    'manuel'
+  ) {
+    return null
+  }
+  const min = settingsStore.getParamDef(
+    'Altimetrie.Visualisation.altitudeMin',
+  )?.value
+  const max = settingsStore.getParamDef(
+    'Altimetrie.Visualisation.altitudeMax',
+  )?.value
+  if (
+    typeof min !== 'number' ||
+    typeof max !== 'number' ||
+    !Number.isFinite(min) ||
+    !Number.isFinite(max) ||
+    max <= min
+  ) {
+    return null
+  }
+  return { min, max }
+})
+
 const altBounds = computed(() => {
   const points = profile.value
+  const forced = forcedAltBounds.value
+  if (forced) return forced
   if (points.length === 0) return { min: 0, max: 0 }
 
   let min = Number.POSITIVE_INFINITY
@@ -294,6 +323,8 @@ const altBounds = computed(() => {
   }
   return { min, max }
 })
+
+
 
 /**
  * Géométrie verticale du profil.
@@ -357,10 +388,13 @@ const plotBackground = computed(() =>
   appStore.isDarkMode ? '#0f172a' : '#f8fafc',
 )
 
-const yAxisTitle = computed(
-  () =>
-    `Échelle Y : ${formatScale(yScale.value)} m/px — cliquer pour changer (touche Y)`,
-)
+const yAxisTitle = computed(() => {
+  const forced = forcedAltBounds.value
+  if (forced) {
+    return `Échelle Y forcée : ${formatScale(forced.min)} à ${formatScale(forced.max)} m — cliquer pour ajuster la densité (touche Y)`
+  }
+  return `Échelle Y : ${formatScale(yScale.value)} m/px — cliquer pour changer (touche Y)`
+})
 
 const xAxisTitle = computed(
   () =>

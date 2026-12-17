@@ -60,6 +60,24 @@
           @update:model-value="toggleGroup(group.id)"
         />
       </div>
+
+      <div class="weather-charts__control-group">
+        <span class="weather-charts__control-title">Échelle X</span>
+        <v-slider
+          class="weather-charts__x-scale"
+          :model-value="kmPerPixelDraft"
+          :min="0.02"
+          :max="1"
+          :step="0.01"
+          density="compact"
+          hide-details
+          @update:model-value="onKmPerPixelInput"
+          @end="applyKmPerPixel"
+        />
+        <span class="text-caption text-medium-emphasis">
+          {{ kmPerPixelDraft.toFixed(2) }} km/px
+        </span>
+      </div>
     </div>
 
     <div class="weather-charts__legend">
@@ -153,6 +171,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAppStore } from '../../stores/app'
 import { useWeatherStore } from '../../stores/weather'
+import { useSettingsStore } from '../../stores/settings'
 import { useWeatherChartSettings } from '../../composables/useWeatherChartSettings'
 import {
   TEMPERATURE_BAND_LABELS,
@@ -169,6 +188,7 @@ const emit = defineEmits<{
 
 const appStore = useAppStore()
 const weatherStore = useWeatherStore()
+const settingsStore = useSettingsStore()
 const { settings } = useWeatherChartSettings()
 
 const ALL_SERIES: WeatherSeriesKey[] = [
@@ -185,6 +205,7 @@ const selectedGroupIds = ref<number[]>(
     ? []
     : [weatherStore.selectedGroupId],
 )
+const kmPerPixelDraft = ref(settings.value.kmPerPixel)
 
 const usableGroups = computed(() =>
   weatherStore.orderedGroups.filter(group =>
@@ -270,6 +291,34 @@ watch(
   },
 )
 
+watch(
+  () => settings.value.kmPerPixel,
+  value => {
+    kmPerPixelDraft.value = value
+  },
+)
+
+function onKmPerPixelInput(value: number | number[]): void {
+  const next = Array.isArray(value) ? value[0] : value
+  if (typeof next === 'number' && Number.isFinite(next)) {
+    kmPerPixelDraft.value = next
+  }
+}
+
+async function applyKmPerPixel(): Promise<void> {
+  const value = Math.min(1, Math.max(0.02, kmPerPixelDraft.value))
+  kmPerPixelDraft.value = value
+  if (value === settings.value.kmPerPixel) return
+  try {
+    await settingsStore.updateSetting(
+      'Weather.Visualisation.Axe.kmParPixel',
+      value,
+    )
+  } catch (cause) {
+    console.error('Modification de l’échelle X impossible :', cause)
+  }
+}
+
 onMounted(() => {
   ensureSelectedProfiles()
   window.addEventListener('keydown', onKeydown)
@@ -317,6 +366,11 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 10px;
+}
+
+.weather-charts__x-scale {
+  flex: 0 0 160px;
+  min-width: 140px;
 }
 
 .weather-charts__control-title {

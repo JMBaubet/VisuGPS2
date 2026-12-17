@@ -12,7 +12,6 @@ import type {
   WeatherAxisSide,
   WeatherChartSettings,
   WeatherSeriesAxis,
-  WeatherSeriesKey,
   WeatherXAxisMode,
 } from '../utils/weatherChart'
 
@@ -62,24 +61,24 @@ export function useWeatherChartSettings() {
   }
 
   function axis(
-    key: WeatherSeriesKey,
+    group: 'Temperature' | 'Vent' | 'Precipitations',
     defaults: { position: WeatherAxisSide; min: number; max: number },
   ): WeatherSeriesAxis {
-    const prefix = `Weather.Visualisation.Echelles.${key}`
+    const prefix = `Weather.Visualisation.Echelles.${group}`
     const rawPosition = stringValue(
-      `${prefix}Position`,
+      `${prefix}.position`,
       defaults.position,
     )
     const position: WeatherAxisSide =
       rawPosition === 'droite' ? 'droite' : 'gauche'
-    const rawScale = stringValue(`${prefix}Echelle`, 'auto')
+    const rawScale = stringValue(`${prefix}.echelle`, 'auto')
     const scale: WeatherAxisScaleMode =
       rawScale === 'manuel' ? 'manuel' : 'auto'
     return {
       position,
       scale,
-      min: numberValue(`${prefix}Min`, defaults.min),
-      max: numberValue(`${prefix}Max`, defaults.max),
+      min: numberValue(`${prefix}.min`, defaults.min),
+      max: numberValue(`${prefix}.max`, defaults.max),
     }
   }
 
@@ -92,6 +91,11 @@ export function useWeatherChartSettings() {
       rawMode === 'temps' || rawMode === 'distanceTemps'
         ? rawMode
         : 'distance'
+    const wind = axis('Vent', { position: 'droite', min: 0, max: 80 })
+    const rawElevationScale = stringValue(
+      'Weather.Visualisation.CouleursProfil.echelleVerticale',
+      'auto',
+    )
     return {
       xMode,
       kmPerPixel: Math.max(
@@ -102,19 +106,23 @@ export function useWeatherChartSettings() {
         ),
       ),
       axes: {
-        temperature: axis('temperature', {
+        temperature: axis('Temperature', {
           position: 'gauche',
           min: -10,
           max: 40,
         }),
-        wind: axis('wind', { position: 'droite', min: 0, max: 80 }),
-        gust: axis('gust', { position: 'droite', min: 0, max: 120 }),
-        precipitation: axis('precipitation', {
+        wind,
+        gust: wind,
+        precipitation: axis('Precipitations', {
           position: 'gauche',
           min: 0,
           max: 10,
         }),
       },
+      precipitationColor: stringValue(
+        'Weather.Visualisation.CouleursPrecipitations.couleur',
+        '#4FC3F7FF',
+      ),
       temperatureColors: colorList(
         [
           'Weather.Visualisation.CouleursTemperature.froid',
@@ -142,6 +150,16 @@ export function useWeatherChartSettings() {
       elevationColor: stringValue(
         'Weather.Visualisation.CouleursProfil.fondAltimetrie',
         '#607D8B40',
+      ),
+      elevationScale:
+        rawElevationScale === 'manuel' ? 'manuel' : 'auto',
+      elevationMin: numberValue(
+        'Weather.Visualisation.CouleursProfil.altitudeMin',
+        0,
+      ),
+      elevationMax: numberValue(
+        'Weather.Visualisation.CouleursProfil.altitudeMax',
+        3000,
       ),
     }
   })

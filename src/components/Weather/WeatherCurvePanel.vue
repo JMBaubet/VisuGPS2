@@ -58,6 +58,10 @@
             :temperature-colors="settings.temperatureColors"
             :wind-colors="settings.windColors"
             :elevation-color="settings.elevationColor"
+            :precipitation-color="settings.precipitationColor"
+            :elevation-scale="settings.elevationScale"
+            :elevation-min="settings.elevationMin"
+            :elevation-max="settings.elevationMax"
           />
           <div class="weather-curve-card__foot">
             <div class="weather-curve-card__swatches">
@@ -95,6 +99,10 @@
             :temperature-colors="settings.temperatureColors"
             :wind-colors="settings.windColors"
             :elevation-color="settings.elevationColor"
+            :precipitation-color="settings.precipitationColor"
+            :elevation-scale="settings.elevationScale"
+            :elevation-min="settings.elevationMin"
+            :elevation-max="settings.elevationMax"
           />
           <div class="weather-curve-card__foot">
             <div class="weather-curve-card__swatches">
@@ -132,6 +140,10 @@
             :temperature-colors="settings.temperatureColors"
             :wind-colors="settings.windColors"
             :elevation-color="settings.elevationColor"
+            :precipitation-color="settings.precipitationColor"
+            :elevation-scale="settings.elevationScale"
+            :elevation-min="settings.elevationMin"
+            :elevation-max="settings.elevationMax"
           />
           <div class="weather-curve-card__foot">
             <span class="weather-curve-card__precip-key">mm/h</span>

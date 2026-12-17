@@ -24,6 +24,9 @@
           :stop-color="stop.color"
         />
       </linearGradient>
+      <filter :id="glowId" x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="2" />
+      </filter>
     </defs>
 
     <path
@@ -38,6 +41,21 @@
       x2="316"
       :y2="BASELINE_Y"
       class="weather-curve-chart__baseline"
+    />
+
+    <path
+      v-for="halo in haloPaths"
+      :key="`halo-${halo.id}`"
+      :d="halo.d"
+      fill="none"
+      :stroke="halo.color"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="8"
+      stroke-opacity="0.5"
+      vector-effect="non-scaling-stroke"
+      :filter="`url(#${glowId})`"
+      pointer-events="none"
     />
 
     <path
@@ -64,7 +82,8 @@ import {
   buildLinePath,
   computeBounds,
   gradientStops,
-  PRECIPITATION_COLOR,
+  TEMPERATURE_HALO_COLOR,
+  WIND_HALO_COLOR,
   type ColorRun,
   type ThresholdColorSet,
   type WeatherSeriesKey,
@@ -76,9 +95,14 @@ const props = defineProps<{
   temperatureColors: string[]
   windColors: string[]
   elevationColor: string
+  precipitationColor: string
+  elevationScale: 'auto' | 'manuel'
+  elevationMin: number
+  elevationMax: number
 }>()
 
 const uid = useId()
+const glowId = `weather-chart-glow-${uid}`
 const PLOT_LEFT = 4
 const PLOT_WIDTH = 312
 const PLOT_TOP = 5
@@ -91,14 +115,24 @@ const colors = computed<ThresholdColorSet>(() => ({
   elevationColor: '',
 }))
 
+const elevationBounds = computed(() =>
+  props.elevationScale === 'manuel' &&
+  props.elevationMax > props.elevationMin
+    ? { min: props.elevationMin, max: props.elevationMax }
+    : null,
+)
+
 const elevationArea = computed(() =>
   buildElevationArea(
-    props.profile.points,
+    props.profile.elevationProfile.length > 1
+      ? props.profile.elevationProfile
+      : props.profile.points,
     props.profile.totalDistanceM,
     PLOT_LEFT,
     PLOT_WIDTH,
     PLOT_TOP,
     BASELINE_Y - PLOT_TOP,
+    elevationBounds.value,
   ),
 )
 
@@ -256,7 +290,7 @@ const paths = computed(() => {
         {
           id: 'precipitation',
           d: precipitation.value.path,
-          stroke: PRECIPITATION_COLOR,
+          stroke: props.precipitationColor,
           dashed: false,
         },
       ]
@@ -264,6 +298,19 @@ const paths = computed(() => {
 })
 
 const hasPath = computed(() => paths.value.some(path => path.d.length > 0))
+
+const haloPaths = computed(() => {
+  if (props.kind === 'precipitation') return []
+  const color =
+    props.kind === 'temperature'
+      ? TEMPERATURE_HALO_COLOR
+      : WIND_HALO_COLOR
+  return paths.value.map(path => ({
+    id: path.id,
+    d: path.d,
+    color,
+  }))
+})
 </script>
 
 <style scoped>
