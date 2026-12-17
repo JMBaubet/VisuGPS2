@@ -1,10 +1,13 @@
 /**
- * Coloration de la trace GPX par la composante de vent.
+ * Coloration de la trace GPX par la palette vent du PRD (§7.2).
  *
  * La direction de chaque tronçon est déduite de la géométrie réelle de la
- * trace, puis confrontée au vent interpolé au même point de passage. Le calcul
- * est volontairement indépendant du profil météo : celui-ci fournit le vent,
- * mais les arrêts de couleur ne sont pas précalculés côté Rust.
+ * trace, puis confrontée au vent interpolé au même point de passage. La teinte
+ * de base encode la direction relative du vent (face, 3/4 face, 3/4 dos, dos)
+ * et l'intensité de la variante Vuetify encode la force par paliers de
+ * 10 km/h, de `lighten-4` à `darken-4`. Le calcul est volontairement
+ * indépendant du profil météo : celui-ci fournit le vent, mais les arrêts de
+ * couleur ne sont pas précalculés côté Rust.
  */
 import type { TracePoint } from '../stores/traces'
 import type {
@@ -16,12 +19,9 @@ import {
   bearingDelta,
   haversineMeters,
 } from './geo'
+import { green, orange, red, yellow } from 'vuetify/util/colors'
 
-export const TRACE_HEADWIND_LIMIT_KMH = 30
 export const TRACE_MISSING_COLOR = '#78909C'
-export const TRACE_TAILWIND_COLOR = '#2E7D32'
-export const TRACE_CROSSWIND_COLOR = '#F9A825'
-export const TRACE_HEADWIND_COLOR = '#C62828'
 
 /** Nombre maximal d'arrêts envoyés au `line-gradient` Mapbox. */
 export const MAX_TRACE_GRADIENT_STOPS = 2000
@@ -36,49 +36,72 @@ interface WindAtDistance {
   windDirectionDeg: number | null
 }
 
-const TAILWIND_RGB: [number, number, number] = [46, 125, 50]
-const CROSSWIND_RGB: [number, number, number] = [249, 168, 37]
-const HEADWIND_RGB: [number, number, number] = [198, 40, 40]
+type VuetifyWindShade =
+  | 'lighten4'
+  | 'lighten3'
+  | 'lighten2'
+  | 'lighten1'
+  | 'base'
+  | 'darken1'
+  | 'darken2'
+  | 'darken3'
+  | 'darken4'
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
+interface VuetifyWindPalette {
+  lighten4: string
+  lighten3: string
+  lighten2: string
+  lighten1: string
+  base: string
+  darken1: string
+  darken2: string
+  darken3: string
+  darken4: string
 }
 
-function blendRgb(
-  from: [number, number, number],
-  to: [number, number, number],
-  fraction: number,
-): [number, number, number] {
-  const t = clamp(fraction, 0, 1)
-  return [
-    Math.round(from[0] + (to[0] - from[0]) * t),
-    Math.round(from[1] + (to[1] - from[1]) * t),
-    Math.round(from[2] + (to[2] - from[2]) * t),
-  ]
-}
+const WIND_DIRECTION_PALETTES: {
+  key: string
+  label: string
+  maxAngle: number
+  colors: VuetifyWindPalette
+}[] = [
+  { key: 'face', label: 'Face', maxAngle: 45, colors: red },
+  { key: 'three-quarter-face', label: '3/4 face', maxAngle: 90, colors: orange },
+  { key: 'three-quarter-tail', label: '3/4 dos', maxAngle: 135, colors: yellow },
+  { key: 'tail', label: 'Dos', maxAngle: 180, colors: green },
+]
 
-function rgbToHex(rgb: [number, number, number]): string {
-  return `#${rgb
-    .map(channel => channel.toString(16).padStart(2, '0').toUpperCase())
-    .join('')}`
-}
+const WIND_SPEED_SHADES: {
+  maxKmh: number
+  shade: VuetifyWindShade
+}[] = [
+  { maxKmh: 10, shade: 'lighten4' },
+  { maxKmh: 20, shade: 'lighten3' },
+  { maxKmh: 30, shade: 'lighten2' },
+  { maxKmh: 40, shade: 'lighten1' },
+  { maxKmh: 50, shade: 'base' },
+  { maxKmh: 60, shade: 'darken1' },
+  { maxKmh: 70, shade: 'darken2' },
+  { maxKmh: 80, shade: 'darken3' },
+  { maxKmh: Number.POSITIVE_INFINITY, shade: 'darken4' },
+]
 
-/** Produit scalaire du vent sur la direction de marche, en km/h. */
-export function headwindComponent(
-  windKmh: number,
-  windDirectionDeg: number,
-  headingDeg: number,
-): number {
-  const relative =
-    ((windDirectionDeg - headingDeg + 540) % 360 + 360) % 360 - 180
-  return windKmh * Math.cos((relative * Math.PI) / 180)
-}
+/** Légende de la palette : teinte de direction et rampe de force. */
+export const TRACE_WIND_DIRECTIONS = WIND_DIRECTION_PALETTES.map(
+  direction => ({
+    key: direction.key,
+    label: direction.label,
+    color: direction.colors.base,
+    gradient: `linear-gradient(90deg, ${direction.colors.lighten4}, ${direction.colors.darken4})`,
+  }),
+)
 
 /**
  * Couleur d'un point de trace.
  *
- * Vert pour le vent arrière, ambre pour le travers, rouge pour le vent de
- * face ; gris lorsque le vent est absent ou inférieur à 1 km/h.
+ * La teinte de base suit la direction relative ; l'intensité suit la force
+ * par paliers de 10 km/h. Gris lorsque le vent est absent ou inférieur à
+ * 1 km/h.
  */
 export function traceColorFor(
   windKmh: number | null,
@@ -93,23 +116,16 @@ export function traceColorFor(
   ) {
     return TRACE_MISSING_COLOR
   }
-  const component = clamp(
-    headwindComponent(windKmh, windDirectionDeg, headingDeg),
-    -TRACE_HEADWIND_LIMIT_KMH,
-    TRACE_HEADWIND_LIMIT_KMH,
+  const relativeAbs = Math.abs(
+    ((windDirectionDeg - headingDeg + 540) % 360) - 180,
   )
-  const position =
-    (component + TRACE_HEADWIND_LIMIT_KMH) /
-    (2 * TRACE_HEADWIND_LIMIT_KMH)
-  const rgb =
-    position < 0.5
-      ? blendRgb(TAILWIND_RGB, CROSSWIND_RGB, position * 2)
-      : blendRgb(
-          CROSSWIND_RGB,
-          HEADWIND_RGB,
-          (position - 0.5) * 2,
-        )
-  return rgbToHex(rgb)
+  const direction =
+    WIND_DIRECTION_PALETTES.find(entry => relativeAbs < entry.maxAngle) ??
+    WIND_DIRECTION_PALETTES[WIND_DIRECTION_PALETTES.length - 1]
+  const shade =
+    WIND_SPEED_SHADES.find(entry => windKmh <= entry.maxKmh) ??
+    WIND_SPEED_SHADES[WIND_SPEED_SHADES.length - 1]
+  return direction.colors[shade.shade]
 }
 
 function segmentHeadings(points: TracePoint[]): (number | null)[] {

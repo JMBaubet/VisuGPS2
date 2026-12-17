@@ -45,19 +45,23 @@
 
     <div v-if="hasMapboxKey && mapReady" class="weather-map__legend">
       <div class="weather-map__legend-title">Couleur de la trace</div>
-      <div
-        class="weather-map__legend-bar"
-        :style="{
-          background: `linear-gradient(90deg, ${TRACE_TAILWIND_COLOR}, ${TRACE_CROSSWIND_COLOR}, ${TRACE_HEADWIND_COLOR})`,
-        }"
-      />
-      <div class="weather-map__legend-labels">
-        <span>Vent de dos</span>
-        <span>Travers</span>
-        <span>Vent de face</span>
+      <div class="weather-map__trace-ramps">
+        <div
+          v-for="direction in TRACE_WIND_DIRECTIONS"
+          :key="direction.key"
+          class="weather-map__trace-ramp"
+        >
+          <span class="weather-map__trace-ramp-label">
+            {{ direction.label }}
+          </span>
+          <span
+            class="weather-map__trace-ramp-bar"
+            :style="{ background: direction.gradient }"
+          />
+        </div>
       </div>
       <div class="weather-map__legend-caption">
-        Composante de face, écrêtée à ±30 km/h
+        Teinte : direction relative · intensité : force (paliers de 10 km/h)
       </div>
       <div class="weather-map__legend-missing">
         <span
@@ -109,10 +113,8 @@ import { weatherCodeDisplay } from '../../utils/weatherCodes'
 import {
   buildTraceGradientStops,
   tracePositionAtDistance,
-  TRACE_CROSSWIND_COLOR,
-  TRACE_HEADWIND_COLOR,
   TRACE_MISSING_COLOR,
-  TRACE_TAILWIND_COLOR,
+  TRACE_WIND_DIRECTIONS,
 } from '../../utils/weatherTrace'
 
 const props = defineProps<{
@@ -1305,18 +1307,29 @@ watch(mapMarkerMode, () => {
   opacity: 0.75;
 }
 
-.weather-map__legend-bar {
-  height: 8px;
+.weather-map__trace-ramps {
+  display: grid;
+  gap: 4px;
   margin-top: 6px;
-  border-radius: 4px;
 }
 
-.weather-map__legend-labels {
+.weather-map__trace-ramp {
   display: flex;
-  justify-content: space-between;
-  margin-top: 4px;
-  font-size: 0.67rem;
-  opacity: 0.9;
+  align-items: center;
+  gap: 6px;
+}
+
+.weather-map__trace-ramp-label {
+  flex: 0 0 58px;
+  font-size: 0.6rem;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.weather-map__trace-ramp-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
 }
 
 .weather-map__legend-caption {
