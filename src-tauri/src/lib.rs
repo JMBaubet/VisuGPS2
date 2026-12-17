@@ -191,7 +191,8 @@ pub fn run() {
             osm::commands::osm_catalog_refresh,
             trace_info::get_trace_info,
             weather::commands::weather_load,
-            weather::commands::weather_save_groups
+            weather::commands::weather_save_groups,
+            weather::commands::weather_fetch_day
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

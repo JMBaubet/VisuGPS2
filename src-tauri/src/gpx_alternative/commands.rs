@@ -43,7 +43,29 @@ pub async fn alternative_delete(
     trace_id: String,
 ) -> Result<(), String> {
     let mode_dir = crate::import_gpx::get_mode_dir(&app)?;
-    state::remove_all(&mode_dir, &trace_id)
+    state::remove_all(&mode_dir, &trace_id)?;
+    match crate::weather::file::clear_sources(&mode_dir, &trace_id, &["alternative"]) {
+        Ok(latest) => {
+            crate::import_gpx::update_registry(
+                &crate::import_gpx::get_traces_path(&mode_dir),
+                |registry| {
+                    if let Some(entry) =
+                        registry.iter_mut().find(|trace| trace.id == trace_id)
+                    {
+                        entry.weather_updated_at = latest;
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        Err(error) => {
+            eprintln!(
+                "[meteo] invalidation alternative impossible trace={}: {}",
+                trace_id, error
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Publie le GPX alternatif depuis l'état persisté et invalide les analyses et

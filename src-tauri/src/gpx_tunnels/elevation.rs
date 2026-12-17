@@ -630,6 +630,24 @@ pub fn write_gpx_elevations_variant(
     let (stats, _) = compute_stats(&gpx)?;
     let hash = compute_file_hash(gpx_path)?;
 
+    // L'altitude des points vient de changer : les prévisions météo, qui ont
+    // utilisé l'altitude pour le downscaling, ne valent plus pour cette source.
+    let weather_source = if variant.is_some() {
+        "alternative"
+    } else {
+        "main"
+    };
+    let weather_updated_at =
+        crate::weather::file::clear_sources(mode_dir, trace_id, &[weather_source])
+            .map_err(|error| {
+                eprintln!(
+                    "[meteo] invalidation après lissage d'altitude impossible trace={}: {}",
+                    trace_id, error
+                );
+                error
+            })
+            .ok();
+
     update_registry(&get_traces_path(mode_dir), |registry| {
         if let Some(entry) = registry.iter_mut().find(|trace| trace.id == trace_id) {
             match variant {
@@ -644,6 +662,9 @@ pub fn write_gpx_elevations_variant(
                     meta.gpx_hash = Some(hash);
                     meta.distance_m = stats.distance_m;
                 }
+            }
+            if let Some(latest) = weather_updated_at {
+                entry.weather_updated_at = latest;
             }
         }
         Ok(())

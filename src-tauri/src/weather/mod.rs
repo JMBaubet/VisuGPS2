@@ -14,6 +14,7 @@
 
 pub mod commands;
 pub mod file;
+pub mod open_meteo;
 pub mod sampling;
 pub mod types;
 

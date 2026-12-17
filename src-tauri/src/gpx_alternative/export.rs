@@ -123,6 +123,19 @@ pub(crate) fn publish(
     )?;
     let distance_m = stats.distance_m;
 
+    // La géométrie alternative vient de changer : ses prévisions météo ne
+    // décrivent plus le nouveau GPX. Les groupes restent conservés.
+    let weather_updated_at =
+        crate::weather::file::clear_sources(mode_dir, trace_id, &["alternative"])
+            .map_err(|error| {
+                eprintln!(
+                    "[meteo] invalidation alternative impossible trace={}: {}",
+                    trace_id, error
+                );
+                error
+            })
+            .ok();
+
     update_registry(&get_traces_path(mode_dir), |registry| {
         let entry = registry
             .iter_mut()
@@ -143,6 +156,9 @@ pub(crate) fn publish(
         meta.communes_status = None;
         meta.multiride_status = None;
         meta.multiride_complete = None;
+        if let Some(latest) = weather_updated_at {
+            entry.weather_updated_at = latest;
+        }
         Ok(())
     })?;
 

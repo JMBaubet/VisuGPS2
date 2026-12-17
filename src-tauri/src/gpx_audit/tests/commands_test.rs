@@ -844,6 +844,41 @@ fn test_revert_sets_needs_review_and_invalidates_analyses() {
     fs::create_dir_all(keyframes_path.parent().unwrap()).expect("dossier keyframes");
     fs::write(&keyframes_path, "{}").expect("keyframes de test");
 
+    let weather_path = crate::weather::file::file_path(&mode_dir, trace_id);
+    let weather_document = crate::weather::types::WeatherDocument {
+        version: 1,
+        trace_id: trace_id.to_string(),
+        groups: vec![crate::weather::types::WeatherGroup {
+            id: 1,
+            captain: "Jean".to_string(),
+            departure: "08:30".to_string(),
+            speed_kmh: 22.0,
+            variant: "main".to_string(),
+        }],
+        days: std::collections::BTreeMap::from([(
+            "2026-12-18".to_string(),
+            crate::weather::types::WeatherDay {
+                main: Some(crate::weather::types::WeatherSourceDay {
+                    fetched_at: "2026-12-17T12:00:00Z".to_string(),
+                    timezone: "Europe/Paris".to_string(),
+                    utc_offset_seconds: 3600,
+                    gpx_hash: "sha256:test".to_string(),
+                    model: "best_match".to_string(),
+                    hours: Vec::new(),
+                    samples: Vec::new(),
+                }),
+                alternative: None,
+            },
+        )]),
+    };
+    crate::weather::file::save_document(&weather_path, &weather_document)
+        .expect("cache météo de test");
+    {
+        let mut registry = load_registry(&get_traces_path(&mode_dir));
+        registry[0].weather_updated_at = Some("2026-12-17T12:00:00Z".to_string());
+        save_registry(&get_traces_path(&mode_dir), &registry).expect("registre");
+    }
+
     let updated = revert_impl(&mode_dir, trace_id).expect("le retour à auditer doit aboutir");
     assert_eq!(updated.audit_status, "needs_review");
     assert!(
@@ -862,6 +897,7 @@ fn test_revert_sets_needs_review_and_invalidates_analyses() {
     assert_eq!(entry.altimetrie_dplus_m, None);
     assert_eq!(entry.tunnels_status, None);
     assert_eq!(entry.tunnels_count, None);
+    assert_eq!(entry.weather_updated_at, None);
     // Les passages multiples ne sont pas invalidés par le retour à auditer.
     assert_eq!(entry.multiride_status.as_deref(), Some("validated"));
     assert_eq!(entry.multiride_complete, Some(true));
@@ -880,6 +916,11 @@ fn test_revert_sets_needs_review_and_invalidates_analyses() {
         crate::gpx_audit::archive::archive_path(&mode_dir, trace_id).exists(),
         "l'archive reste la base de la reprise"
     );
+    let weather = crate::weather::file::load_document(&weather_path, trace_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(weather.groups, weather_document.groups);
+    assert!(weather.days.is_empty());
 }
 
 #[test]

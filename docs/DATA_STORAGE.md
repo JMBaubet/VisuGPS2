@@ -434,6 +434,17 @@ récriture du GPX d'une source (audit, alternative, lissage d'altitude des
 tunnels) efface les données météo de cette source ; les groupes sont
 conservés.
 
+**Acquisition** : `weather_fetch_day` demande à Open-Meteo la date cible dans le
+fuseau local de l'opérateur, sur la plage 07:00–19:00, avec l'altitude du GPX
+par échantillon et par lots de 50 points. Les variables générales et les huit
+niveaux de pression du PRD sont demandés ; seul le niveau le plus proche de
+l'altitude du point est conservé (`windAtAltitude`, avec l'altitude réelle,
+l'écart et la mention `estimated` en repli). Un échec HTTP ou réseau, une
+journée entièrement vide ou une réponse incomplète n'écrit rien : le cache
+antérieur reste consultable. La date `fetchedAt` est l'horodatage UTC de
+l'écriture ; `weather_updated_at` du registre reprend la plus récente de toutes
+les sources et dates du circuit.
+
 ### `traces/{trace_id}/alternative/` — Trace alternative
 
 Trace **dérivée** d'une trace principale `clean`, créée depuis la vue Audit par

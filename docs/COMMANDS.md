@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (133 commandes)
+## Catalogue (134 commandes)
 
 ### Application
 
@@ -103,12 +103,14 @@ pub struct ModeInfo {
 > sont réservés aux commandes de profil, qui seront documentées avec elles.
 >
 > Un fichier météo illisible, d'une version inconnue ou rattaché à une autre
-> trace est signalé et n'est **jamais écrasé**.
+> trace est signalé et n'est **jamais écrasé**. Une récupération en échec
+> laisse également le cache précédent intact.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
 | `weather_load` | `async (app, trace_id: String) -> Result<WeatherDocumentView, String>` | Groupes et résumé des journées/sources d'un circuit ; document vide si `weather.json` n'existe pas encore. |
 | `weather_save_groups` | `async (app, trace_id: String, groups: Vec<WeatherGroup>) -> Result<WeatherDocumentView, String>` | Valide (**crans 1–10 uniques**, prénom non vide, `HH:MM`, vitesse positive, source `main`/`alternative`) et enregistre les groupes sans modifier les journées déjà récupérées. |
+| `weather_fetch_day` | `async (app, trace_id: String, variant: String, date: String, timezone: String) -> Result<WeatherDocumentView, String>` | Échantillonne le GPX de la source tous les 5 km, interroge Open-Meteo pour la date cible et la plage locale 07:00–19:00, écrit la source-date dans `weather.json` et met à jour `weather_updated_at`. |
 
 **Types** : `WeatherGroup` (`id`, `captain`, `departure`, `speedKmh`,
 `variant`), `WeatherSourceSummary` (`fetchedAt`, `timezone`,

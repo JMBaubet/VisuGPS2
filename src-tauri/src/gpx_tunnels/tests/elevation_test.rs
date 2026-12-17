@@ -454,3 +454,74 @@ fn write_gpx_elevations_variant_updates_only_the_alternative_meta() {
 
     super::cleanup(&mode_dir);
 }
+
+#[test]
+fn write_gpx_elevations_clears_only_the_weather_of_the_rewritten_source() {
+    use crate::weather::file as weather_file;
+    use crate::weather::types::{
+        WeatherDay, WeatherDocument, WeatherGroup, WeatherSourceDay,
+    };
+
+    let mode_dir = super::temp_mode_dir();
+    let trace_id = "trace-elevation-weather";
+    let gpx_path = get_trace_gpx_path(&mode_dir, trace_id, "trace.gpx");
+    std::fs::create_dir_all(gpx_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &gpx_path,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<gpx version=\"1.1\"><trk><trkseg>\n\
+<trkpt lat=\"45.000\" lon=\"6.000\"><ele>100.00</ele></trkpt>\n\
+<trkpt lat=\"45.001\" lon=\"6.000\"><ele>200.00</ele></trkpt>\n\
+</trkseg></trk></gpx>\n",
+    )
+    .unwrap();
+    let mut trace = super::trace_metadata(trace_id);
+    trace.weather_updated_at = Some("2026-12-17T12:00:00Z".to_string());
+    save_registry(&get_traces_path(&mode_dir), &[trace]).unwrap();
+
+    let source = WeatherSourceDay {
+        fetched_at: "2026-12-17T12:00:00Z".to_string(),
+        timezone: "Europe/Paris".to_string(),
+        utc_offset_seconds: 3600,
+        gpx_hash: "sha256:test".to_string(),
+        model: "best_match".to_string(),
+        hours: Vec::new(),
+        samples: Vec::new(),
+    };
+    let weather_path = weather_file::file_path(&mode_dir, trace_id);
+    let original = WeatherDocument {
+        version: 1,
+        trace_id: trace_id.to_string(),
+        groups: vec![WeatherGroup {
+            id: 1,
+            captain: "Jean".to_string(),
+            departure: "08:30".to_string(),
+            speed_kmh: 22.0,
+            variant: "main".to_string(),
+        }],
+        days: std::collections::BTreeMap::from([(
+            "2026-12-18".to_string(),
+            WeatherDay {
+                main: Some(source),
+                alternative: None,
+            },
+        )]),
+    };
+    weather_file::save_document(&weather_path, &original).unwrap();
+
+    let mut updates = BTreeMap::new();
+    updates.insert(1, Some(300.0));
+    assert!(write_gpx_elevations(&mode_dir, trace_id, &gpx_path, &updates).unwrap());
+
+    let after = weather_file::load_document(&weather_path, trace_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.groups, original.groups);
+    assert!(after.days.is_empty());
+    let entry = load_registry(&get_traces_path(&mode_dir))
+        .into_iter()
+        .find(|trace| trace.id == trace_id)
+        .unwrap();
+    assert_eq!(entry.weather_updated_at, None);
+    super::cleanup(&mode_dir);
+}

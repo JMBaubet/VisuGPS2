@@ -1,10 +1,20 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use crate::import_gpx::TracePoint;
+use serde_json::{json, Value};
 
+use crate::import_gpx::{
+    get_traces_path, load_registry, save_registry, TraceMetadata, TracePoint,
+};
+
+use super::commands::fetch_day_impl;
 use super::file;
-use super::sampling::sample_route;
+use super::open_meteo::{
+    build_query, compose_source_day, hourly_variables, parse_forecast_response,
+    select_wind_at_altitude, BATCH_SIZE,
+};
+use super::sampling::{sample_route, SampledPoint};
 use super::types::{
     WeatherDay, WeatherDocument, WeatherGroup, WeatherSample, WeatherSourceDay,
     WEATHER_FILE_VERSION,
@@ -58,6 +68,12 @@ fn source_day() -> WeatherSourceDay {
             wind_at_altitude: vec![None, None],
         }],
     }
+}
+
+fn source_day_at(fetched_at: &str) -> WeatherSourceDay {
+    let mut source = source_day();
+    source.fetched_at = fetched_at.to_string();
+    source
 }
 
 fn document(trace_id: &str) -> WeatherDocument {
@@ -220,6 +236,97 @@ fn absent_file_is_not_an_error() {
     let _ = fs::remove_dir_all(&mode);
 }
 
+#[test]
+fn latest_fetch_uses_all_days_and_both_sources() {
+    let mut document = document("trace-1");
+    document.days.insert(
+        "2026-12-19".to_string(),
+        WeatherDay {
+            main: Some(source_day_at("2026-12-17T15:00:00Z")),
+            alternative: Some(source_day_at("2026-12-17T14:00:00Z")),
+        },
+    );
+    assert_eq!(
+        file::latest_fetched_at(&document).as_deref(),
+        Some("2026-12-17T15:00:00Z")
+    );
+}
+
+#[test]
+fn storing_a_source_day_preserves_groups_and_the_other_source() {
+    let mode = temp_mode("store-day");
+    let mut original = document("trace-1");
+    original.days.get_mut("2026-12-18").unwrap().alternative = Some(source_day_at("2026-12-17T11:00:00Z"));
+    file::save_document(&file::file_path(&mode, "trace-1"), &original).unwrap();
+
+    let replacement = source_day_at("2026-12-17T16:00:00Z");
+    let (view, latest) = file::store_source_day(
+        &mode,
+        "trace-1",
+        "2026-12-18",
+        "main",
+        replacement,
+    )
+    .unwrap();
+    let loaded = file::load_document(&file::file_path(&mode, "trace-1"), "trace-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.groups, original.groups);
+    assert_eq!(
+        loaded.days["2026-12-18"].alternative.as_ref().unwrap().fetched_at,
+        "2026-12-17T11:00:00Z"
+    );
+    assert_eq!(
+        loaded.days["2026-12-18"].main.as_ref().unwrap().fetched_at,
+        "2026-12-17T16:00:00Z"
+    );
+    assert_eq!(view.days[0].date, "2026-12-18");
+    assert_eq!(latest.as_deref(), Some("2026-12-17T16:00:00Z"));
+}
+
+#[test]
+fn clearing_one_source_keeps_groups_and_the_other_source() {
+    let mode = temp_mode("clear-one");
+    let mut original = document("trace-1");
+    original.days.get_mut("2026-12-18").unwrap().alternative = Some(source_day_at("2026-12-17T11:00:00Z"));
+    file::save_document(&file::file_path(&mode, "trace-1"), &original).unwrap();
+
+    let latest = file::clear_sources(&mode, "trace-1", &["alternative"]).unwrap();
+    let loaded = file::load_document(&file::file_path(&mode, "trace-1"), "trace-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.groups, original.groups);
+    assert!(loaded.days["2026-12-18"].alternative.is_none());
+    assert!(loaded.days["2026-12-18"].main.is_some());
+    assert_eq!(latest.as_deref(), Some("2026-12-17T12:00:00Z"));
+}
+
+#[test]
+fn clearing_all_sources_removes_empty_days_but_keeps_groups() {
+    let mode = temp_mode("clear-all");
+    let original = document("trace-1");
+    file::save_document(&file::file_path(&mode, "trace-1"), &original).unwrap();
+
+    let latest = file::clear_sources(&mode, "trace-1", &["main"]).unwrap();
+    let loaded = file::load_document(&file::file_path(&mode, "trace-1"), "trace-1")
+        .unwrap()
+        .unwrap();
+    assert!(loaded.days.is_empty());
+    assert_eq!(loaded.groups, original.groups);
+    assert_eq!(latest, None);
+}
+
+#[test]
+fn clearing_sources_is_tolerant_when_no_weather_file_exists() {
+    let mode = temp_mode("clear-absent");
+    assert_eq!(
+        file::clear_sources(&mode, "trace-1", &["main"]).unwrap(),
+        None
+    );
+    assert!(file::clear_sources(&mode, "trace-1", &["autre"]).is_err());
+    let _ = fs::remove_dir_all(&mode);
+}
+
 fn sample_points() -> Vec<TracePoint> {
     vec![
         TracePoint {
@@ -292,4 +399,360 @@ fn sampling_accepts_a_single_point_without_inventing_a_heading() {
     assert_eq!(samples.len(), 1);
     assert_eq!(samples[0].heading_deg, 0.0);
     assert!(samples[0].marker);
+}
+
+fn sampled(count: usize) -> Vec<SampledPoint> {
+    (0..count)
+        .map(|index| SampledPoint {
+            distance_m: index as f64 * 5_000.0,
+            lat: 45.0 + index as f64 * 0.001,
+            lon: 2.0,
+            elevation_m: Some(800.0),
+            heading_deg: 90.0,
+            marker: true,
+        })
+        .collect()
+}
+
+fn test_trace_metadata() -> TraceMetadata {
+    serde_json::from_value(json!({
+        "id": "trace-1",
+        "name": "Trace météo de test",
+        "source": "test",
+        "source_url": null,
+        "activity_type": null,
+        "filename": "trace.gpx",
+        "import_date": "2026-01-01T00:00:00Z",
+        "stats": {
+            "start_point": { "lat": 45.0, "lon": 2.0, "alt": 100.0 },
+            "end_point": { "lat": 45.001, "lon": 2.001, "alt": 101.0 },
+            "distance_m": 150.0,
+            "positive_elevation_m": 1.0,
+            "negative_elevation_m": 0.0,
+            "alt_min_m": 100.0,
+            "alt_max_m": 101.0,
+            "points_count": 2,
+            "duration_s": null
+        },
+        "hash": "sha256:test"
+    }))
+    .expect("TraceMetadata de test")
+}
+
+fn setup_fetch_mode(name: &str) -> PathBuf {
+    let mode = temp_mode(name);
+    save_registry(
+        &get_traces_path(&mode),
+        &[test_trace_metadata()],
+    )
+    .expect("registre de test");
+    let gpx_path = mode.join("traces").join("trace-1").join("trace.gpx");
+    fs::create_dir_all(gpx_path.parent().unwrap()).unwrap();
+    fs::write(
+        &gpx_path,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<gpx version=\"1.1\" creator=\"test\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n\
+<trk><trkseg>\n\
+<trkpt lat=\"45.0000\" lon=\"2.0000\"><ele>100</ele></trkpt>\n\
+<trkpt lat=\"45.0010\" lon=\"2.0010\"><ele>101</ele></trkpt>\n\
+</trkseg></trk></gpx>\n",
+    )
+    .unwrap();
+    mode
+}
+
+fn fetched_source_day(fetched_at: &str) -> WeatherSourceDay {
+    WeatherSourceDay {
+        fetched_at: fetched_at.to_string(),
+        timezone: "Europe/Paris".to_string(),
+        utc_offset_seconds: 3600,
+        gpx_hash: "sha256:test".to_string(),
+        model: "best_match".to_string(),
+        hours: vec!["07:00".to_string(), "19:00".to_string()],
+        samples: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn fetch_day_stores_the_source_and_updates_registry_freshness() {
+    let mode = setup_fetch_mode("fetch-success");
+    let fetched = fetched_source_day("2026-12-17T16:00:00Z");
+    let view = fetch_day_impl(
+        &mode,
+        "trace-1",
+        "main",
+        "2026-12-18",
+        "Europe/Paris",
+        |_samples, _date, _timezone, _hash| async move {
+            Ok::<WeatherSourceDay, String>(fetched)
+        },
+    )
+    .await
+    .expect("récupération simulée");
+
+    assert_eq!(view.days.len(), 1);
+    let stored = file::load_document(&file::file_path(&mode, "trace-1"), "trace-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored.days["2026-12-18"].main.as_ref().unwrap().fetched_at,
+        "2026-12-17T16:00:00Z"
+    );
+    let entry = load_registry(&get_traces_path(&mode))
+        .into_iter()
+        .find(|trace| trace.id == "trace-1")
+        .unwrap();
+    assert_eq!(
+        entry.weather_updated_at.as_deref(),
+        Some("2026-12-17T16:00:00Z")
+    );
+    let _ = fs::remove_dir_all(&mode);
+}
+
+#[tokio::test]
+async fn a_failed_fetch_leaves_the_weather_cache_and_registry_untouched() {
+    let mode = setup_fetch_mode("fetch-failure");
+    let original = document("trace-1");
+    file::save_document(&file::file_path(&mode, "trace-1"), &original).unwrap();
+    let mut registry = load_registry(&get_traces_path(&mode));
+    registry[0].weather_updated_at = Some("2026-12-17T12:00:00Z".to_string());
+    save_registry(&get_traces_path(&mode), &registry).unwrap();
+
+    let result = fetch_day_impl(
+        &mode,
+        "trace-1",
+        "main",
+        "2026-12-18",
+        "Europe/Paris",
+        |_samples, _date, _timezone, _hash| async move {
+            Err::<WeatherSourceDay, String>("panne Open-Meteo simulée".to_string())
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert_eq!(
+        file::load_document(&file::file_path(&mode, "trace-1"), "trace-1")
+            .unwrap()
+            .unwrap(),
+        original
+    );
+    let entry = load_registry(&get_traces_path(&mode))
+        .into_iter()
+        .find(|trace| trace.id == "trace-1")
+        .unwrap();
+    assert_eq!(
+        entry.weather_updated_at.as_deref(),
+        Some("2026-12-17T12:00:00Z")
+    );
+    let _ = fs::remove_dir_all(&mode);
+}
+
+#[test]
+fn query_contains_all_variables_and_an_explicit_elevation() {
+    let samples = sampled(2);
+    let query: HashMap<&str, String> =
+        build_query(&samples, "2026-12-18", "Europe/Paris")
+            .into_iter()
+            .collect();
+    assert_eq!(query["latitude"], "45,45.001");
+    assert_eq!(query["longitude"], "2,2");
+    assert_eq!(query["elevation"], "800,800");
+    assert_eq!(query["start_date"], "2026-12-18");
+    assert_eq!(query["timezone"], "Europe/Paris");
+    assert_eq!(query["wind_speed_unit"], "kmh");
+    assert!(query["hourly"].contains("temperature_2m"));
+    assert!(query["hourly"].contains("wind_direction_850hPa"));
+    assert!(query["hourly"].contains("geopotential_height_700hPa"));
+    assert_eq!(hourly_variables().len(), 26);
+}
+
+#[test]
+fn query_omits_elevation_when_a_point_has_no_altitude() {
+    let mut samples = sampled(2);
+    samples[0].elevation_m = None;
+    let query: HashMap<&str, String> =
+        build_query(&samples, "2026-12-18", "Europe/Paris")
+            .into_iter()
+            .collect();
+    assert!(!query.contains_key("elevation"));
+}
+
+#[test]
+fn requests_are_split_into_fifty_point_batches() {
+    let samples = sampled(51);
+    let batches: Vec<&[SampledPoint]> = samples.chunks(BATCH_SIZE).collect();
+    assert_eq!(BATCH_SIZE, 50);
+    assert_eq!(batches.len(), 2);
+    assert_eq!(batches[0].len(), 50);
+    assert_eq!(batches[1].len(), 1);
+}
+
+fn hourly_fixture(date: &str, all_null: bool) -> Value {
+    let times: Vec<String> = (7..=19)
+        .map(|hour| format!("{}T{:02}:00", date, hour))
+        .collect();
+    let numeric = if all_null {
+        json!(vec![Value::Null; 13])
+    } else {
+        json!((0..13).map(|value| value as f64).collect::<Vec<_>>())
+    };
+    let code = if all_null {
+        json!(vec![Value::Null; 13])
+    } else {
+        json!(vec![61; 13])
+    };
+    let mut hourly = serde_json::Map::new();
+    hourly.insert("time".to_string(), json!(times));
+    for name in [
+        "temperature_2m",
+        "wind_speed_10m",
+        "wind_direction_10m",
+        "wind_gusts_10m",
+        "precipitation",
+        "sunshine_duration",
+        "cloud_cover",
+        "snowfall",
+        "freezing_level_height",
+    ] {
+        hourly.insert(name.to_string(), numeric.clone());
+    }
+    hourly.insert("weather_code".to_string(), code);
+    for (hpa, direction, height) in [("1000", 200.0, 100.0), ("850", 270.0, 1480.0)] {
+        hourly.insert(
+            format!("wind_direction_{}hPa", hpa),
+            json!(vec![direction; 13]),
+        );
+        hourly.insert(
+            format!("geopotential_height_{}hPa", hpa),
+            json!(vec![height; 13]),
+        );
+    }
+    json!({
+        "timezone": "Europe/Paris",
+        "utc_offset_seconds": 3600,
+        "elevation": 1490.0,
+        "hourly": hourly,
+    })
+}
+
+#[test]
+fn parser_selects_the_thirteen_local_hours_and_the_weather_code() {
+    let response = hourly_fixture("2026-12-18", false);
+    let parsed = parse_forecast_response(&response, 1, "2026-12-18").unwrap();
+    assert_eq!(parsed.timezone, "Europe/Paris");
+    assert_eq!(parsed.utc_offset_seconds, 3600);
+    let point = &parsed.points[0];
+    assert_eq!(point.temperature_c.len(), 13);
+    assert_eq!(point.temperature_c[0], Some(0.0));
+    assert_eq!(point.weather_code[0], Some(61));
+    assert_eq!(point.elevation_m, Some(1490.0));
+}
+
+#[test]
+fn parser_accepts_a_multi_point_array_and_rejects_a_count_mismatch() {
+    let first = hourly_fixture("2026-12-18", false);
+    let mut second = first.clone();
+    second["elevation"] = json!(200.0);
+    let parsed = parse_forecast_response(&json!([first, second]), 2, "2026-12-18").unwrap();
+    assert_eq!(parsed.points.len(), 2);
+    assert!(parse_forecast_response(&json!([second]), 2, "2026-12-18").is_err());
+}
+
+#[test]
+fn parser_refuses_a_missing_hour() {
+    let mut response = hourly_fixture("2026-12-18", false);
+    let times = response["hourly"]["time"].as_array_mut().unwrap();
+    times.retain(|time| time.as_str() != Some("2026-12-18T09:00"));
+    assert!(parse_forecast_response(&response, 1, "2026-12-18").is_err());
+}
+
+#[test]
+fn altitude_wind_picks_the_nearest_pressure_level() {
+    let response = hourly_fixture("2026-12-18", false);
+    let parsed = parse_forecast_response(&response, 1, "2026-12-18").unwrap();
+    let high = select_wind_at_altitude(&parsed.points[0].levels, Some(1490.0), 0).unwrap();
+    assert_eq!(high.level_hpa, 850);
+    assert_eq!(high.direction_deg, 270.0);
+    assert_eq!(high.level_height_m, Some(1480.0));
+    assert_eq!(high.gap_m, Some(10.0));
+    assert!(!high.estimated);
+
+    let low = select_wind_at_altitude(&parsed.points[0].levels, Some(150.0), 0).unwrap();
+    assert_eq!(low.level_hpa, 1000);
+    assert_eq!(low.gap_m, Some(50.0));
+}
+
+#[test]
+fn altitude_wind_marks_a_missing_geopotential_as_estimated() {
+    let response = hourly_fixture("2026-12-18", false);
+    let mut parsed = parse_forecast_response(&response, 1, "2026-12-18").unwrap();
+    let level = parsed.points[0]
+        .levels
+        .iter_mut()
+        .find(|level| level.hpa == 850)
+        .unwrap();
+    level.height_m = vec![None; 13];
+    let selected =
+        select_wind_at_altitude(&parsed.points[0].levels, Some(1490.0), 0).unwrap();
+    assert_eq!(selected.level_hpa, 850);
+    assert_eq!(selected.level_height_m, Some(1460.0));
+    assert!(selected.estimated);
+}
+
+#[test]
+fn composition_produces_the_thirteen_hour_arrays_and_uses_the_gpx_elevation() {
+    let response = hourly_fixture("2026-12-18", false);
+    let parsed = parse_forecast_response(&response, 1, "2026-12-18").unwrap();
+    let samples = vec![SampledPoint {
+        distance_m: 0.0,
+        lat: 45.0,
+        lon: 2.0,
+        elevation_m: None,
+        heading_deg: 90.0,
+        marker: true,
+    }];
+    let day = compose_source_day(
+        &samples,
+        &parsed.points,
+        &parsed.timezone,
+        parsed.utc_offset_seconds,
+        "sha256:test",
+    )
+    .unwrap();
+    assert_eq!(day.hours.len(), 13);
+    assert_eq!(day.hours[0], "07:00");
+    assert_eq!(day.samples[0].temperature_c.len(), 13);
+    assert_eq!(day.samples[0].elevation_m, Some(1490.0));
+    assert_eq!(day.samples[0].wind_at_altitude.len(), 13);
+    assert_eq!(
+        day.samples[0].wind_at_altitude[0]
+            .as_ref()
+            .unwrap()
+            .level_hpa,
+        850
+    );
+    assert_eq!(day.gpx_hash, "sha256:test");
+    assert!(day.fetched_at.ends_with('Z'));
+}
+
+#[test]
+fn composition_refuses_a_day_without_any_value() {
+    let response = hourly_fixture("2026-12-18", true);
+    let parsed = parse_forecast_response(&response, 1, "2026-12-18").unwrap();
+    let samples = vec![SampledPoint {
+        distance_m: 0.0,
+        lat: 45.0,
+        lon: 2.0,
+        elevation_m: Some(1490.0),
+        heading_deg: 90.0,
+        marker: true,
+    }];
+    assert!(compose_source_day(
+        &samples,
+        &parsed.points,
+        &parsed.timezone,
+        parsed.utc_offset_seconds,
+        "sha256:test"
+    )
+    .is_err());
 }

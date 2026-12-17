@@ -388,6 +388,60 @@ fn publish_removes_stale_analyses_keyframes_pauses_and_labels() {
 }
 
 #[test]
+fn publishing_an_alternative_clears_its_weather_cache_and_keeps_groups() {
+    use crate::weather::file as weather_file;
+    use crate::weather::types::{
+        WeatherDay, WeatherDocument, WeatherGroup, WeatherSourceDay,
+    };
+
+    let mode = test_mode_dir("publish_weather");
+    seed(&mode, "clean");
+    save_modified(&mode);
+
+    let mut document = WeatherDocument::new("id-1");
+    document.groups = vec![WeatherGroup {
+        id: 1,
+        captain: "Jean".to_string(),
+        departure: "08:30".to_string(),
+        speed_kmh: 22.0,
+        variant: "alternative".to_string(),
+    }];
+    document.days.insert(
+        "2026-12-18".to_string(),
+        WeatherDay {
+            main: None,
+            alternative: Some(WeatherSourceDay {
+                fetched_at: "2026-12-17T13:00:00Z".to_string(),
+                timezone: "Europe/Paris".to_string(),
+                utc_offset_seconds: 3600,
+                gpx_hash: "sha256:ancien".to_string(),
+                model: "best_match".to_string(),
+                hours: Vec::new(),
+                samples: Vec::new(),
+            }),
+        },
+    );
+    let weather_path = weather_file::file_path(&mode, "id-1");
+    weather_file::save_document(&weather_path, &document).expect("cache météo");
+    let mut registry = load_registry(&get_traces_path(&mode));
+    registry[0].weather_updated_at = Some("2026-12-17T13:00:00Z".to_string());
+    save_registry(&get_traces_path(&mode), &registry).expect("registre");
+
+    export::publish(&mode, "id-1").expect("publication");
+
+    let after = weather_file::load_document(&weather_path, "id-1")
+        .expect("lecture")
+        .expect("document");
+    assert_eq!(after.groups, document.groups, "les groupes sont conservés");
+    assert!(after.days.is_empty(), "la source alternative est invalidée");
+    let entry = load_registry(&get_traces_path(&mode))
+        .into_iter()
+        .find(|trace| trace.id == "id-1")
+        .expect("trace");
+    assert_eq!(entry.weather_updated_at, None);
+}
+
+#[test]
 fn publish_refuses_an_alternative_without_modifications() {
     let mode = test_mode_dir("publish_empty");
     seed(&mode, "clean");

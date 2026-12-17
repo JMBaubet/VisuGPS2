@@ -11,7 +11,7 @@ use crate::gpx_audit::pipeline::write_atomic;
 
 use super::types::{
     WeatherDay, WeatherDaySummary, WeatherDocument, WeatherDocumentView, WeatherGroup,
-    WeatherSourceSummary, WEATHER_FILE_VERSION,
+    WeatherSourceDay, WeatherSourceSummary, WEATHER_FILE_VERSION,
 };
 
 /// Nom du fichier, dans le dossier de la trace principale.
@@ -202,4 +202,110 @@ pub fn save_groups(
     document.groups = normalized;
     save_document(&path, &document)?;
     Ok(document_to_view(&document))
+}
+
+/// Date de récupération la plus récente du document, toutes sources/dates
+/// confondues. Une date illisible est ignorée.
+pub fn latest_fetched_at(document: &WeatherDocument) -> Option<String> {
+    let mut best: Option<(chrono::DateTime<chrono::FixedOffset>, String)> = None;
+    for day in document.days.values() {
+        for source in [day.main.as_ref(), day.alternative.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(&source.fetched_at) {
+                let replace = best
+                    .as_ref()
+                    .map(|(current, _)| parsed > *current)
+                    .unwrap_or(true);
+                if replace {
+                    best = Some((parsed, source.fetched_at.clone()));
+                }
+            }
+        }
+    }
+    best.map(|(_, value)| value)
+}
+
+/// Enregistre les données d'une source pour une date, sans toucher aux
+/// groupes ni à l'autre source.
+///
+/// Retourne la vue à renvoyer au frontend et la date de récupération la plus
+/// récente du document, destinée au résumé du registre.
+pub fn store_source_day(
+    mode_dir: &Path,
+    trace_id: &str,
+    date: &str,
+    variant: &str,
+    source: WeatherSourceDay,
+) -> Result<(WeatherDocumentView, Option<String>), String> {
+    if variant != "main" && variant != "alternative" {
+        return Err(format!(
+            "Source météo invalide : « {} » (main ou alternative attendu).",
+            variant
+        ));
+    }
+    let _guard = WEATHER_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = file_path(mode_dir, trace_id);
+    let mut document =
+        load_document(&path, trace_id)?.unwrap_or_else(|| WeatherDocument::new(trace_id));
+    let day = document.days.entry(date.to_string()).or_insert(WeatherDay {
+        main: None,
+        alternative: None,
+    });
+    if variant == "main" {
+        day.main = Some(source);
+    } else {
+        day.alternative = Some(source);
+    }
+    save_document(&path, &document)?;
+    Ok((
+        document_to_view(&document),
+        latest_fetched_at(&document),
+    ))
+}
+
+/// Efface les données météo des sources indiquées, sur toutes les dates.
+///
+/// Les groupes restent intacts ; une journée qui n'a plus aucune source est
+/// retirée. Retourne la date de récupération la plus récente encore présente.
+pub fn clear_sources(
+    mode_dir: &Path,
+    trace_id: &str,
+    sources: &[&str],
+) -> Result<Option<String>, String> {
+    for source in sources {
+        if *source != "main" && *source != "alternative" {
+            return Err(format!(
+                "Source météo invalide : « {} » (main ou alternative attendu).",
+                source
+            ));
+        }
+    }
+    let _guard = WEATHER_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let path = file_path(mode_dir, trace_id);
+    let Some(mut document) = load_document(&path, trace_id)? else {
+        return Ok(None);
+    };
+    let before = document.clone();
+    for day in document.days.values_mut() {
+        for source in sources {
+            match *source {
+                "main" => day.main = None,
+                "alternative" => day.alternative = None,
+                _ => {}
+            }
+        }
+    }
+    document
+        .days
+        .retain(|_, day| day.main.is_some() || day.alternative.is_some());
+    if document != before {
+        save_document(&path, &document)?;
+    }
+    Ok(latest_fetched_at(&document))
 }

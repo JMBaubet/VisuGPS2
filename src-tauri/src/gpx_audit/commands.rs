@@ -581,6 +581,21 @@ pub fn validate_impl(
             trace_id, error
         );
     }
+    // Le GPX principal vient d'être réécrit et l'alternative supprimée : leurs
+    // prévisions météo deviennent caduques. Les groupes sont conservés.
+    let weather_updated_at = crate::weather::file::clear_sources(
+        mode_dir,
+        trace_id,
+        &["main", "alternative"],
+    )
+    .map_err(|error| {
+        eprintln!(
+            "[meteo] invalidation après audit impossible trace={}: {}",
+            trace_id, error
+        );
+        error
+    })
+    .ok();
 
     // 9. Registre : statut d'audit, stats et hash — sous le verrou du registre,
     //    car une autre commande peut écrire pendant que l'audit s'applique (la
@@ -618,6 +633,9 @@ pub fn validate_impl(
         entry.tunnels_validated_count = None;
         // La trace alternative a été supprimée (étape 8quater).
         entry.alternative = None;
+        if let Some(latest) = weather_updated_at {
+            entry.weather_updated_at = latest;
+        }
         Ok(entry.clone())
     })?;
 
@@ -808,6 +826,19 @@ pub fn revert_impl(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, Str
             trace_id, error
         );
     }
+    let weather_updated_at = crate::weather::file::clear_sources(
+        mode_dir,
+        trace_id,
+        &["main", "alternative"],
+    )
+    .map_err(|error| {
+        eprintln!(
+            "[meteo] invalidation après retour d'audit impossible trace={}: {}",
+            trace_id, error
+        );
+        error
+    })
+    .ok();
 
     let updated = update_registry(&traces_path, |registry| {
         let entry = registry
@@ -825,6 +856,9 @@ pub fn revert_impl(mode_dir: &Path, trace_id: &str) -> Result<TraceMetadata, Str
         entry.tunnels_count = None;
         entry.tunnels_validated_count = None;
         entry.alternative = None;
+        if let Some(latest) = weather_updated_at {
+            entry.weather_updated_at = latest;
+        }
         Ok(entry.clone())
     })?;
     println!("[audit] trace repassée à auditer trace={}", trace_id);

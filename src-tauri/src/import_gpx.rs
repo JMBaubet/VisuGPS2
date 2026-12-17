@@ -997,7 +997,7 @@ pub(crate) fn build_geojson_feature(coords: Vec<[f64; 2]>, id: &str, name: &str)
 /// Réutilise le même pattern d'itération et la formule Haversine que
 /// `compute_stats`. Le premier point a `distance_m = 0`. La distance
 /// cumulée est calculée en 3D (Haversine + delta_alt).
-fn extract_points_with_distance(gpx: &gpx::Gpx) -> Result<Vec<TracePoint>, String> {
+pub(crate) fn extract_points_with_distance(gpx: &gpx::Gpx) -> Result<Vec<TracePoint>, String> {
     let mut points: Vec<TracePoint> = Vec::new();
     let mut cumulated_distance = 0.0_f64;
     let mut prev: Option<(f64, f64, Option<f64>)> = None; // (lat, lon, alt)
