@@ -55,17 +55,6 @@
           :title="pencilTitle"
           @click="editerCircuit"
         />
-        <!-- Gérer les groupes : visible au survol uniquement -->
-        <v-btn
-          class="action-btn"
-          :class="{ 'action-btn--hidden': !isHovering }"
-          icon="mdi-account-group"
-          variant="text"
-          density="comfortable"
-          size="small"
-          title="Gérer les groupes"
-          @click=""
-        />
         <!-- Gérer la météo : visible au survol uniquement -->
         <v-btn
           class="action-btn"
@@ -74,8 +63,9 @@
           variant="text"
           density="comfortable"
           size="small"
-          title="Gérer la météo"
-          @click=""
+          :color="weatherColor"
+          :title="weatherTitle"
+          @click="gererMeteo"
         />
         <!-- Visualiser : visible au survol uniquement -->
         <v-btn
@@ -615,7 +605,7 @@
  * Composant affichant une carte de circuit (trace GPX importée).
  *
  * Deux lignes d'icônes d'action (masquées par opacité hors survol) :
- *  - ligne de titre : Éditer, Gérer les groupes, Gérer la météo, Visualiser ;
+ *  - ligne de titre : Éditer, Gérer la météo, Visualiser ;
  *  - ligne Distance / Dénivelé : Anomalies de la source (mdi-map-marker-path),
  *    Passages multiples (mdi-repeat), Terrain, Communes (mdi-city), Supprimer,
  *    Exporter, Info, Affichage, Favoris.
@@ -691,7 +681,9 @@ import { useSettingsStore } from '../../stores/settings'
 import { useUiStore } from '../../stores/ui'
 import type { ViewportAspect } from '../../algorithms/keyframeGenerator'
 import { loadEditionRatio } from '../../utils/editionProgress'
+import { useWeatherClock } from '../../composables/useWeatherClock'
 import { useCircuitInfo } from '../../composables/useCircuitInfo'
+import { weatherFreshness } from '../../utils/weatherFreshness'
 import {
   computeCircuitStatusDisplay,
   type CircuitAlternativeStatus,
@@ -730,6 +722,7 @@ const tunnelsStore = useTunnelsStore()
 const editionStore = useEditionStore()
 const settingsStore = useSettingsStore()
 const ui = useUiStore()
+const now = useWeatherClock()
 
 // Synthèse du volet Info, chargée à la première ouverture de la section.
 const {
@@ -738,6 +731,16 @@ const {
   error: infoError,
   load: loadInfo,
 } = useCircuitInfo()
+
+const weatherColor = computed(() =>
+  weatherFreshness(props.trace.weather_updated_at, now.value).color,
+)
+
+const weatherTitle = computed(() => {
+  const freshness = weatherFreshness(props.trace.weather_updated_at, now.value)
+  if (freshness.level === 'none') return 'Gérer la météo'
+  return `Météo — ${freshness.label.toLowerCase()} (${freshness.ageLabel})`
+})
 
 /** Total des modifications manuelles de la trace (déports + reroutages). */
 const auditEditTotal = computed(() => {
@@ -1621,6 +1624,10 @@ function voirMultiride() {
 }
 
 /** Lance la visualisation 3D du circuit. */
+function gererMeteo(): void {
+  void router.push({ name: 'weather', query: { traceId: props.trace.id } })
+}
+
 async function visualiserCircuit() {
   // Recharger les informations des écrans pour détecter en temps réel un branchement
   await appStore.loadDisplays()

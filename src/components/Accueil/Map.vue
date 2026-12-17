@@ -20,6 +20,7 @@
  * - Couleurs lues dans settingsStore (namespace Carte.*), fallback sur défauts
  */
 import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import mapboxgl from 'mapbox-gl'
 import 'mapbox-gl/dist/mapbox-gl.css'
 import { useSettingsStore } from '../../stores/settings'
@@ -30,6 +31,7 @@ import { useOsmStore } from '../../stores/osm'
 import { useHermesStore } from '../../stores/hermes'
 import { datasetGeometries } from '../../utils/hermesGeometry'
 import { hexToRgbaString } from '../../utils/materialColors'
+import { weatherFreshness } from '../../utils/weatherFreshness'
 
 // --- Stores ---
 
@@ -38,6 +40,7 @@ const tracesStore = useTracesStore()
 const appStore = useAppStore()
 const osmStore = useOsmStore()
 const hermesStore = useHermesStore()
+const router = useRouter()
 
 // --- Références ---
 
@@ -758,7 +761,9 @@ async function onPopupToggleDisplay(traceId: string) {
 /** Placeholders pour les actions non câblées (éditer, groupes, météo). */
 function onPopupEdit(_traceId: string) { /* TODO : édition de la trace */ }
 function onPopupManageGroups(_traceId: string) { /* TODO : gestion des groupes */ }
-function onPopupManageWeather(_traceId: string) { /* TODO : gestion de la météo */ }
+function onPopupManageWeather(traceId: string) {
+  void router.push({ name: 'weather', query: { traceId } })
+}
 
 /** Reconstruit le contenu du popup courant selon son mode (point ou cluster). */
 function rebuildCurrentPopup() {
@@ -866,7 +871,16 @@ function buildPopupContent(trace: TraceMetadata): HTMLElement {
 
   actions.appendChild(createActionButton('mdi-pencil', 'Éditer', onPopupEdit, trace.id))
   actions.appendChild(createActionButton('mdi-account-group', 'Gérer les groupes…', onPopupManageGroups, trace.id))
-  actions.appendChild(createActionButton('mdi-sun-thermometer-outline', 'Gérer la météo…', onPopupManageWeather, trace.id))
+  const weather = weatherFreshness(trace.weather_updated_at, Date.now())
+  actions.appendChild(createActionButton(
+    'mdi-sun-thermometer-outline',
+    weather.level === 'none'
+      ? 'Gérer la météo…'
+      : `Gérer la météo — ${weather.label.toLowerCase()} (${weather.ageLabel})`,
+    onPopupManageWeather,
+    trace.id,
+    weather.level === 'none' ? undefined : weather.color,
+  ))
 
   container.appendChild(actions)
   return container

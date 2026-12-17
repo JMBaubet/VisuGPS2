@@ -49,6 +49,13 @@ const router = createRouter({
       component: () => import('../views/Hermes.vue')
     },
     {
+      // Préparation et visualisation météo — lazy loading pour ne pas embarquer
+      // Mapbox dans le bundle principal.
+      path: '/weather',
+      name: 'weather',
+      component: () => import('../views/Weather.vue')
+    },
+    {
       path: '/screen-bis',
       name: 'screenBis',
       component: ScreenBis
