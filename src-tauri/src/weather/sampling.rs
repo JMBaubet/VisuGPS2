@@ -11,9 +11,6 @@ use crate::import_gpx::TracePoint;
 /// Pas par défaut de la grille météo.
 pub const DEFAULT_STEP_M: f64 = 5_000.0;
 
-/// Demi-fenêtre du cap local (préconisation du PRD §4.3).
-const HEADING_WINDOW_M: f64 = 500.0;
-
 /// Point de la grille météo, avant association des valeurs horaires.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SampledPoint {
@@ -21,7 +18,6 @@ pub struct SampledPoint {
     pub lat: f64,
     pub lon: f64,
     pub elevation_m: Option<f64>,
-    pub heading_deg: f64,
     pub marker: bool,
 }
 
@@ -74,7 +70,6 @@ pub fn sample_route_with_marker_interval(
             lat: points[0].lat,
             lon: points[0].lon,
             elevation_m: points[0].alt,
-            heading_deg: 0.0,
             marker: true,
         }];
     }
@@ -96,7 +91,6 @@ pub fn sample_route_with_marker_interval(
                 lat: position.lat,
                 lon: position.lon,
                 elevation_m: position.elevation_m,
-                heading_deg: heading_at(points, target, total),
                 marker: is_marker(target, marker_step),
             }
         })
@@ -106,22 +100,6 @@ pub fn sample_route_with_marker_interval(
 fn is_marker(distance_m: f64, step_m: f64) -> bool {
     let ratio = distance_m / step_m;
     (ratio - ratio.round()).abs() < 1e-6
-}
-
-fn heading_at(points: &[TracePoint], distance_m: f64, total_m: f64) -> f64 {
-    let start = (distance_m - HEADING_WINDOW_M).max(0.0);
-    let end = (distance_m + HEADING_WINDOW_M).min(total_m);
-    if end - start < 1.0 {
-        return 0.0;
-    }
-    let start_position = interpolate_position(points, start);
-    let end_position = interpolate_position(points, end);
-    bearing_deg(
-        start_position.lat,
-        start_position.lon,
-        end_position.lat,
-        end_position.lon,
-    )
 }
 
 fn interpolate_position(points: &[TracePoint], target_m: f64) -> Position {
@@ -162,16 +140,4 @@ fn position_of(point: &TracePoint) -> Position {
         lon: point.lon,
         elevation_m: point.alt,
     }
-}
-
-fn bearing_deg(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    if (lat1 - lat2).abs() < f64::EPSILON && (lon1 - lon2).abs() < f64::EPSILON {
-        return 0.0;
-    }
-    let phi1 = lat1.to_radians();
-    let phi2 = lat2.to_radians();
-    let delta_lon = (lon2 - lon1).to_radians();
-    let y = delta_lon.sin() * phi2.cos();
-    let x = phi1.cos() * phi2.sin() - phi1.sin() * phi2.cos() * delta_lon.cos();
-    (y.atan2(x).to_degrees() + 360.0) % 360.0
 }

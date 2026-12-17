@@ -15,7 +15,7 @@ use super::open_meteo::{
     build_query, compose_source_day, hourly_variables, parse_forecast_response,
     select_wind_at_altitude, BATCH_SIZE,
 };
-use super::profile::{build_profile, headwind_component, sample_profile_route};
+use super::profile::{build_profile, sample_profile_route};
 use super::sampling::{sample_route, SampledPoint};
 use super::types::{
     WeatherDay, WeatherDocument, WeatherGroup, WeatherSample, WeatherSourceDay,
@@ -55,7 +55,6 @@ fn source_day() -> WeatherSourceDay {
             lat: 45.0,
             lon: 2.0,
             elevation_m: Some(850.0),
-            heading_deg: 90.0,
             marker: true,
             temperature_c: vec![Some(4.0), None],
             wind_kmh: vec![Some(12.0), Some(14.0)],
@@ -376,19 +375,7 @@ fn sampling_does_not_duplicate_an_end_on_a_step() {
 }
 
 #[test]
-fn sampling_heading_follows_the_route() {
-    let samples = sample_route(&sample_points(), 5_000.0);
-    for sample in samples {
-        assert!(
-            (sample.heading_deg - 90.0).abs() < 0.5,
-            "cap est attendu, obtenu {}",
-            sample.heading_deg
-        );
-    }
-}
-
-#[test]
-fn sampling_accepts_a_single_point_without_inventing_a_heading() {
+fn sampling_accepts_a_single_point() {
     let samples = sample_route(
         &[TracePoint {
             lat: 45.0,
@@ -399,7 +386,6 @@ fn sampling_accepts_a_single_point_without_inventing_a_heading() {
         5_000.0,
     );
     assert_eq!(samples.len(), 1);
-    assert_eq!(samples[0].heading_deg, 0.0);
     assert!(samples[0].marker);
 }
 
@@ -410,7 +396,6 @@ fn sampled(count: usize) -> Vec<SampledPoint> {
             lat: 45.0 + index as f64 * 0.001,
             lon: 2.0,
             elevation_m: Some(800.0),
-            heading_deg: 90.0,
             marker: true,
         })
         .collect()
@@ -567,7 +552,6 @@ fn profile_sample(distance_m: f64) -> WeatherSample {
         lat: 45.0,
         lon: 2.0,
         elevation_m: Some(800.0),
-        heading_deg: 90.0,
         marker: true,
         temperature_c: constant_series(10.0),
         wind_kmh: constant_series(20.0),
@@ -613,7 +597,6 @@ fn profile_route(distances: &[f64]) -> Vec<SampledPoint> {
             lat: 45.0,
             lon: 2.0,
             elevation_m: Some(800.0),
-            heading_deg: 90.0,
             marker: true,
         })
         .collect()
@@ -744,63 +727,6 @@ fn profile_sampling_marks_every_five_km() {
         .map(|point| point.distance_m)
         .collect();
     assert_eq!(marker_distances, vec![0.0, 5_000.0, 10_000.0]);
-}
-
-#[test]
-fn trace_colors_use_the_signed_headwind_component() {
-    assert!((headwind_component(20.0, 90.0, 90.0) - 20.0).abs() < 1e-9);
-    assert!((headwind_component(20.0, 270.0, 90.0) + 20.0).abs() < 1e-9);
-    assert!(headwind_component(20.0, 0.0, 90.0).abs() < 1e-9);
-
-    let source = profile_source(vec![profile_sample(0.0)]);
-    let route = profile_route(&[0.0]);
-    let headwind = build_profile(
-        "trace-1",
-        &profile_group("08:00", 20.0),
-        "2026-12-18",
-        &source,
-        &route,
-    )
-    .unwrap();
-    assert_ne!(headwind.trace_stops[0].color, "#78909C");
-
-    let mut calm_sample = profile_sample(0.0);
-    calm_sample.wind_kmh = constant_series(0.5);
-    let calm = build_profile(
-        "trace-1",
-        &profile_group("08:00", 20.0),
-        "2026-12-18",
-        &profile_source(vec![calm_sample]),
-        &route,
-    )
-    .unwrap();
-    assert_eq!(calm.trace_stops[0].color, "#78909C");
-}
-
-#[test]
-fn trace_stops_are_capped_for_long_routes() {
-    let source = profile_source(vec![profile_sample(0.0)]);
-    let route: Vec<SampledPoint> = (0..1_000)
-        .map(|index| SampledPoint {
-            distance_m: f64::from(index),
-            lat: 45.0,
-            lon: 2.0,
-            elevation_m: Some(800.0),
-            heading_deg: 90.0,
-            marker: index % 5_000 == 0,
-        })
-        .collect();
-    let profile = build_profile(
-        "trace-1",
-        &profile_group("08:00", 20.0),
-        "2026-12-18",
-        &source,
-        &route,
-    )
-    .unwrap();
-    assert!(profile.trace_stops.len() <= 500);
-    assert_eq!(profile.trace_stops.first().unwrap().progress, 0.0);
-    assert_eq!(profile.trace_stops.last().unwrap().progress, 1.0);
 }
 
 #[test]
@@ -994,7 +920,6 @@ fn composition_produces_the_thirteen_hour_arrays_and_uses_the_gpx_elevation() {
         lat: 45.0,
         lon: 2.0,
         elevation_m: None,
-        heading_deg: 90.0,
         marker: true,
     }];
     let day = compose_source_day(
@@ -1030,7 +955,6 @@ fn composition_refuses_a_day_without_any_value() {
         lat: 45.0,
         lon: 2.0,
         elevation_m: Some(1490.0),
-        heading_deg: 90.0,
         marker: true,
     }];
     assert!(compose_source_day(

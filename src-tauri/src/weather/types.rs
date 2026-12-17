@@ -104,7 +104,6 @@ pub struct WeatherSample {
     pub lat: f64,
     pub lon: f64,
     pub elevation_m: Option<f64>,
-    pub heading_deg: f64,
     /// Vrai pour les points affichés tous les 5 km (départ compris).
     pub marker: bool,
     pub temperature_c: Vec<Option<f64>>,

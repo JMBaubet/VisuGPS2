@@ -432,7 +432,6 @@ pub(crate) fn compose_source_day(
             lat: sample.lat,
             lon: sample.lon,
             elevation_m: elevation,
-            heading_deg: sample.heading_deg,
             marker: sample.marker,
             temperature_c: point.temperature_c.clone(),
             wind_kmh: point.wind_kmh.clone(),

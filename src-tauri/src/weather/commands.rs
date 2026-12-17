@@ -167,7 +167,7 @@ pub async fn weather_fetch_day(
 
 /// Construit le profil de passage d'un groupe à partir du cache météo.
 ///
-/// Le GPX source est relu pour calculer les distances et les caps ; son
+/// Le GPX source est relu pour calculer les distances le long du parcours ; son
 /// empreinte doit correspondre à celle enregistrée lors de la récupération. Un
 /// profil ne déclenche aucun appel réseau et ne modifie aucun fichier.
 pub(crate) fn profile_impl(
@@ -227,7 +227,7 @@ pub(crate) fn profile_impl(
     build_profile(trace_id, group, date, source, &route)
 }
 
-/// Profil de passage d'un groupe : courbes, marqueurs et couleurs de trace.
+/// Profil de passage d'un groupe : courbes et marqueurs.
 #[tauri::command]
 pub async fn weather_profile(
     app: AppHandle,

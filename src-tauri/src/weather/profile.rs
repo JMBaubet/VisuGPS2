@@ -17,15 +17,9 @@ use super::types::{WeatherGroup, WeatherSample, WeatherSourceDay};
 const PROFILE_STEP_M: f64 = 500.0;
 const MAX_PROFILE_SAMPLES: f64 = 1_999.0;
 const MARKER_STEP_M: f64 = 5_000.0;
-const MAX_TRACE_STOPS: usize = 500;
 const HOUR_START_MINUTES: f64 = 7.0 * 60.0;
 const HOUR_END_MINUTES: f64 = 19.0 * 60.0;
 const HOURS: usize = 13;
-const HEADWIND_LIMIT_KMH: f64 = 30.0;
-const TRACE_MISSING_COLOR: &str = "#78909C";
-const TRACE_TAILWIND: [u8; 3] = [46, 125, 50];
-const TRACE_CROSSWIND: [u8; 3] = [249, 168, 37];
-const TRACE_HEADWIND: [u8; 3] = [198, 40, 40];
 
 const EXPECTED_HOURS: [&str; HOURS] = [
     "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00",
@@ -44,7 +38,6 @@ pub struct WeatherProfilePoint {
     /// Vrai tous les 5 km (départ compris), pour les widgets de carte.
     pub marker: bool,
     pub elevation_m: Option<f64>,
-    pub heading_deg: f64,
     pub temperature_c: Option<f64>,
     pub wind_kmh: Option<f64>,
     pub wind_gust_kmh: Option<f64>,
@@ -52,15 +45,6 @@ pub struct WeatherProfilePoint {
     pub precipitation_mm: Option<f64>,
     pub cloud_cover_pct: Option<f64>,
     pub weather_code: Option<u16>,
-}
-
-/// Arrêt de couleur pour le `line-gradient` de la trace.
-#[derive(Serialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct WeatherTraceStop {
-    /// Progression normalisée sur la longueur de la trace (0 à 1).
-    pub progress: f64,
-    pub color: String,
 }
 
 /// Profil complet d'un groupe pour une date.
@@ -77,7 +61,6 @@ pub struct WeatherProfile {
     pub departure_utc_ms: i64,
     pub total_distance_m: f64,
     pub points: Vec<WeatherProfilePoint>,
-    pub trace_stops: Vec<WeatherTraceStop>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,7 +190,6 @@ pub fn build_profile(
             passage_utc_ms,
             marker: sample.marker,
             elevation_m: sample.elevation_m,
-            heading_deg: sample.heading_deg,
             temperature_c: value(ScalarField::Temperature),
             wind_kmh: value(ScalarField::Wind),
             wind_gust_kmh: value(ScalarField::Gust),
@@ -218,7 +200,6 @@ pub fn build_profile(
         });
     }
 
-    let trace_stops = build_trace_stops(&points, total_distance_m);
     Ok(WeatherProfile {
         trace_id: trace_id.to_string(),
         group_id: group.id,
@@ -230,7 +211,6 @@ pub fn build_profile(
         departure_utc_ms,
         total_distance_m,
         points,
-        trace_stops,
     })
 }
 
@@ -335,79 +315,4 @@ fn code_at(samples: &[WeatherSample], distance: f64, minutes: f64) -> Option<u16
         .round()
         .clamp(0.0, (HOURS - 1) as f64) as usize;
     sample.weather_code.get(hour).copied().flatten()
-}
-
-pub(crate) fn headwind_component(
-    wind_kmh: f64,
-    wind_direction_deg: f64,
-    heading_deg: f64,
-) -> f64 {
-    let relative = ((wind_direction_deg - heading_deg + 540.0).rem_euclid(360.0)) - 180.0;
-    wind_kmh * relative.to_radians().cos()
-}
-
-fn trace_color(point: &WeatherProfilePoint) -> String {
-    let (Some(wind), Some(direction)) = (point.wind_kmh, point.wind_direction_deg) else {
-        return TRACE_MISSING_COLOR.to_string();
-    };
-    if wind < 1.0 {
-        return TRACE_MISSING_COLOR.to_string();
-    }
-    let component =
-        headwind_component(wind, direction, point.heading_deg).clamp(-HEADWIND_LIMIT_KMH, HEADWIND_LIMIT_KMH);
-    let position = (component + HEADWIND_LIMIT_KMH) / (2.0 * HEADWIND_LIMIT_KMH);
-    let color = if position < 0.5 {
-        blend(TRACE_TAILWIND, TRACE_CROSSWIND, position * 2.0)
-    } else {
-        blend(
-            TRACE_CROSSWIND,
-            TRACE_HEADWIND,
-            (position - 0.5) * 2.0,
-        )
-    };
-    format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2])
-}
-
-fn blend(first: [u8; 3], second: [u8; 3], fraction: f64) -> [u8; 3] {
-    let fraction = fraction.clamp(0.0, 1.0);
-    let channel = |index: usize| {
-        (f64::from(first[index]) + (f64::from(second[index]) - f64::from(first[index])) * fraction)
-            .round() as u8
-    };
-    [channel(0), channel(1), channel(2)]
-}
-
-fn build_trace_stops(
-    points: &[WeatherProfilePoint],
-    total_distance_m: f64,
-) -> Vec<WeatherTraceStop> {
-    if points.is_empty() {
-        return Vec::new();
-    }
-    let mut indices = Vec::new();
-    if points.len() <= MAX_TRACE_STOPS {
-        indices.extend(0..points.len());
-    } else {
-        for step in 0..MAX_TRACE_STOPS {
-            let index = step * (points.len() - 1) / (MAX_TRACE_STOPS - 1);
-            if indices.last().copied() != Some(index) {
-                indices.push(index);
-            }
-        }
-    }
-    indices
-        .into_iter()
-        .map(|index| {
-            let point = &points[index];
-            let progress = if total_distance_m > 0.0 {
-                (point.distance_m / total_distance_m).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            WeatherTraceStop {
-                progress,
-                color: trace_color(point),
-            }
-        })
-        .collect()
 }
