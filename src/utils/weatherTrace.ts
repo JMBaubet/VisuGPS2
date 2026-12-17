@@ -5,7 +5,7 @@
  * trace, puis confrontée au vent interpolé au même point de passage. La teinte
  * de base encode la direction relative du vent (face, 3/4 face, 3/4 dos, dos)
  * et l'intensité de la variante Vuetify encode la force par paliers de
- * 10 km/h, de `lighten-4` à `darken-4`. Le calcul est volontairement
+ * 10 km/h, de `lighten-3` à `darken-4`. Le calcul est volontairement
  * indépendant du profil météo : celui-ci fournit le vent, mais les arrêts de
  * couleur ne sont pas précalculés côté Rust.
  */
@@ -37,7 +37,6 @@ interface WindAtDistance {
 }
 
 type VuetifyWindShade =
-  | 'lighten4'
   | 'lighten3'
   | 'lighten2'
   | 'lighten1'
@@ -75,15 +74,14 @@ const WIND_SPEED_SHADES: {
   maxKmh: number
   shade: VuetifyWindShade
 }[] = [
-  { maxKmh: 10, shade: 'lighten4' },
-  { maxKmh: 20, shade: 'lighten3' },
-  { maxKmh: 30, shade: 'lighten2' },
-  { maxKmh: 40, shade: 'lighten1' },
-  { maxKmh: 50, shade: 'base' },
-  { maxKmh: 60, shade: 'darken1' },
-  { maxKmh: 70, shade: 'darken2' },
-  { maxKmh: 80, shade: 'darken3' },
-  { maxKmh: Number.POSITIVE_INFINITY, shade: 'darken4' },
+  { maxKmh: 10, shade: 'lighten3' },
+  { maxKmh: 20, shade: 'lighten2' },
+  { maxKmh: 30, shade: 'lighten1' },
+  { maxKmh: 40, shade: 'base' },
+  { maxKmh: 50, shade: 'darken1' },
+  { maxKmh: 60, shade: 'darken2' },
+  { maxKmh: 70, shade: 'darken3' },
+  { maxKmh: 80, shade: 'darken4' },
 ]
 
 /** Légende de la palette : teinte de direction et rampe de force. */
@@ -92,7 +90,7 @@ export const TRACE_WIND_DIRECTIONS = WIND_DIRECTION_PALETTES.map(
     key: direction.key,
     label: direction.label,
     color: direction.colors.base,
-    gradient: `linear-gradient(90deg, ${direction.colors.lighten4}, ${direction.colors.darken4})`,
+    gradient: `linear-gradient(90deg, ${direction.colors.lighten3}, ${direction.colors.darken4})`,
   }),
 )
 
