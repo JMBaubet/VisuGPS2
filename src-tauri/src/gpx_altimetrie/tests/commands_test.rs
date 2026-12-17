@@ -102,6 +102,7 @@ fn seed_registry(mode_dir: &Path, trace_id: &str, validated: bool) {
         tunnels_count: None,
         tunnels_validated_count: None,
         alternative: None,
+        weather_updated_at: None,
     };
     save_registry(&get_traces_path(mode_dir), &[trace]).expect("écriture du registre");
 }

@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (131 commandes)
+## Catalogue (133 commandes)
 
 ### Application
 
@@ -93,6 +93,27 @@ pub struct ModeInfo {
 | `delete_keyframes` | `async (app, trace_id, viewport_aspect: String, variant: Option<String>) -> Result<(), String>` | Supprime le fichier keyframes d'un ratio donné pour la source demandée (tolérant si absent). |
 
 > **Variante `variant`** : `get_trace_points`, `get_trace_geometry`, `save_keyframes`, `get_keyframes` et `delete_keyframes` acceptent `variant: "alternative"`. Ils lisent alors le GPX, le GeoJSON et les keyframes du sous-dossier `alternative/` de la trace ; sans argument, ils visent la trace principale.
+
+### Météo (`weather/commands.rs`)
+
+> Le module `weather` conserve ses groupes et ses prévisions dans
+> `traces/{trace_id}/weather.json`. `weather_load` ne renvoie jamais les
+> tableaux météo : il expose les groupes et le résumé des journées/sources
+> (date de récupération, fuseau, modèle, nombre d'échantillons). Les tableaux
+> sont réservés aux commandes de profil, qui seront documentées avec elles.
+>
+> Un fichier météo illisible, d'une version inconnue ou rattaché à une autre
+> trace est signalé et n'est **jamais écrasé**.
+
+| Commande | Signature Rust | Retour |
+|---|---|---|
+| `weather_load` | `async (app, trace_id: String) -> Result<WeatherDocumentView, String>` | Groupes et résumé des journées/sources d'un circuit ; document vide si `weather.json` n'existe pas encore. |
+| `weather_save_groups` | `async (app, trace_id: String, groups: Vec<WeatherGroup>) -> Result<WeatherDocumentView, String>` | Valide (**crans 1–10 uniques**, prénom non vide, `HH:MM`, vitesse positive, source `main`/`alternative`) et enregistre les groupes sans modifier les journées déjà récupérées. |
+
+**Types** : `WeatherGroup` (`id`, `captain`, `departure`, `speedKmh`,
+`variant`), `WeatherSourceSummary` (`fetchedAt`, `timezone`,
+`utcOffsetSeconds`, `model`, `sampleCount`) et `WeatherDaySummary` (`date`,
+`main`, `alternative`). Les noms sont en camelCase dans les échanges IPC.
 
 ### Pauses caméra (`trace_pauses.rs`)
 

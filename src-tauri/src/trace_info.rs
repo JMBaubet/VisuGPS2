@@ -718,6 +718,7 @@ mod tests {
             tunnels_count: None,
             tunnels_validated_count: None,
             alternative,
+            weather_updated_at: None,
         }
     }
 

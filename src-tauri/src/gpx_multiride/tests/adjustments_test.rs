@@ -209,6 +209,7 @@ fn make_registry_entry(trace_id: &str, filename: &str) -> TraceMetadata {
         tunnels_count: None,
         tunnels_validated_count: None,
         alternative: None,
+        weather_updated_at: None,
     }
 }
 

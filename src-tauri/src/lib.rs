@@ -13,6 +13,7 @@ mod gpx_communes;
 mod gpx_altimetrie;
 mod gpx_tunnels;
 mod hermes;
+mod weather;
 mod tailscale;
 mod osm;
 mod trace_info;
@@ -188,7 +189,9 @@ pub fn run() {
             osm::commands::osm_download,
             osm::commands::osm_delete,
             osm::commands::osm_catalog_refresh,
-            trace_info::get_trace_info
+            trace_info::get_trace_info,
+            weather::commands::weather_load,
+            weather::commands::weather_save_groups
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

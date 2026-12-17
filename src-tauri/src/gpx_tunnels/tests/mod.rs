@@ -82,6 +82,7 @@ pub fn trace_metadata_with_hash(trace_id: &str, hash: &str) -> TraceMetadata {
         tunnels_count: None,
         tunnels_validated_count: None,
         alternative: None,
+        weather_updated_at: None,
     }
 }
 

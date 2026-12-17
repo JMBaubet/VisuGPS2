@@ -42,7 +42,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 │           ├── keyframes_169.json      # keyframes ratio 16:9
 │           ├── keyframes_43.json       # keyframes ratio 4:3
 │           ├── pauses.json             # pauses caméra (indépendantes du ratio)
-│           └── labels.json             # étiquettes SVG (indépendantes du ratio)
+│           ├── labels.json             # étiquettes SVG (indépendantes du ratio)
+│           └── weather.json            # groupes et cache météo du circuit
 │
 └── EVAL_xxx/                    # Un dossier par mode d'évaluation créé
     ├── config.toml
@@ -60,7 +61,8 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
         ├── trace.geojson
         ├── keyframes_169.json / keyframes_43.json
         ├── pauses.json
-        └── labels.json
+        ├── labels.json
+        └── weather.json
 ```
 
 > **Migration automatique** : au premier accès à un mode (point de passage
@@ -152,7 +154,8 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
     "altimetrie_dplus_m": 2106.4,
     "tunnels_status": "waiting_validate",
     "tunnels_count": 3,
-    "tunnels_validated_count": 1
+    "tunnels_validated_count": 1,
+    "weather_updated_at": "2026-12-17T13:20:00Z"
   }
 ]
 ```
@@ -177,9 +180,16 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
 
 **Tunnels** (`tunnels_status`, `tunnels_count`, `tunnels_validated_count`) : `tunnels_status` vaut `waiting_validate` (fichier présent avec au moins un tunnel, pas encore validé par l'opérateur), `success` (validation opérateur, ou détection sans tunnel), `error`, `not_configured` ou `missing_pbf`. `tunnels_count` est le nombre de tunnels **logiques** — un groupe fusionné compte une fois. `tunnels_validated_count` compte les groupes dont **tous** les tronçons portent le marqueur d'examen : l'icône combinée `mdi-tunnel` / `mdi-terrain` compare les deux compteurs — tunnels incomplets de la principale → orange foncé, tous validés côté principale mais incomplets côté alternative → orange clair, puis passage aux montées. Ces champs alimentent la carte sans relire `tunnels.json`. `null` sur un registre antérieur ; `get_traces` fait un rattrapage pour les fichiers déjà présents (`backfill_state`). `audit_validate` les repose à `null` et supprime le fichier, la géométrie ayant changé.
 
+**Météo** (`weather_updated_at`) : date ISO 8601 UTC de la dernière
+récupération météo réussie pour ce circuit, toutes sources et dates confondues.
+Le module `weather` la pose avec le résumé de fraîcheur ; la carte du circuit
+la lit sans ouvrir `weather.json`. Absente d'un registre antérieur au module →
+`null` : aucune donnée météo n'est signalée. Une réécriture du GPX d'une source
+efface ses données météo et recalcule cet horodatage.
+
 **Champs retirés** : `cleaning_status` et `cleaning_phase` ont disparu avec l'ancien module de nettoyage. Les registres qui les contiennent sont traités comme « pré-audit » (voir ci-dessous).
 
-**Rétrocompatibilité et registres pré-audit (D1)** : `favorite`, `is_displayed`, `audit_archived`, `communes_completed`, `communes_status`, `altimetrie_validated`, `altimetrie_climb_count`, `altimetrie_validated_climb_count`, `altimetrie_dplus_m`, `tunnels_validated_count` et `multiride_complete` ont `#[serde(default)]`, `audit_status` a `#[serde(default = "default_audit_status")]` (valeur `"needs_review"`) — un `traces.json` sans ces champs se charge donc sans erreur. `communes_status` absent est dérivé de `communes_completed` au chargement. `multiride_complete` est le seul à distinguer « absent » (`null`) de « faux » : c'est ce qui permet à `get_traces` de le rattraper une seule fois. En revanche, un registre au **format pré-audit**, c'est-à-dire contenant la clé `"cleaning_status"`, est **détecté et ignoré** par `load_registry` : la liste retournée est vide et le fichier **n'est jamais réécrit par le chargement**. Les traces concernées disparaissent de l'interface, mais leurs dossiers et fichiers GPX restent **intacts sur disque** (aucune perte de données). Le registre est réécrit au nouveau format au prochain import ; les entrées de l'ancien format ne sont alors plus référencées.
+**Rétrocompatibilité et registres pré-audit (D1)** : `favorite`, `is_displayed`, `audit_archived`, `communes_completed`, `communes_status`, `altimetrie_validated`, `altimetrie_climb_count`, `altimetrie_validated_climb_count`, `altimetrie_dplus_m`, `tunnels_validated_count`, `multiride_complete` et `weather_updated_at` ont `#[serde(default)]`, `audit_status` a `#[serde(default = "default_audit_status")]` (valeur `"needs_review"`) — un `traces.json` sans ces champs se charge donc sans erreur. `communes_status` absent est dérivé de `communes_completed` au chargement. `multiride_complete` est le seul à distinguer « absent » (`null`) de « faux » : c'est ce qui permet à `get_traces` de le rattraper une seule fois. En revanche, un registre au **format pré-audit**, c'est-à-dire contenant la clé `"cleaning_status"`, est **détecté et ignoré** par `load_registry` : la liste retournée est vide et le fichier **n'est jamais réécrit par le chargement**. Les traces concernées disparaissent de l'interface, mais leurs dossiers et fichiers GPX restent **intacts sur disque** (aucune perte de données). Le registre est réécrit au nouveau format au prochain import ; les entrées de l'ancien format ne sont alors plus référencées.
 
 ### `traces/{trace_id}/trace.geojson` — LineString GeoJSON
 
@@ -370,6 +380,59 @@ Le sélecteur d'étiquettes lit deux dossiers en **fusion** :
   base `km-10…` comme modèle (les autres paliers sont déduits).
 - Convention de nommage : `Texte__couleur__intensité__orientation.svg`
   (ex. `start__green__500__center.svg`).
+
+### `traces/{trace_id}/weather.json` — Météo du circuit
+
+Un seul fichier porte les **groupes de préparation** et le **cache des
+prévisions** du circuit, pour la trace principale comme pour son alternative.
+Il est écrit atomiquement (tmp + rename) et n'est jamais écrasé lorsqu'il est
+illisible, d'une version inconnue ou rattaché à une autre trace.
+
+```json
+{
+  "version": 1,
+  "traceId": "…",
+  "groups": [
+    { "id": 1, "captain": "Jean", "departure": "08:30", "speedKmh": 22.5, "variant": "main" }
+  ],
+  "days": {
+    "2026-12-18": {
+      "main": {
+        "fetchedAt": "2026-12-17T13:20:00Z",
+        "timezone": "Europe/Paris",
+        "utcOffsetSeconds": 3600,
+        "gpxHash": "sha256:…",
+        "model": "best_match",
+        "hours": ["07:00", "08:00", "…", "19:00"],
+        "samples": []
+      }
+    }
+  }
+}
+```
+
+- **Groupes** : `id` est le cran 1–10, stable et affiché à l'opérateur
+  (raccourcis clavier). Le prénom est non vide, l'heure est au format `HH:MM`,
+  la vitesse est strictement positive et la source vaut `main` ou
+  `alternative`. Supprimer un groupe libère son cran sans renuméroter les
+  autres. Les groupes sont triés par cran à l'enregistrement.
+- **Journées** : une entrée par date `YYYY-MM-DD`, avec au plus une source
+  `main` et une source `alternative`. Chaque source-date porte sa propre date
+  de récupération (`fetchedAt`, ISO 8601 UTC), son fuseau et son décalage, le
+  hash du GPX utilisé et la grille des heures locales de 07:00 à 19:00.
+- **Échantillons** : un point tous les 5 km, plus le départ et l'arrivée ; les
+  tableaux de valeurs (`temperatureC`, `windKmh`, `windGustKmh`,
+  `windDirectionDeg`, `precipitationMm`, `cloudCoverPct`, `weatherCode`,
+  `snowfallCm`, `sunshineDurationS`, `freezingLevelM`) sont alignés sur
+  `hours`. Une valeur absente vaut `null` et n'est jamais extrapolée.
+  `windAtAltitude` conserve le niveau de pression retenu pour l'altitude du
+  point, avec hauteur réelle, écart et mention « estimé ».
+
+La grille est **indépendante des groupes** : modifier l'heure de départ, la
+vitesse ou la source d'un groupe ne change pas le cache météo. Toute
+récriture du GPX d'une source (audit, alternative, lissage d'altitude des
+tunnels) efface les données météo de cette source ; les groupes sont
+conservés.
 
 ### `traces/{trace_id}/alternative/` — Trace alternative
 

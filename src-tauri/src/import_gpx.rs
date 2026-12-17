@@ -271,6 +271,13 @@ pub struct TraceMetadata {
     /// cascade implicite (supprimer le dossier supprime l'alternative).
     #[serde(default)]
     pub alternative: Option<AlternativeMeta>,
+    /// Date de la dernière récupération météo réussie, en ISO 8601 UTC.
+    ///
+    /// Résumé écrit par le module `weather` pour que la carte du circuit
+    /// connaisse la fraîcheur sans relire `weather.json`. Absent des registres
+    /// antérieurs au module → `None` : aucune donnée météo n'est affichée.
+    #[serde(default)]
+    pub weather_updated_at: Option<String>,
 }
 
 impl TraceMetadata {
@@ -1386,6 +1393,7 @@ pub async fn import_gpx_file(app: tauri::AppHandle) -> Result<TraceMetadata, Str
         tunnels_count: None,
         tunnels_validated_count: None,
         alternative: None,
+        weather_updated_at: None,
     };
 
     // 9. Ajouter au registre et sauvegarder — registre relu sous le verrou :
@@ -1928,6 +1936,7 @@ mod tests {
             tunnels_count: None,
             tunnels_validated_count: None,
             alternative: None,
+            weather_updated_at: None,
         }
     }
 
@@ -1952,6 +1961,28 @@ mod tests {
         let loaded = load_registry(&traces_path);
         assert_eq!(loaded.len(), 1);
         assert!(!loaded[0].audit_archived);
+    }
+
+    /// Un registre antérieur au module météo se charge sans erreur : la date
+    /// de mise à jour tombe à `None` et aucune fraîcheur n'est affichée.
+    #[test]
+    fn load_registry_defaults_weather_updated_at_to_none() {
+        let mode = test_mode_dir("weather_updated_at_absent");
+        fs::create_dir_all(&mode).unwrap();
+        let traces_path = mode.join("traces.json");
+
+        let mut value = serde_json::to_value(vec![make_trace("id-1", "a.gpx")]).unwrap();
+        value[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("weather_updated_at");
+        let legacy = serde_json::to_string(&value).unwrap();
+        assert!(!legacy.contains("weather_updated_at"));
+        fs::write(&traces_path, &legacy).unwrap();
+
+        let loaded = load_registry(&traces_path);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].weather_updated_at, None);
     }
 
     /// Un registre antérieur à la détection des passages multiples (sans

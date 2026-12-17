@@ -231,6 +231,13 @@ export interface TraceMetadata {
    * principale est une cascade du dossier.
    */
   alternative: AlternativeMeta | null
+  /**
+   * Date de la dernière récupération météo réussie pour ce circuit
+   * (ISO 8601 UTC), ou `null` quand aucune donnée n'a encore été récupérée.
+   * Résumé écrit dans le registre par le module `weather` pour colorer
+   * l'icône météo sans relire `weather.json`.
+   */
+  weather_updated_at: string | null
 }
 
 // --- Store ---
