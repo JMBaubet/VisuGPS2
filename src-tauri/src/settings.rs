@@ -1980,16 +1980,17 @@ mod tests {
             .find(|d| d.path == "Weather.Visualisation.Axe.kmParPixel")
             .expect("paramètre `kmParPixel` déclaré");
         assert_eq!(scale.setting_type, "float");
-        assert_eq!(scale.default.as_f64(), Some(0.1));
-        assert_eq!(scale.min, Some(0.02));
-        assert_eq!(scale.max, Some(1.0));
+        assert_eq!(scale.default.as_f64(), Some(0.0625));
+        assert_eq!(scale.min, Some(0.025));
+        assert_eq!(scale.max, Some(0.0875));
+        assert_eq!(scale.step, Some(0.00625));
 
         let high_temp = weather_defs
             .iter()
-            .find(|d| d.path == "Weather.Visualisation.CouleursTemperature.tresChaud")
+            .find(|d| d.path == "Weather.Visualisation.CouleursTemperature.jusqua40")
             .expect("couleur de température déclarée");
         assert_eq!(high_temp.setting_type, "rgba");
-        assert_eq!(high_temp.default.as_str(), Some("#F44336FF"));
+        assert_eq!(high_temp.default.as_str(), Some("#FF5722FF"));
 
         let map_style = defs
             .iter()

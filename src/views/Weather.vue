@@ -300,12 +300,19 @@ async function onSaveGroups(groups: WeatherGroup[]): Promise<void> {
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName.toLowerCase()
-  return (
-    tag === 'input' ||
-    tag === 'textarea' ||
-    tag === 'select' ||
-    target.isContentEditable
-  )
+  if (target.isContentEditable) return true
+  if (tag === 'textarea' || tag === 'select') return true
+  if (tag !== 'input') return false
+  const type = (target as HTMLInputElement).type
+  return [
+    'text',
+    'search',
+    'number',
+    'email',
+    'password',
+    'tel',
+    'url',
+  ].includes(type)
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -315,7 +322,6 @@ function onKeydown(event: KeyboardEvent): void {
   if (
     dayDialogOpen.value ||
     groupsDialogOpen.value ||
-    chartsOpen.value ||
     appStore.isSettingsDrawerOpen ||
     isTypingTarget(event.target)
   ) {

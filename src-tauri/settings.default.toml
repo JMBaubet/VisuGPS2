@@ -2410,22 +2410,17 @@ documentation = """
 Nombre de kilomètres représentés par un pixel dans la popup des courbes. Plus
 la valeur est petite, plus le graphique est large et détaillé. La popup défile
 horizontalement au-delà de la largeur disponible.
+
+Valeurs prédéfinies : de 0.025 à 0.0875 km/px, par pas de 0.00625 ; valeur par
+défaut : 0.0625 km/px.
 """
 type = "float"
-default = 0.1
-min = 0.02
-max = 1.0
-step = 0.01
+default = 0.0625
+min = 0.025
+max = 0.0875
+step = 0.00625
 unit = "km/px"
 icon = "mdi-arrow-expand-horizontal"
-
-[Weather.Visualisation.Echelles.Temperature.position]
-description = "Position de l'axe de température"
-documentation = "Côté de l'axe gradué de la température dans la popup."
-type = "list"
-default = "gauche"
-choices = ["gauche", "droite"]
-icon = "mdi-format-horizontal-align-left"
 
 [Weather.Visualisation.Echelles.Temperature.echelle]
 description = "Échelle de température"
@@ -2461,17 +2456,6 @@ step = 1.0
 unit = "°C"
 icon = "mdi-arrow-up"
 
-[Weather.Visualisation.Echelles.Vent.position]
-description = "Position de l'axe du vent"
-documentation = """
-Côté de l'axe gradué du vent moyen et des rafales dans la popup. Les deux
-séries partagent cette échelle et ces paramètres.
-"""
-type = "list"
-default = "droite"
-choices = ["gauche", "droite"]
-icon = "mdi-format-horizontal-align-right"
-
 [Weather.Visualisation.Echelles.Vent.echelle]
 description = "Échelle du vent et des rafales"
 documentation = """
@@ -2505,14 +2489,6 @@ step = 1.0
 unit = "km/h"
 icon = "mdi-arrow-up"
 
-[Weather.Visualisation.Echelles.Precipitations.position]
-description = "Position de l'axe des précipitations"
-documentation = "Côté de l'axe gradué des précipitations dans la popup."
-type = "list"
-default = "gauche"
-choices = ["gauche", "droite"]
-icon = "mdi-format-horizontal-align-left"
-
 [Weather.Visualisation.Echelles.Precipitations.echelle]
 description = "Échelle des précipitations"
 documentation = "Échelle automatique ou bornes manuelles pour les précipitations."
@@ -2543,39 +2519,60 @@ step = 0.1
 unit = "mm/h"
 icon = "mdi-arrow-up"
 
-[Weather.Visualisation.CouleursTemperature.froid]
-description = "Température froide (moins de 0 °C)"
-documentation = "Couleur des segments de courbe sous 0 °C. Bleu par défaut."
+[Weather.Visualisation.CouleursTemperature.jusqua5]
+description = "Température jusqu'à 5 °C"
+documentation = "Couleur de la bande de température jusqu'à 5 °C. Indigo par défaut."
+type = "rgba"
+default = "#3F51B5FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.jusqua10]
+description = "Température de 5 à 10 °C"
+documentation = "Couleur de la bande de température de 5 à 10 °C. Bleu par défaut."
 type = "rgba"
 default = "#2196F3FF"
 icon = "mdi-circle-outline"
 
-[Weather.Visualisation.CouleursTemperature.frais]
-description = "Température fraîche (0 à 10 °C)"
-documentation = "Couleur des segments de courbe de 0 à 10 °C. Vert par défaut."
+[Weather.Visualisation.CouleursTemperature.jusqua15]
+description = "Température de 10 à 15 °C"
+documentation = "Couleur de la bande de température de 10 à 15 °C. Teal par défaut."
+type = "rgba"
+default = "#009688FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.jusqua20]
+description = "Température de 15 à 20 °C"
+documentation = "Couleur de la bande de température de 15 à 20 °C. Vert par défaut."
 type = "rgba"
 default = "#4CAF50FF"
 icon = "mdi-circle-outline"
 
-[Weather.Visualisation.CouleursTemperature.doux]
-description = "Température douce (10 à 20 °C)"
-documentation = "Couleur des segments de courbe de 10 à 20 °C. Jaune par défaut."
+[Weather.Visualisation.CouleursTemperature.jusqua25]
+description = "Température de 20 à 25 °C"
+documentation = "Couleur de la bande de température de 20 à 25 °C. Jaune par défaut."
 type = "rgba"
-default = "#FBC02DFF"
+default = "#FFEB3BFF"
 icon = "mdi-circle-outline"
 
-[Weather.Visualisation.CouleursTemperature.chaud]
-description = "Température chaude (20 à 28 °C)"
-documentation = "Couleur des segments de courbe de 20 à 28 °C. Orange par défaut."
+[Weather.Visualisation.CouleursTemperature.jusqua30]
+description = "Température de 25 à 30 °C"
+documentation = "Couleur de la bande de température de 25 à 30 °C. Ambre par défaut."
+type = "rgba"
+default = "#FFC107FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.jusqua35]
+description = "Température de 30 à 35 °C"
+documentation = "Couleur de la bande de température de 30 à 35 °C. Orange par défaut."
 type = "rgba"
 default = "#FF9800FF"
 icon = "mdi-circle-outline"
 
-[Weather.Visualisation.CouleursTemperature.tresChaud]
-description = "Température très chaude (28 °C et plus)"
-documentation = "Couleur des segments de courbe à partir de 28 °C. Rouge par défaut."
+[Weather.Visualisation.CouleursTemperature.jusqua40]
+description = "Température de 35 à 40 °C et au-delà"
+documentation = "Couleur de la bande de température de 35 à 40 °C et au-delà. Deep-orange par défaut."
 type = "rgba"
-default = "#F44336FF"
+default = "#FF5722FF"
 icon = "mdi-circle-outline"
 
 [Weather.Visualisation.CouleursVent.vent0a10]

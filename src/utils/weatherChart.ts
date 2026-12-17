@@ -13,12 +13,10 @@ export type WeatherSeriesKey =
   | 'gust'
   | 'precipitation'
 
-export type WeatherAxisSide = 'gauche' | 'droite'
 export type WeatherAxisScaleMode = 'auto' | 'manuel'
 export type WeatherXAxisMode = 'distance' | 'temps' | 'distanceTemps'
 
 export interface WeatherSeriesAxis {
-  position: WeatherAxisSide
   scale: WeatherAxisScaleMode
   min: number
   max: number
@@ -59,12 +57,17 @@ export const WEATHER_SERIES_LABELS: Record<
   precipitation: { label: 'Précipitations', short: 'Pluie', unit: 'mm/h' },
 }
 
+export const TEMPERATURE_THRESHOLDS = [5, 10, 15, 20, 25, 30, 35, 40]
+
 export const TEMPERATURE_BAND_LABELS = [
-  '< 0 °C',
-  '0–10 °C',
-  '10–20 °C',
-  '20–28 °C',
-  '≥ 28 °C',
+  '≤ 5 °C',
+  '5–10 °C',
+  '10–15 °C',
+  '15–20 °C',
+  '20–25 °C',
+  '25–30 °C',
+  '30–35 °C',
+  '35–40 °C',
 ]
 
 export const WIND_BAND_LABELS = [
@@ -82,18 +85,6 @@ export const WIND_BAND_LABELS = [
 /** Couleur fixe de la série de précipitations. */
 export const PRECIPITATION_COLOR = '#4FC3F7FF'
 
-/** Halo des courbes à couleur dynamique : mauve pour la température. */
-export const TEMPERATURE_HALO_COLOR = '#AB47BCFF'
-
-/** Halo des courbes à couleur dynamique : bleu pour le vent et les rafales. */
-export const WIND_HALO_COLOR = '#2962FFFF'
-
-export function haloColorForSeries(key: WeatherSeriesKey): string | null {
-  if (key === 'temperature') return TEMPERATURE_HALO_COLOR
-  if (key === 'wind' || key === 'gust') return WIND_HALO_COLOR
-  return null
-}
-
 export function seriesValue(
   point: WeatherProfilePoint,
   key: WeatherSeriesKey,
@@ -110,12 +101,67 @@ export function seriesValue(
   }
 }
 
+type Rgba = [number, number, number, number]
+
+function parseColor(value: string): Rgba | null {
+  const match = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(value.trim())
+  if (!match) return null
+  const hex = match[1]
+  const alpha = match[2] ?? 'ff'
+  return [
+    Number.parseInt(hex.slice(0, 2), 16),
+    Number.parseInt(hex.slice(2, 4), 16),
+    Number.parseInt(hex.slice(4, 6), 16),
+    Number.parseInt(alpha, 16),
+  ]
+}
+
+function mixColor(from: string, to: string, fraction: number): string {
+  const first = parseColor(from)
+  const second = parseColor(to)
+  if (!first || !second) return fraction < 0.5 ? from : to
+  const t = Math.min(1, Math.max(0, fraction))
+  const channels = first.map((channel, index) =>
+    Math.round(channel + (second[index] - channel) * t),
+  )
+  return `#${channels
+    .map(channel => channel.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase()}`
+}
+
+/** Index de bande utilisé par les pastilles et les marqueurs. */
 export function temperatureBand(value: number): number {
-  if (value < 0) return 0
-  if (value < 10) return 1
-  if (value < 20) return 2
-  if (value < 28) return 3
-  return 4
+  for (let index = 0; index < TEMPERATURE_THRESHOLDS.length; index++) {
+    if (value <= TEMPERATURE_THRESHOLDS[index]) return index
+  }
+  return TEMPERATURE_THRESHOLDS.length - 1
+}
+
+/**
+ * Couleur continue d'une température, interpolée entre les seuils.
+ * En dehors de la plage, la couleur de l'extrémité est conservée.
+ */
+export function temperatureColor(
+  value: number,
+  colors: string[],
+): string {
+  const fallback = colors[0] ?? '#3F51B5FF'
+  if (colors.length === 0) return fallback
+  if (value <= TEMPERATURE_THRESHOLDS[0]) return colors[0] ?? fallback
+  for (let index = 1; index < TEMPERATURE_THRESHOLDS.length; index++) {
+    if (value <= TEMPERATURE_THRESHOLDS[index]) {
+      const lower = TEMPERATURE_THRESHOLDS[index - 1]
+      const upper = TEMPERATURE_THRESHOLDS[index]
+      const fraction = (value - lower) / (upper - lower)
+      return mixColor(
+        colors[index - 1] ?? fallback,
+        colors[index] ?? fallback,
+        fraction,
+      )
+    }
+  }
+  return colors[colors.length - 1] ?? fallback
 }
 
 export function windBand(value: number): number {
@@ -131,7 +177,7 @@ export function colorForValue(
     return (
       colors.temperatureColors[temperatureBand(value)] ??
       colors.temperatureColors[0] ??
-      '#F44336FF'
+      '#3F51B5FF'
     )
   }
   if (key === 'wind' || key === 'gust') {
@@ -259,6 +305,72 @@ export function gradientStops(runs: ColorRun[]): {
   for (const run of runs) {
     stops.push({ offset: run.start, color: run.color })
     stops.push({ offset: run.end, color: run.color })
+  }
+  return stops
+}
+
+const MAX_TEMPERATURE_GRADIENT_STOPS = 240
+
+/**
+ * Arrêts de dégradé continus de la courbe de température.
+ *
+ * Les seuils fournissent les couleurs d'ancrage ; entre deux seuils, la
+ * couleur est interpolée. L'échantillonnage est plafonné pour limiter le
+ * nombre d'arrêts SVG envoyés au navigateur.
+ */
+export function buildTemperatureGradientStops(
+  points: WeatherProfilePoint[],
+  xMaxDistanceM: number,
+  colors: string[],
+): { offset: number; color: string }[] {
+  if (xMaxDistanceM <= 0) return []
+  const samples = points.filter(
+    (point): point is WeatherProfilePoint & { temperatureC: number } =>
+      point.temperatureC !== null &&
+      Number.isFinite(point.temperatureC),
+  )
+  if (samples.length === 0) return []
+
+  const stride = Math.max(
+    1,
+    Math.ceil(samples.length / MAX_TEMPERATURE_GRADIENT_STOPS),
+  )
+  const stops: { offset: number; color: string }[] = []
+  for (let index = 0; index < samples.length; index += stride) {
+    const point = samples[index]
+    const offset = Math.min(
+      1,
+      Math.max(0, point.distanceM / xMaxDistanceM),
+    )
+    const color = temperatureColor(point.temperatureC, colors)
+    const previous = stops[stops.length - 1]
+    if (previous && offset <= previous.offset + 1e-6) {
+      previous.color = color
+    } else {
+      stops.push({ offset, color })
+    }
+  }
+  const last = samples[samples.length - 1]
+  if (last) {
+    const lastOffset = Math.min(
+      1,
+      Math.max(0, last.distanceM / xMaxDistanceM),
+    )
+    const lastColor = temperatureColor(last.temperatureC, colors)
+    const previous = stops[stops.length - 1]
+    if (!previous || lastOffset > previous.offset + 1e-6) {
+      stops.push({ offset: lastOffset, color: lastColor })
+    } else {
+      previous.color = lastColor
+    }
+  }
+  if (stops.length === 0) return []
+  if (stops[0].offset > 0) {
+    stops.unshift({ offset: 0, color: stops[0].color })
+  }
+  const finalStop = stops[stops.length - 1]
+  if (finalStop.offset < 1) {
+    stops.push({ offset: 1, color: finalStop.color })
   }
   return stops
 }

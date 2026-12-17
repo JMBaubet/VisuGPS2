@@ -9,20 +9,25 @@ import { computed } from 'vue'
 import { useSettingsStore } from '../stores/settings'
 import type {
   WeatherAxisScaleMode,
-  WeatherAxisSide,
   WeatherChartSettings,
   WeatherSeriesAxis,
   WeatherXAxisMode,
 } from '../utils/weatherChart'
 
-const DEFAULT_KM_PER_PIXEL = 0.1
+const DEFAULT_KM_PER_PIXEL = 0.0625
+const MIN_KM_PER_PIXEL = 0.025
+const MAX_KM_PER_PIXEL = 0.0875
+const KM_PER_PIXEL_STEP = 0.00625
 
 const FALLBACK_TEMPERATURE_COLORS = [
+  '#3F51B5FF',
   '#2196F3FF',
+  '#009688FF',
   '#4CAF50FF',
-  '#FBC02DFF',
+  '#FFEB3BFF',
+  '#FFC107FF',
   '#FF9800FF',
-  '#F44336FF',
+  '#FF5722FF',
 ]
 
 const FALLBACK_WIND_COLORS = [
@@ -62,20 +67,13 @@ export function useWeatherChartSettings() {
 
   function axis(
     group: 'Temperature' | 'Vent' | 'Precipitations',
-    defaults: { position: WeatherAxisSide; min: number; max: number },
+    defaults: { min: number; max: number },
   ): WeatherSeriesAxis {
     const prefix = `Weather.Visualisation.Echelles.${group}`
-    const rawPosition = stringValue(
-      `${prefix}.position`,
-      defaults.position,
-    )
-    const position: WeatherAxisSide =
-      rawPosition === 'droite' ? 'droite' : 'gauche'
     const rawScale = stringValue(`${prefix}.echelle`, 'auto')
     const scale: WeatherAxisScaleMode =
       rawScale === 'manuel' ? 'manuel' : 'auto'
     return {
-      position,
       scale,
       min: numberValue(`${prefix}.min`, defaults.min),
       max: numberValue(`${prefix}.max`, defaults.max),
@@ -91,30 +89,39 @@ export function useWeatherChartSettings() {
       rawMode === 'temps' || rawMode === 'distanceTemps'
         ? rawMode
         : 'distance'
-    const wind = axis('Vent', { position: 'droite', min: 0, max: 80 })
+    const rawKmPerPixel = numberValue(
+      'Weather.Visualisation.Axe.kmParPixel',
+      DEFAULT_KM_PER_PIXEL,
+    )
+    const clampedKmPerPixel = Math.min(
+      MAX_KM_PER_PIXEL,
+      Math.max(MIN_KM_PER_PIXEL, rawKmPerPixel),
+    )
+    const kmPerPixel = Number(
+      (
+        MIN_KM_PER_PIXEL +
+        Math.round(
+          (clampedKmPerPixel - MIN_KM_PER_PIXEL) / KM_PER_PIXEL_STEP,
+        ) *
+          KM_PER_PIXEL_STEP
+      ).toFixed(5),
+    )
+    const wind = axis('Vent', { min: 0, max: 80 })
     const rawElevationScale = stringValue(
       'Weather.Visualisation.CouleursProfil.echelleVerticale',
       'auto',
     )
     return {
       xMode,
-      kmPerPixel: Math.max(
-        0.01,
-        numberValue(
-          'Weather.Visualisation.Axe.kmParPixel',
-          DEFAULT_KM_PER_PIXEL,
-        ),
-      ),
+      kmPerPixel,
       axes: {
         temperature: axis('Temperature', {
-          position: 'gauche',
           min: -10,
           max: 40,
         }),
         wind,
         gust: wind,
         precipitation: axis('Precipitations', {
-          position: 'gauche',
           min: 0,
           max: 10,
         }),
@@ -125,11 +132,14 @@ export function useWeatherChartSettings() {
       ),
       temperatureColors: colorList(
         [
-          'Weather.Visualisation.CouleursTemperature.froid',
-          'Weather.Visualisation.CouleursTemperature.frais',
-          'Weather.Visualisation.CouleursTemperature.doux',
-          'Weather.Visualisation.CouleursTemperature.chaud',
-          'Weather.Visualisation.CouleursTemperature.tresChaud',
+          'Weather.Visualisation.CouleursTemperature.jusqua5',
+          'Weather.Visualisation.CouleursTemperature.jusqua10',
+          'Weather.Visualisation.CouleursTemperature.jusqua15',
+          'Weather.Visualisation.CouleursTemperature.jusqua20',
+          'Weather.Visualisation.CouleursTemperature.jusqua25',
+          'Weather.Visualisation.CouleursTemperature.jusqua30',
+          'Weather.Visualisation.CouleursTemperature.jusqua35',
+          'Weather.Visualisation.CouleursTemperature.jusqua40',
         ],
         FALLBACK_TEMPERATURE_COLORS,
       ),

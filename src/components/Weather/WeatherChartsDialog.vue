@@ -5,9 +5,7 @@
       <div class="weather-charts__heading">
         <span class="text-subtitle-1 font-weight-bold">Courbes détaillées</span>
         <span class="text-caption text-medium-emphasis">
-          Météo du {{ dateLabel }} · {{ selectedGroupIds.length }} groupe{{
-            selectedGroupIds.length > 1 ? 's' : ''
-          }}
+          Météo du {{ dateLabel }} · {{ activeGroupLabel }}
         </span>
       </div>
       <v-spacer />
@@ -29,55 +27,25 @@
 
     <div class="weather-charts__controls">
       <div class="weather-charts__control-group">
-        <span class="weather-charts__control-title">Courbes</span>
-        <v-checkbox-btn
-          v-for="key in ALL_SERIES"
-          :key="key"
-          :model-value="selectedSeries.includes(key)"
-          :label="WEATHER_SERIES_LABELS[key].label"
-          density="compact"
-          hide-details
-          @update:model-value="toggleSeries(key)"
-        />
-        <v-checkbox-btn
-          :model-value="showElevation"
-          label="Profil altimétrique"
-          density="compact"
-          hide-details
-          @update:model-value="showElevation = $event === true"
-        />
-      </div>
-
-      <div class="weather-charts__control-group">
-        <span class="weather-charts__control-title">Groupes</span>
-        <v-checkbox-btn
-          v-for="group in usableGroups"
-          :key="group.id"
-          :model-value="selectedGroupIds.includes(group.id)"
-          :label="`G${group.id} · ${group.captain}`"
-          density="compact"
-          hide-details
-          @update:model-value="toggleGroup(group.id)"
-        />
-      </div>
-
-      <div class="weather-charts__control-group">
         <span class="weather-charts__control-title">Échelle X</span>
         <v-slider
           class="weather-charts__x-scale"
           :model-value="kmPerPixelDraft"
-          :min="0.02"
-          :max="1"
-          :step="0.01"
+          :min="MIN_KM_PER_PIXEL"
+          :max="MAX_KM_PER_PIXEL"
+          :step="KM_PER_PIXEL_STEP"
           density="compact"
           hide-details
           @update:model-value="onKmPerPixelInput"
           @end="applyKmPerPixel"
         />
         <span class="text-caption text-medium-emphasis">
-          {{ kmPerPixelDraft.toFixed(2) }} km/px
+          {{ formatKmPerPixel }} km/px
         </span>
       </div>
+      <span class="weather-charts__active-group">
+        Groupe actif : {{ activeGroupLabel }} · touches 1 à 0
+      </span>
     </div>
 
     <div class="weather-charts__legend">
@@ -109,59 +77,63 @@
           {{ label }}
         </span>
       </div>
+      <div class="weather-charts__legend-group">
+        <span class="weather-charts__control-title">Précipitations</span>
+        <span class="weather-charts__legend-item">
+          <span
+            class="weather-charts__swatch"
+            :style="{ backgroundColor: settings.precipitationColor }"
+          />
+          mm/h
+        </span>
+      </div>
     </div>
 
     <div class="weather-charts__body">
       <div
-        v-if="selectedGroupIds.length === 0"
+        v-if="!activeGroup"
         class="weather-charts__empty text-medium-emphasis"
       >
-        Sélectionnez au moins un groupe.
+        Sélectionnez un groupe dans la colonne de gauche ou avec les touches 1 à 0.
       </div>
-      <div v-else class="weather-charts__panels">
+      <div
+        v-else-if="!hasData"
+        class="weather-charts__empty text-medium-emphasis"
+      >
+        Prévisions non récupérées pour cette date et cette source.
+      </div>
+      <div
+        v-else-if="profileLoading"
+        class="weather-charts__empty text-medium-emphasis"
+      >
+        <v-progress-circular size="20" width="3" color="primary" indeterminate />
+        <span class="ml-2">Calcul du profil…</span>
+      </div>
+      <div
+        v-else-if="profileError"
+        class="weather-charts__empty text-warning"
+      >
+        <v-icon icon="mdi-alert-circle-outline" size="20" class="mr-2" />
+        {{ profileError }}
+      </div>
+      <div v-else-if="profile" class="weather-charts__panels">
         <section
-          v-for="panel in panels"
-          :key="panel.groupId"
+          v-for="graph in graphs"
+          :key="graph.key"
           class="weather-chart-panel"
         >
           <div class="weather-chart-panel__head">
-            <span class="weather-chart-panel__title">
-              G{{ panel.groupId }} · {{ panel.captain }}
-            </span>
+            <span class="weather-chart-panel__title">{{ graph.title }}</span>
           </div>
-
-          <div
-            v-if="!panel.hasData"
-            class="weather-chart-panel__state text-medium-emphasis"
-          >
-            <v-icon icon="mdi-cloud-off-outline" size="20" class="mr-2" />
-            Prévisions non récupérées pour cette date et cette source.
-          </div>
-
-          <div
-            v-else-if="panel.loading"
-            class="weather-chart-panel__state text-medium-emphasis"
-          >
-            <v-progress-circular size="20" width="3" color="primary" indeterminate />
-            <span class="ml-2">Calcul du profil…</span>
-          </div>
-
-          <div
-            v-else-if="panel.error"
-            class="weather-chart-panel__state text-warning"
-          >
-            <v-icon icon="mdi-alert-circle-outline" size="20" class="mr-2" />
-            {{ panel.error }}
-          </div>
-
           <WeatherCombinedChart
-            v-else-if="panel.profile"
-            :profile="panel.profile"
-            :series="selectedSeries"
-            :show-elevation="showElevation"
+            :profile="profile"
+            :series="graph.series"
             :shared-max-distance-m="maxDistanceM"
           />
         </section>
+      </div>
+      <div v-else class="weather-charts__empty text-medium-emphasis">
+        Profil indisponible.
       </div>
     </div>
   </v-card>
@@ -175,7 +147,6 @@ import { useSettingsStore } from '../../stores/settings'
 import { useWeatherChartSettings } from '../../composables/useWeatherChartSettings'
 import {
   TEMPERATURE_BAND_LABELS,
-  WEATHER_SERIES_LABELS,
   WIND_BAND_LABELS,
   type WeatherSeriesKey,
 } from '../../utils/weatherChart'
@@ -191,84 +162,72 @@ const weatherStore = useWeatherStore()
 const settingsStore = useSettingsStore()
 const { settings } = useWeatherChartSettings()
 
-const ALL_SERIES: WeatherSeriesKey[] = [
-  'temperature',
-  'wind',
-  'gust',
-  'precipitation',
-]
+const MIN_KM_PER_PIXEL = 0.025
+const MAX_KM_PER_PIXEL = 0.0875
+const KM_PER_PIXEL_STEP = 0.00625
 
-const selectedSeries = ref<WeatherSeriesKey[]>([...ALL_SERIES])
-const showElevation = ref(true)
-const selectedGroupIds = ref<number[]>(
-  weatherStore.selectedGroupId === null
-    ? []
-    : [weatherStore.selectedGroupId],
-)
 const kmPerPixelDraft = ref(settings.value.kmPerPixel)
 
-const usableGroups = computed(() =>
-  weatherStore.orderedGroups.filter(group =>
-    weatherStore.isUsableGroup(group),
-  ),
+const activeGroup = computed(() => weatherStore.selectedGroup)
+const activeGroupLabel = computed(() =>
+  activeGroup.value
+    ? `G${activeGroup.value.id} · ${activeGroup.value.captain}`
+    : 'aucun groupe',
 )
-
-const dateLabel = computed(() =>
-  formatWeatherDateLong(weatherStore.selectedDay),
-)
-
-const panels = computed(() =>
-  selectedGroupIds.value
-    .map(groupId => {
-      const group = weatherStore.groups.find(
-        candidate => candidate.id === groupId,
+const dateLabel = computed(() => formatWeatherDateLong(weatherStore.selectedDay))
+const profile = computed(() => weatherStore.selectedProfile)
+const profileLoading = computed(() => weatherStore.selectedProfileLoading)
+const profileError = computed(() => weatherStore.selectedProfileError)
+const hasData = computed(() =>
+  activeGroup.value
+    ? weatherStore.hasData(
+        weatherStore.selectedDay,
+        activeGroup.value.variant,
       )
-      if (!group) return null
-      return {
-        groupId,
-        captain: group.captain,
-        hasData: weatherStore.hasData(weatherStore.selectedDay, group.variant),
-        loading: weatherStore.profileLoading.includes(groupId),
-        error: weatherStore.profileErrors[groupId] ?? null,
-        profile: weatherStore.profiles[groupId] ?? null,
-      }
-    })
-    .filter((panel): panel is NonNullable<typeof panel> => panel !== null),
+    : false,
 )
-
+const hasPrecipitation = computed(
+  () =>
+    profile.value?.points.some(
+      point =>
+        point.precipitationMm !== null && point.precipitationMm > 0,
+    ) ?? false,
+)
 const maxDistanceM = computed(() =>
-  Math.max(
-    0,
-    ...panels.value
-      .map(panel => panel.profile?.totalDistanceM ?? 0)
-      .filter(distance => Number.isFinite(distance)),
-  ),
+  Math.max(0, profile.value?.totalDistanceM ?? 0),
+)
+const graphs = computed<
+  { key: string; title: string; series: WeatherSeriesKey[] }[]
+>(() => {
+  if (!profile.value) return []
+  const result = [
+    {
+      key: 'temperature',
+      title: 'Température',
+      series: ['temperature'] as WeatherSeriesKey[],
+    },
+    {
+      key: 'wind',
+      title: 'Vent et rafales',
+      series: ['wind', 'gust'] as WeatherSeriesKey[],
+    },
+  ]
+  if (hasPrecipitation.value) {
+    result.push({
+      key: 'precipitation',
+      title: 'Précipitations',
+      series: ['precipitation'] as WeatherSeriesKey[],
+    })
+  }
+  return result
+})
+
+const formatKmPerPixel = computed(() =>
+  String(Number(kmPerPixelDraft.value.toFixed(5))).replace('.', ','),
 )
 
-function ensureSelectedProfiles(): void {
-  for (const groupId of selectedGroupIds.value) {
-    const group = weatherStore.groups.find(
-      candidate => candidate.id === groupId,
-    )
-    if (
-      group &&
-      weatherStore.hasData(weatherStore.selectedDay, group.variant)
-    ) {
-      void weatherStore.ensureProfile(groupId)
-    }
-  }
-}
-
-function toggleSeries(key: WeatherSeriesKey): void {
-  selectedSeries.value = selectedSeries.value.includes(key)
-    ? selectedSeries.value.filter(series => series !== key)
-    : [...selectedSeries.value, key]
-}
-
-function toggleGroup(groupId: number): void {
-  selectedGroupIds.value = selectedGroupIds.value.includes(groupId)
-    ? selectedGroupIds.value.filter(id => id !== groupId)
-    : [...selectedGroupIds.value, groupId]
+function ensureActiveProfile(): void {
+  weatherStore.ensureSelectedProfile()
 }
 
 function toggleSettings(): void {
@@ -281,14 +240,13 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-watch(selectedGroupIds, ensureSelectedProfiles)
-watch(() => weatherStore.profiles, ensureSelectedProfiles)
 watch(
-  () => weatherStore.groups,
-  groups => {
-    const known = new Set(groups.map(group => group.id))
-    selectedGroupIds.value = selectedGroupIds.value.filter(id => known.has(id))
-  },
+  () => [
+    weatherStore.selectedGroupId,
+    weatherStore.selectedDay,
+    weatherStore.activeSource,
+  ],
+  ensureActiveProfile,
 )
 
 watch(
@@ -298,6 +256,20 @@ watch(
   },
 )
 
+function snapKmPerPixel(value: number): number {
+  const clamped = Math.min(
+    MAX_KM_PER_PIXEL,
+    Math.max(MIN_KM_PER_PIXEL, value),
+  )
+  return Number(
+    (
+      MIN_KM_PER_PIXEL +
+      Math.round((clamped - MIN_KM_PER_PIXEL) / KM_PER_PIXEL_STEP) *
+        KM_PER_PIXEL_STEP
+    ).toFixed(5),
+  )
+}
+
 function onKmPerPixelInput(value: number | number[]): void {
   const next = Array.isArray(value) ? value[0] : value
   if (typeof next === 'number' && Number.isFinite(next)) {
@@ -306,7 +278,7 @@ function onKmPerPixelInput(value: number | number[]): void {
 }
 
 async function applyKmPerPixel(): Promise<void> {
-  const value = Math.min(1, Math.max(0.02, kmPerPixelDraft.value))
+  const value = snapKmPerPixel(kmPerPixelDraft.value)
   kmPerPixelDraft.value = value
   if (value === settings.value.kmPerPixel) return
   try {
@@ -320,7 +292,7 @@ async function applyKmPerPixel(): Promise<void> {
 }
 
 onMounted(() => {
-  ensureSelectedProfiles()
+  ensureActiveProfile()
   window.addEventListener('keydown', onKeydown)
 })
 
@@ -371,6 +343,14 @@ onUnmounted(() => {
 .weather-charts__x-scale {
   flex: 0 0 160px;
   min-width: 140px;
+}
+
+.weather-charts__active-group {
+  align-self: center;
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  white-space: nowrap;
 }
 
 .weather-charts__control-title {

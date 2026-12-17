@@ -5,7 +5,7 @@
     :height="CHART_HEIGHT"
     :viewBox="`0 0 ${totalWidth} ${CHART_HEIGHT}`"
     role="img"
-    aria-label="Courbes météo combinées"
+    aria-label="Courbes météo"
   >
     <defs>
       <linearGradient
@@ -25,9 +25,6 @@
           :stop-color="stop.color"
         />
       </linearGradient>
-      <filter :id="glowId" x="-20%" y="-20%" width="140%" height="140%">
-        <feGaussianBlur stdDeviation="3" />
-      </filter>
     </defs>
 
     <rect
@@ -39,7 +36,7 @@
     />
 
     <path
-      v-if="showElevation && elevationArea"
+      v-if="elevationArea"
       :d="elevationArea"
       :fill="settings.elevationColor"
     />
@@ -54,7 +51,7 @@
 
     <g v-for="(series, index) in axesLeft" :key="`left-${series.key}`">
       <text
-        :x="axisX('gauche', index, axesLeft.length)"
+        :x="axisX(index)"
         :y="PLOT_TOP - 12"
         text-anchor="end"
         class="weather-combined__axis-label"
@@ -65,7 +62,7 @@
       <text
         v-for="tick in series.ticks"
         :key="`${series.key}-${tick.y}`"
-        :x="axisX('gauche', index, axesLeft.length)"
+        :x="axisX(index)"
         :y="tick.y"
         text-anchor="end"
         dominant-baseline="middle"
@@ -75,45 +72,6 @@
         {{ tick.label }}
       </text>
     </g>
-
-    <g v-for="(series, index) in axesRight" :key="`right-${series.key}`">
-      <text
-        :x="axisX('droite', index, axesRight.length)"
-        :y="PLOT_TOP - 12"
-        text-anchor="start"
-        class="weather-combined__axis-label"
-        :fill="series.color"
-      >
-        {{ series.label }}
-      </text>
-      <text
-        v-for="tick in series.ticks"
-        :key="`${series.key}-${tick.y}`"
-        :x="axisX('droite', index, axesRight.length)"
-        :y="tick.y"
-        text-anchor="start"
-        dominant-baseline="middle"
-        class="weather-combined__tick"
-        :fill="series.color"
-      >
-        {{ tick.label }}
-      </text>
-    </g>
-
-    <path
-      v-for="series in haloSeries"
-      :key="`halo-${series.key}`"
-      :d="series.path"
-      fill="none"
-      :stroke="series.color"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="9"
-      stroke-opacity="0.5"
-      vector-effect="non-scaling-stroke"
-      :filter="`url(#${glowId})`"
-      pointer-events="none"
-    />
 
     <path
       v-for="series in lineSeries"
@@ -159,27 +117,24 @@ import {
   buildColorRuns,
   buildElevationArea,
   buildLinePath,
+  buildTemperatureGradientStops,
   computeBounds,
   gradientStops,
-  haloColorForSeries,
   passageClock,
   WEATHER_SERIES_LABELS,
   type ColorRun,
   type ThresholdColorSet,
-  type WeatherAxisSide,
   type WeatherSeriesKey,
 } from '../../utils/weatherChart'
 
 const props = defineProps<{
   profile: WeatherProfile
   series: WeatherSeriesKey[]
-  showElevation: boolean
   sharedMaxDistanceM: number
 }>()
 
 const uid = useId()
 const { settings } = useWeatherChartSettings()
-const glowId = `weather-combined-glow-${uid}`
 
 const PLOT_TOP = 28
 const PLOT_HEIGHT = 220
@@ -208,8 +163,6 @@ const visibleSeries = computed(() =>
 
 interface PreparedSeries {
   key: WeatherSeriesKey
-  axis: WeatherAxisSide
-  ticks: { y: number; label: string }[]
   runs: ColorRun[]
   stops: { offset: number; color: string }[]
   gradientId: string
@@ -222,7 +175,6 @@ interface RenderedSeries extends PreparedSeries {
 
 interface AxisView {
   key: WeatherSeriesKey
-  position: WeatherAxisSide
   label: string
   color: string | undefined
   ticks: { y: number; label: string }[]
@@ -285,7 +237,7 @@ const preparedSeries = computed<PreparedSeries[]>(() => {
     const bounds = axisBounds(key)
     if (!bounds) continue
     const runs =
-      key === 'precipitation'
+      key === 'precipitation' || key === 'temperature'
         ? []
         : buildColorRuns(
             props.profile.points,
@@ -293,13 +245,19 @@ const preparedSeries = computed<PreparedSeries[]>(() => {
             key,
             colors.value,
           )
+    const stops =
+      key === 'temperature'
+        ? buildTemperatureGradientStops(
+            props.profile.points,
+            props.sharedMaxDistanceM,
+            settings.value.temperatureColors,
+          )
+        : gradientStops(runs)
     const gradientId = `weather-combined-${uid}-${key}`
     result.push({
       key,
-      axis: settings.value.axes[key].position,
-      ticks: ticksFor(bounds),
       runs,
-      stops: gradientStops(runs),
+      stops,
       gradientId,
     })
   }
@@ -323,7 +281,6 @@ const axisViews = computed<AxisView[]>(() => {
     )
     result.push({
       key: group,
-      position: settings.value.axes[group].position,
       label:
         group === 'wind' && visibleInGroup.length > 1
           ? 'Vent / raf.'
@@ -338,12 +295,7 @@ const axisViews = computed<AxisView[]>(() => {
   return result
 })
 
-const axesLeft = computed(() =>
-  axisViews.value.filter(series => series.position === 'gauche'),
-)
-const axesRight = computed(() =>
-  axisViews.value.filter(series => series.position === 'droite'),
-)
+const axesLeft = computed(() => axisViews.value)
 
 const plotLeft = computed(
   () =>
@@ -354,8 +306,7 @@ const totalWidth = computed(
   () =>
     plotLeft.value +
     plotWidth.value +
-    SIDE_PADDING +
-    axesRight.value.length * AXIS_COLUMN_WIDTH,
+    SIDE_PADDING,
 )
 
 const seriesData = computed<RenderedSeries[]>(() => {
@@ -393,19 +344,6 @@ const gradientSeries = computed(() =>
 )
 
 const lineSeries = computed(() => seriesData.value)
-
-const haloSeries = computed(() =>
-  seriesData.value
-    .map(series => ({
-      key: series.key,
-      path: series.path,
-      color: haloColorForSeries(series.key),
-    }))
-    .filter(
-      (series): series is { key: WeatherSeriesKey; path: string; color: string } =>
-        series.color !== null,
-    ),
-)
 
 const elevationBounds = computed(() =>
   settings.value.elevationScale === 'manuel' &&
@@ -471,25 +409,11 @@ const xTicks = computed(() => {
   })
 })
 
-function axisX(
-  side: WeatherAxisSide,
-  index: number,
-  count: number,
-): number {
-  if (side === 'gauche') {
-    return (
-      SIDE_PADDING +
-      index * AXIS_COLUMN_WIDTH +
-      AXIS_COLUMN_WIDTH -
-      4
-    )
-  }
+function axisX(index: number): number {
   return (
     SIDE_PADDING +
-    plotLeft.value +
-    plotWidth.value +
-    count * AXIS_COLUMN_WIDTH -
-    (index + 1) * AXIS_COLUMN_WIDTH +
+    index * AXIS_COLUMN_WIDTH +
+    AXIS_COLUMN_WIDTH -
     4
   )
 }
