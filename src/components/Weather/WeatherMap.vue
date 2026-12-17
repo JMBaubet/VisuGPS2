@@ -66,6 +66,24 @@
         />
         Vent calme ou donnée manquante
       </div>
+      <div class="weather-map__marker-mode">
+        <div class="weather-map__legend-title">Mini-widgets</div>
+        <input
+          class="weather-map__marker-slider"
+          type="range"
+          min="0"
+          max="2"
+          step="1"
+          :value="markerModeIndex"
+          aria-label="Contenu des mini-widgets"
+          @input="onMarkerModeInput"
+        >
+        <div class="weather-map__marker-mode-labels">
+          <span>Widget complet</span>
+          <span>Vent seul</span>
+          <span>Aucun widget</span>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -86,7 +104,7 @@ import { useWeatherChartSettings } from '../../composables/useWeatherChartSettin
 import MapStyleWidget from '../map/MapStyleWidget.vue'
 import { DEFAULT_MAP_STYLE_ID, styleUrlFor } from '../../utils/mapStyles'
 import { applyMapRelief, MAP_3D_PITCH } from '../../utils/mapTheme'
-import { windBand } from '../../utils/weatherChart'
+import { temperatureBand, windBand } from '../../utils/weatherChart'
 import { weatherCodeDisplay } from '../../utils/weatherCodes'
 import {
   buildTraceGradientStops,
@@ -108,15 +126,86 @@ const props = defineProps<{
 const TRACE_SOURCE_ID = 'weather-trace'
 const TRACE_CASING_LAYER_ID = 'weather-trace-casing'
 const TRACE_LAYER_ID = 'weather-trace-line'
+const LEADER_SOURCE_ID = 'weather-leaders'
+const LEADER_CASING_LAYER_ID = 'weather-leaders-casing'
+const LEADER_LAYER_ID = 'weather-leaders-line'
+const LEADER_DOT_LAYER_ID = 'weather-leaders-dot'
 const MAP_CENTER: [number, number] = [2.6, 46.6]
 const MAP_ZOOM = 5.5
 const TRACE_WIDTH = 5.5
 const TRACE_CASING_WIDTH = 9
 const FIT_PADDING = 56
+const LABEL_GAP = 8
+const LABEL_MARGIN = 5
+const LABEL_STEP = 30
+const LABEL_MAX_RINGS = 60
+const MAP_EDGE_MARGIN = 8
+
+const LABEL_ANGLES = [270, 90, 0, 180, 225, 315, 135, 45]
+
+interface MarkerEntry {
+  marker: mapboxgl.Marker
+  element: HTMLDivElement
+  point: [number, number]
+  distanceM: number
+  summit: boolean
+}
+
+interface ScreenRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+interface LabelCandidate {
+  centerX: number
+  centerY: number
+  rect: ScreenRect
+}
+
+interface TraceOccupancy {
+  cols: number
+  rows: number
+  cellSize: number
+  cells: Uint8Array
+}
 
 const settingsStore = useSettingsStore()
 const tracesStore = useTracesStore()
 const { settings: chartSettings } = useWeatherChartSettings()
+
+const MARKER_MODES = ['complet', 'vent', 'aucun'] as const
+type MapMarkerMode = (typeof MARKER_MODES)[number]
+
+const mapMarkerMode = computed<MapMarkerMode>(() => {
+  const value = settingsStore.getParamDef(
+    'Weather.Visualisation.Marqueurs.contenu',
+  )?.value
+  return value === 'vent' || value === 'aucun' ? value : 'complet'
+})
+
+const markerModeIndex = computed(() =>
+  Math.max(0, MARKER_MODES.indexOf(mapMarkerMode.value)),
+)
+
+async function setMarkerMode(mode: MapMarkerMode): Promise<void> {
+  if (mode === mapMarkerMode.value) return
+  try {
+    await settingsStore.updateSetting(
+      'Weather.Visualisation.Marqueurs.contenu',
+      mode,
+    )
+  } catch (cause) {
+    console.error('Modification du contenu des mini-widgets impossible :', cause)
+  }
+}
+
+function onMarkerModeInput(event: Event): void {
+  const index = Number((event.target as HTMLInputElement).value)
+  const mode = MARKER_MODES[index]
+  if (mode) void setMarkerMode(mode)
+}
 
 const mapContainer = ref<HTMLDivElement | null>(null)
 const map = shallowRef<mapboxgl.Map | null>(null)
@@ -127,12 +216,13 @@ const tracePoints = shallowRef<TracePoint[]>([])
 const traceLoading = ref(false)
 const traceError = ref<string | null>(null)
 
-const markers: mapboxgl.Marker[] = []
+const markerEntries: MarkerEntry[] = []
 const windArrows: { element: HTMLElement; directionDeg: number }[] = []
 let currentStyleUrl = ''
 let fitPending = false
 let alive = true
 let traceRequestId = 0
+let layoutFrame: number | null = null
 
 const hasMapboxKey = computed(() => mapboxKey.value.length > 0)
 const missingKey = computed(
@@ -290,6 +380,57 @@ function ensureTraceLayers(instance: mapboxgl.Map): void {
       },
     })
   }
+  ensureLeaderLayers(instance)
+}
+
+function ensureLeaderLayers(instance: mapboxgl.Map): void {
+  if (!instance.getSource(LEADER_SOURCE_ID)) {
+    instance.addSource(LEADER_SOURCE_ID, {
+      type: 'geojson',
+      data: { type: 'FeatureCollection', features: [] },
+    })
+  }
+  if (!instance.getLayer(LEADER_CASING_LAYER_ID)) {
+    instance.addLayer({
+      id: LEADER_CASING_LAYER_ID,
+      type: 'line',
+      source: LEADER_SOURCE_ID,
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-width': 3.2,
+        'line-color': 'rgba(15, 23, 42, 0.48)',
+      },
+    })
+  }
+  if (!instance.getLayer(LEADER_LAYER_ID)) {
+    instance.addLayer({
+      id: LEADER_LAYER_ID,
+      type: 'line',
+      source: LEADER_SOURCE_ID,
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-width': 1.4,
+        'line-color': '#FFFFFF',
+        'line-opacity': 0.95,
+      },
+    })
+  }
+  if (!instance.getLayer(LEADER_DOT_LAYER_ID)) {
+    instance.addLayer({
+      id: LEADER_DOT_LAYER_ID,
+      type: 'circle',
+      source: LEADER_SOURCE_ID,
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 3.2,
+        'circle-color': '#FFFFFF',
+        'circle-stroke-color': '#0F172A',
+        'circle-stroke-width': 1.2,
+      },
+    })
+  }
 }
 
 function applyTrace(): void {
@@ -325,9 +466,10 @@ function fitTrace(): void {
 }
 
 function clearMarkers(): void {
-  for (const marker of markers) marker.remove()
-  markers.length = 0
+  for (const entry of markerEntries) entry.marker.remove()
+  markerEntries.length = 0
   windArrows.length = 0
+  if (mapReady.value) updateLeaderData([])
 }
 
 /** Couleur de texte lisible sur la pastille de force du vent. */
@@ -354,107 +496,140 @@ function createWeatherMarkerElement(point: WeatherProfilePoint): {
   windDirectionDeg: number | null
 } {
   const display = weatherCodeDisplay(point.weatherCode)
+  const windOnly = mapMarkerMode.value === 'vent'
   const element = document.createElement('div')
-  element.className = 'weather-map-marker'
-  element.style.width = '36px'
-  element.style.height = '36px'
+  const markerClasses = ['weather-marker']
+  if (windOnly) markerClasses.push('weather-marker--wind-only')
+  if (point.summit) markerClasses.push('weather-marker--summit')
+  element.className = markerClasses.join(' ')
 
   const temperature =
     point.temperatureC === null
-      ? null
+      ? '—'
       : `${Math.round(point.temperatureC)}°C`
-  const passage = point.passageLocal.slice(11, 16)
-  element.title = [
-    display.label,
-    temperature ?? 'température indisponible',
-    `passage ${passage}`,
+  const precipitation =
+    point.precipitationMm === null
+      ? '—'
+      : `${point.precipitationMm.toFixed(1)} mm/h`
+  const wind =
     point.windKmh === null
-      ? 'vent indisponible'
-      : `vent ${Math.round(point.windKmh)} km/h`,
-  ].join(' · ')
+      ? '—'
+      : `${Math.round(point.windKmh)} km/h`
+  const gust =
+    point.windGustKmh === null
+      ? '—'
+      : `Raf. ${Math.round(point.windGustKmh)} km/h`
+  const distanceKm = Math.round(point.distanceM / 1000)
+  const passage = point.passageLocal.slice(11, 16)
+  const passageLabel = passage.replace(':', 'h')
+  const temperatureColor =
+    point.temperatureC === null
+      ? null
+      : chartSettings.value.temperatureColors[
+          temperatureBand(point.temperatureC)
+        ] ?? null
+  const showPrecipitation =
+    point.precipitationMm !== null && point.precipitationMm > 0
+  const titleParts = windOnly
+    ? [`vent ${wind}`, `rafales ${gust}`]
+    : [
+        display.label,
+        `km ${distanceKm}`,
+        `température ${temperature}`,
+        ...(showPrecipitation ? [`précipitations ${precipitation}`] : []),
+        `vent ${wind}`,
+        `rafales ${gust}`,
+        `passage ${passage}`,
+      ]
+  if (point.summit) titleParts.unshift('sommet')
+  element.title = titleParts.join(' · ')
   element.setAttribute('aria-label', element.title)
 
-  const circle = document.createElement('div')
-  circle.style.width = '36px'
-  circle.style.height = '36px'
-  circle.style.borderRadius = '50%'
-  circle.style.border = `2px solid ${display.color}`
-  circle.style.background = '#FFFFFF'
-  circle.style.display = 'flex'
-  circle.style.alignItems = 'center'
-  circle.style.justifyContent = 'center'
-  circle.style.boxShadow = '0 1px 4px rgba(15, 23, 42, 0.35)'
-
-  const icon = document.createElement('i')
-  icon.className = `mdi ${display.icon}`
-  icon.style.color = display.color
-  icon.style.fontSize = '21px'
-  icon.style.lineHeight = '1'
-  circle.appendChild(icon)
-  element.appendChild(circle)
-
-  let badgeTop = 38
-  if (temperature !== null) {
-    const badge = document.createElement('span')
-    badge.textContent = temperature
-    badge.style.position = 'absolute'
-    badge.style.top = `${badgeTop}px`
-    badge.style.left = '50%'
-    badge.style.transform = 'translateX(-50%)'
-    badge.style.padding = '1px 5px'
-    badge.style.borderRadius = '8px'
-    badge.style.background = '#FFFFFF'
-    badge.style.color = '#0F172A'
-    badge.style.fontSize = '11px'
-    badge.style.fontWeight = '700'
-    badge.style.lineHeight = '1.4'
-    badge.style.whiteSpace = 'nowrap'
-    badge.style.boxShadow = '0 1px 3px rgba(15, 23, 42, 0.3)'
-    element.appendChild(badge)
-    badgeTop += 21
+  if (point.summit) {
+    const summitBadge = document.createElement('div')
+    summitBadge.className = 'weather-marker__summit'
+    const summitIcon = document.createElement('i')
+    summitIcon.className = 'mdi mdi-image-filter-hdr'
+    summitIcon.setAttribute('aria-hidden', 'true')
+    const summitLabel = document.createElement('span')
+    summitLabel.textContent = 'Sommet'
+    summitBadge.append(summitIcon, summitLabel)
+    element.appendChild(summitBadge)
   }
 
-  let arrow: HTMLElement | null = null
-  if (point.windKmh !== null || point.windDirectionDeg !== null) {
-    const background = windForceColor(point.windKmh)
-    const foreground = contrastTextColor(background)
-    const windBadge = document.createElement('span')
-    windBadge.style.position = 'absolute'
-    windBadge.style.top = `${badgeTop}px`
-    windBadge.style.left = '50%'
-    windBadge.style.transform = 'translateX(-50%)'
-    windBadge.style.display = 'inline-flex'
-    windBadge.style.alignItems = 'center'
-    windBadge.style.gap = '3px'
-    windBadge.style.padding = '1px 5px'
-    windBadge.style.borderRadius = '8px'
-    windBadge.style.background = background
-    windBadge.style.color = foreground
-    windBadge.style.fontSize = '10px'
-    windBadge.style.fontWeight = '700'
-    windBadge.style.lineHeight = '1.4'
-    windBadge.style.whiteSpace = 'nowrap'
-    windBadge.style.boxShadow = '0 1px 3px rgba(15, 23, 42, 0.3)'
+  const body = document.createElement('div')
+  body.className = 'weather-marker__body'
 
-    if (point.windDirectionDeg !== null) {
-      arrow = document.createElement('i')
-      arrow.className = 'mdi mdi-arrow-up-bold'
-      arrow.style.display = 'inline-block'
-      arrow.style.fontSize = '12px'
-      arrow.style.lineHeight = '1'
-      arrow.style.transformOrigin = 'center'
-      const bearing = map.value?.getBearing() ?? 0
-      arrow.style.transform = `rotate(${point.windDirectionDeg + 180 - bearing}deg)`
-      windBadge.appendChild(arrow)
+  if (!windOnly) {
+    const weatherColumn = document.createElement('div')
+    weatherColumn.className = 'weather-marker__column'
+    const iconCircle = document.createElement('div')
+    iconCircle.className = 'weather-marker__weather-icon'
+    iconCircle.style.borderColor = display.color
+
+    const icon = document.createElement('i')
+    icon.className = `mdi ${display.icon}`
+    icon.style.color = display.color
+    iconCircle.appendChild(icon)
+    weatherColumn.appendChild(iconCircle)
+
+    const temperatureElement = document.createElement('div')
+    temperatureElement.className = 'weather-marker__temperature'
+    temperatureElement.textContent = temperature
+    if (temperatureColor !== null) {
+      temperatureElement.style.color = temperatureColor
     }
+    weatherColumn.appendChild(temperatureElement)
 
-    const value = document.createElement('span')
-    value.textContent =
-      point.windKmh === null
-        ? '—'
-        : `${Math.round(point.windKmh)} km/h`
-    windBadge.appendChild(value)
-    element.appendChild(windBadge)
+    if (showPrecipitation) {
+      const precipitationElement = document.createElement('div')
+      precipitationElement.className = 'weather-marker__precip'
+      precipitationElement.textContent = precipitation
+      weatherColumn.appendChild(precipitationElement)
+    }
+    body.appendChild(weatherColumn)
+  }
+
+  const windColumn = document.createElement('div')
+  windColumn.className = 'weather-marker__column'
+  const windCircle = document.createElement('div')
+  windCircle.className = 'weather-marker__wind-arrow'
+  const forceColor = windForceColor(point.windKmh)
+  windCircle.style.background = forceColor
+  windCircle.style.color = contrastTextColor(forceColor)
+  windCircle.style.borderColor = windForceColor(point.windGustKmh)
+  let arrow: HTMLElement | null = null
+  if (point.windDirectionDeg !== null) {
+    arrow = document.createElement('i')
+    arrow.className = 'mdi mdi-arrow-up-bold weather-marker__arrow'
+    const bearing = map.value?.getBearing() ?? 0
+    arrow.style.transform = `rotate(${point.windDirectionDeg + 180 - bearing}deg)`
+    windCircle.appendChild(arrow)
+  } else {
+    const unknownDirection = document.createElement('span')
+    unknownDirection.className = 'weather-marker__arrow weather-marker__arrow--unknown'
+    unknownDirection.textContent = '—'
+    windCircle.appendChild(unknownDirection)
+  }
+  windColumn.appendChild(windCircle)
+
+  const windElement = document.createElement('div')
+  windElement.className = 'weather-marker__wind'
+  windElement.textContent = wind
+  windColumn.appendChild(windElement)
+
+  const gustElement = document.createElement('div')
+  gustElement.className = 'weather-marker__gust'
+  gustElement.textContent = gust
+  windColumn.appendChild(gustElement)
+  body.appendChild(windColumn)
+  element.appendChild(body)
+
+  if (!windOnly) {
+    const distanceElement = document.createElement('div')
+    distanceElement.className = 'weather-marker__distance'
+    distanceElement.textContent = `Km ${distanceKm} - ${passageLabel}`
+    element.appendChild(distanceElement)
   }
 
   return {
@@ -466,6 +641,7 @@ function createWeatherMarkerElement(point: WeatherProfilePoint): {
 
 function renderMarkers(): void {
   clearMarkers()
+  if (mapMarkerMode.value === 'aucun') return
   const instance = map.value
   if (!instance || !mapReady.value || !props.profile) return
   if (tracePoints.value.length === 0) return
@@ -482,11 +658,18 @@ function renderMarkers(): void {
     const marker = new mapboxgl.Marker({ element, anchor: 'center' })
       .setLngLat(position)
       .addTo(instance)
-    markers.push(marker)
+    markerEntries.push({
+      marker,
+      element,
+      point: position,
+      distanceM: point.distanceM,
+      summit: point.summit,
+    })
     if (arrow && windDirectionDeg !== null) {
       windArrows.push({ element: arrow, directionDeg: windDirectionDeg })
     }
   }
+  scheduleMarkerLayout()
 }
 
 /**
@@ -498,6 +681,352 @@ function updateWindArrows(): void {
   for (const entry of windArrows) {
     entry.element.style.transform = `rotate(${entry.directionDeg + 180 - bearing}deg)`
   }
+}
+
+function updateLeaderData(features: GeoJSON.Feature[]): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+  ensureLeaderLayers(instance)
+  const source = instance.getSource(
+    LEADER_SOURCE_ID,
+  ) as mapboxgl.GeoJSONSource | undefined
+  if (!source) return
+  const collection: GeoJSON.FeatureCollection = {
+    type: 'FeatureCollection',
+    features,
+  }
+  source.setData(collection)
+}
+
+function rectsOverlap(
+  first: ScreenRect,
+  second: ScreenRect,
+  margin = 0,
+): boolean {
+  return (
+    first.left < second.right + margin &&
+    first.right + margin > second.left &&
+    first.top < second.bottom + margin &&
+    first.bottom + margin > second.top
+  )
+}
+
+function rectContains(rect: ScreenRect, x: number, y: number): boolean {
+  return (
+    x >= rect.left - 2 &&
+    x <= rect.right + 2 &&
+    y >= rect.top - 2 &&
+    y <= rect.bottom + 2
+  )
+}
+
+function getMapObstacles(): ScreenRect[] {
+  const container = mapContainer.value
+  const root = container?.parentElement
+  if (!container || !root) return []
+  const mapRect = container.getBoundingClientRect()
+  const nodes = root.querySelectorAll(
+    '.weather-map__notice, .weather-map__legend, .map-style-widget, ' +
+      '.mapboxgl-ctrl-top-right, .mapboxgl-ctrl-bottom-right, ' +
+      '.mapboxgl-ctrl-bottom-left',
+  )
+  const obstacles: ScreenRect[] = []
+  for (const node of nodes) {
+    const bounds = node.getBoundingClientRect()
+    if (bounds.width < 1 || bounds.height < 1) continue
+    if (bounds.right < mapRect.left || bounds.left > mapRect.right) continue
+    if (bounds.bottom < mapRect.top || bounds.top > mapRect.bottom) continue
+    obstacles.push({
+      left: bounds.left - mapRect.left - 4,
+      top: bounds.top - mapRect.top - 4,
+      right: bounds.right - mapRect.left + 4,
+      bottom: bounds.bottom - mapRect.top + 4,
+    })
+  }
+  return obstacles
+}
+
+function buildTraceOccupancy(
+  instance: mapboxgl.Map,
+  viewportWidth: number,
+  viewportHeight: number,
+): TraceOccupancy | null {
+  if (tracePoints.value.length < 2) return null
+  const cellSize = 8
+  const cols = Math.ceil(viewportWidth / cellSize)
+  const rows = Math.ceil(viewportHeight / cellSize)
+  if (cols <= 0 || rows <= 0) return null
+  const cells = new Uint8Array(cols * rows)
+  for (const tracePoint of tracePoints.value) {
+    const screen = instance.project([tracePoint.lon, tracePoint.lat])
+    if (
+      screen.x < -cellSize ||
+      screen.y < -cellSize ||
+      screen.x > viewportWidth + cellSize ||
+      screen.y > viewportHeight + cellSize
+    ) {
+      continue
+    }
+    const centerCol = Math.floor(screen.x / cellSize)
+    const centerRow = Math.floor(screen.y / cellSize)
+    for (let row = centerRow - 1; row <= centerRow + 1; row++) {
+      if (row < 0 || row >= rows) continue
+      for (let col = centerCol - 1; col <= centerCol + 1; col++) {
+        if (col < 0 || col >= cols) continue
+        cells[row * cols + col] = 1
+      }
+    }
+  }
+  return { cols, rows, cellSize, cells }
+}
+
+function rectHitsTrace(rect: ScreenRect, occupancy: TraceOccupancy): boolean {
+  const left = Math.max(0, Math.floor(rect.left / occupancy.cellSize))
+  const right = Math.min(
+    occupancy.cols - 1,
+    Math.floor(rect.right / occupancy.cellSize),
+  )
+  const top = Math.max(0, Math.floor(rect.top / occupancy.cellSize))
+  const bottom = Math.min(
+    occupancy.rows - 1,
+    Math.floor(rect.bottom / occupancy.cellSize),
+  )
+  if (left > right || top > bottom) return false
+  for (let row = top; row <= bottom; row++) {
+    for (let col = left; col <= right; col++) {
+      if (occupancy.cells[row * occupancy.cols + col] === 1) return true
+    }
+  }
+  return false
+}
+
+function findLabelCandidate(
+  width: number,
+  height: number,
+  anchorX: number,
+  anchorY: number,
+  placed: ScreenRect[],
+  anchors: { x: number; y: number }[],
+  obstacles: ScreenRect[],
+  viewportWidth: number,
+  viewportHeight: number,
+  avoidObstacles: boolean,
+  avoidAnchors: boolean,
+  traceOccupancy: TraceOccupancy | null,
+  avoidTrace: boolean,
+): LabelCandidate | null {
+  const halfWidth = width / 2
+  const halfHeight = height / 2
+  for (let ring = 0; ring <= LABEL_MAX_RINGS; ring++) {
+    for (const angleDeg of LABEL_ANGLES) {
+      const angle = (angleDeg * Math.PI) / 180
+      const ux = Math.cos(angle)
+      const uy = Math.sin(angle)
+      const base =
+        Math.abs(ux) * halfWidth +
+        Math.abs(uy) * halfHeight +
+        LABEL_GAP
+      const distance = base + ring * LABEL_STEP
+      const centerX = anchorX + ux * distance
+      const centerY = anchorY + uy * distance
+      const rect: ScreenRect = {
+        left: centerX - halfWidth,
+        top: centerY - halfHeight,
+        right: centerX + halfWidth,
+        bottom: centerY + halfHeight,
+      }
+      if (
+        rect.left < MAP_EDGE_MARGIN ||
+        rect.top < MAP_EDGE_MARGIN ||
+        rect.right > viewportWidth - MAP_EDGE_MARGIN ||
+        rect.bottom > viewportHeight - MAP_EDGE_MARGIN
+      ) {
+        continue
+      }
+      if (placed.some(other => rectsOverlap(rect, other, LABEL_MARGIN))) {
+        continue
+      }
+      if (
+        avoidObstacles &&
+        obstacles.some(other => rectsOverlap(rect, other, 0))
+      ) {
+        continue
+      }
+      if (
+        avoidAnchors &&
+        anchors.some(anchor => rectContains(rect, anchor.x, anchor.y))
+      ) {
+        continue
+      }
+      if (
+        avoidTrace &&
+        traceOccupancy &&
+        rectHitsTrace(rect, traceOccupancy)
+      ) {
+        continue
+      }
+      return { centerX, centerY, rect }
+    }
+  }
+  return null
+}
+
+function layoutMarkers(): void {
+  const instance = map.value
+  if (!instance || !mapReady.value) return
+  if (markerEntries.length === 0) {
+    updateLeaderData([])
+    return
+  }
+
+  const container = instance.getContainer()
+  const viewportWidth = container.clientWidth
+  const viewportHeight = container.clientHeight
+  const visibleEntries: {
+    entry: MarkerEntry
+    sx: number
+    sy: number
+    width: number
+    height: number
+  }[] = []
+
+  for (const entry of markerEntries) {
+    const screen = instance.project(entry.point)
+    const visible =
+      screen.x >= 0 &&
+      screen.x <= viewportWidth &&
+      screen.y >= 0 &&
+      screen.y <= viewportHeight
+    entry.element.style.display = visible ? '' : 'none'
+    if (!visible) continue
+    visibleEntries.push({
+      entry,
+      sx: screen.x,
+      sy: screen.y,
+      width: entry.element.offsetWidth || 156,
+      height: entry.element.offsetHeight || 98,
+    })
+  }
+
+  visibleEntries.sort((first, second) => {
+    if (first.entry.summit !== second.entry.summit) {
+      return first.entry.summit ? -1 : 1
+    }
+    return first.entry.distanceM - second.entry.distanceM
+  })
+  const obstacles = getMapObstacles()
+  const traceOccupancy = buildTraceOccupancy(
+    instance,
+    viewportWidth,
+    viewportHeight,
+  )
+  const anchors = visibleEntries.map(entry => ({
+    x: entry.sx,
+    y: entry.sy,
+  }))
+  const placed: ScreenRect[] = []
+  const features: GeoJSON.Feature[] = []
+
+  for (const item of visibleEntries) {
+    const candidate =
+      findLabelCandidate(
+        item.width,
+        item.height,
+        item.sx,
+        item.sy,
+        placed,
+        anchors,
+        obstacles,
+        viewportWidth,
+        viewportHeight,
+        true,
+        true,
+        traceOccupancy,
+        true,
+      ) ??
+      findLabelCandidate(
+        item.width,
+        item.height,
+        item.sx,
+        item.sy,
+        placed,
+        anchors,
+        obstacles,
+        viewportWidth,
+        viewportHeight,
+        true,
+        false,
+        null,
+        false,
+      ) ??
+      findLabelCandidate(
+        item.width,
+        item.height,
+        item.sx,
+        item.sy,
+        placed,
+        anchors,
+        obstacles,
+        viewportWidth,
+        viewportHeight,
+        false,
+        false,
+        null,
+        false,
+      )
+
+    if (!candidate) {
+      item.entry.element.style.display = 'none'
+      continue
+    }
+
+    placed.push(candidate.rect)
+    item.entry.element.style.display = ''
+    item.entry.marker.setOffset([
+      candidate.centerX - item.sx,
+      candidate.centerY - item.sy,
+    ])
+
+    const dx = item.sx - candidate.centerX
+    const dy = item.sy - candidate.centerY
+    const scaleX =
+      Math.abs(dx) > 0.001
+        ? item.width / 2 / Math.abs(dx)
+        : Number.POSITIVE_INFINITY
+    const scaleY =
+      Math.abs(dy) > 0.001
+        ? item.height / 2 / Math.abs(dy)
+        : Number.POSITIVE_INFINITY
+    const edgeScale = Math.min(scaleX, scaleY)
+    const edgeX = candidate.centerX + dx * edgeScale
+    const edgeY = candidate.centerY + dy * edgeScale
+    const start = instance.unproject([item.sx, item.sy])
+    const end = instance.unproject([edgeX, edgeY])
+    const startCoordinates = start.toArray()
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates: [startCoordinates, end.toArray()],
+      },
+    })
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'Point', coordinates: startCoordinates },
+    })
+  }
+
+  updateLeaderData(features)
+}
+
+function scheduleMarkerLayout(): void {
+  if (layoutFrame !== null) return
+  layoutFrame = window.requestAnimationFrame(() => {
+    layoutFrame = null
+    layoutMarkers()
+  })
 }
 
 function applyBaseStyle(): void {
@@ -539,6 +1068,8 @@ async function initializeMap(token: string): Promise<void> {
     'bottom-right',
   )
   instance.on('rotate', updateWindArrows)
+  instance.on('move', scheduleMarkerLayout)
+  instance.on('resize', scheduleMarkerLayout)
 
   instance.on('error', event => {
     const message = event?.error?.message ?? ''
@@ -559,14 +1090,15 @@ async function initializeMap(token: string): Promise<void> {
       fitTrace()
       fitPending = false
     }
+    scheduleMarkerLayout()
   })
 
   instance.on('style.load', () => {
     if (!mapReady.value) return
-    if (instance.getSource(TRACE_SOURCE_ID)) return
     ensureTraceLayers(instance)
     applyTrace()
     if (mode3DSetting()) applyMapRelief(instance, true, 0)
+    scheduleMarkerLayout()
   })
 }
 
@@ -624,6 +1156,10 @@ async function loadTracePoints(): Promise<void> {
 }
 
 function destroyMap(): void {
+  if (layoutFrame !== null) {
+    cancelAnimationFrame(layoutFrame)
+    layoutFrame = null
+  }
   clearMarkers()
   if (map.value) {
     map.value.remove()
@@ -676,11 +1212,15 @@ watch(
 )
 
 watch(
-  () => chartSettings.value.windColors,
+  () => [chartSettings.value.windColors, chartSettings.value.temperatureColors],
   () => {
     renderMarkers()
   },
 )
+
+watch(mapMarkerMode, () => {
+  renderMarkers()
+})
 </script>
 
 <style scoped>
@@ -798,5 +1338,180 @@ watch(
   width: 8px;
   height: 8px;
   border-radius: 50%;
+}
+
+.weather-map__marker-mode {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.weather-map__marker-slider {
+  display: block;
+  width: 100%;
+  margin: 7px 0 0;
+  accent-color: rgb(var(--v-theme-primary));
+  cursor: pointer;
+}
+
+.weather-map__marker-mode-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 0.53rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+</style>
+
+<style>
+/*
+ * Mini-widgets des marqueurs : DOM créé hors du composant, donc styles
+ * volontairement non scopés. Les couleurs viennent du thème Vuetify et des
+ * palettes météo de l'application.
+ */
+.weather-marker {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 156px;
+  overflow: hidden;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.28);
+  border-radius: 12px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  font-family: inherit;
+  line-height: 1.2;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.28);
+}
+
+.weather-marker--summit {
+  border-width: 2px;
+}
+
+.weather-marker__summit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.16);
+  background: rgba(var(--v-theme-primary), 0.16);
+  color: rgb(var(--v-theme-primary));
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.weather-marker__summit .mdi {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.weather-marker__body {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 7px 7px 5px;
+}
+
+.weather-marker__column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weather-marker__weather-icon,
+.weather-marker__wind-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+.weather-marker__weather-icon {
+  border: 2px solid;
+  background: rgb(var(--v-theme-surface));
+}
+
+.weather-marker--summit .weather-marker__weather-icon {
+  border-width: 3px;
+}
+
+.weather-marker__weather-icon .mdi {
+  font-size: 21px;
+  line-height: 1;
+}
+
+.weather-marker__wind-arrow {
+  border: 3px solid rgba(var(--v-theme-on-surface), 0.18);
+}
+
+.weather-marker__arrow {
+  display: inline-block;
+  font-size: 21px;
+  line-height: 1;
+  transform-origin: center;
+}
+
+.weather-marker__arrow--unknown {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.weather-marker__temperature {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.weather-marker__precip {
+  color: #1e88e5;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.weather-marker__wind {
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.weather-marker__gust {
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  font-size: 9.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.weather-marker__distance {
+  padding: 3px 6px 4px;
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.2);
+  color: rgba(var(--v-theme-on-surface), 0.7);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.weather-marker--wind-only {
+  width: 82px;
+}
+
+.weather-marker--wind-only .weather-marker__body {
+  grid-template-columns: 1fr;
+  padding-bottom: 7px;
 }
 </style>
