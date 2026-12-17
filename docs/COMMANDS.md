@@ -96,22 +96,28 @@ pub struct ModeInfo {
 
 ### Météo (`weather/commands.rs`)
 
-> Le module `weather` conserve ses groupes et ses prévisions dans
-> `traces/{trace_id}/weather.json`. `weather_load` ne renvoie jamais les
-> tableaux météo : il expose les groupes et le résumé des journées/sources
-> (date de récupération, fuseau, modèle, nombre d'échantillons). Les tableaux
-> sont réservés aux commandes de profil, qui seront documentées avec elles.
+> Le module `weather` conserve les groupes dans `traces/{trace_id}/groupes.json`,
+> les capitaines autorisés dans `traces/{trace_id}/capitaines.json` et les
+> prévisions dans un fichier par date, `traces/{trace_id}/weather_YYYYMMDD.json`.
+> L'ancien `weather.json` est migré au chargement puis supprimé. Les fichiers
+> dont la date est antérieure à aujourd'hui sont purgés au chargement et avant
+> une récupération. `weather_load` ne renvoie jamais les tableaux météo : il
+> expose les groupes et le résumé des journées/sources (date de récupération,
+> fuseau, modèle, nombre d'échantillons). Les tableaux sont réservés aux
+> commandes de profil.
 >
-> Un fichier météo illisible, d'une version inconnue ou rattaché à une autre
-> trace est signalé et n'est **jamais écrasé**. Une récupération en échec
-> laisse également le cache précédent intact.
+> Un fichier illisible, d'une version inconnue ou rattaché à une autre trace est
+> signalé et n'est **jamais écrasé**. Une récupération en échec laisse également
+> le cache précédent intact.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
-| `weather_load` | `async (app, trace_id: String) -> Result<WeatherDocumentView, String>` | Groupes et résumé des journées/sources d'un circuit ; document vide si `weather.json` n'existe pas encore. |
-| `weather_save_groups` | `async (app, trace_id: String, groups: Vec<WeatherGroup>) -> Result<WeatherDocumentView, String>` | Valide (**crans 1–10 uniques**, prénom non vide, `HH:MM`, vitesse positive, source `main`/`alternative`) et enregistre les groupes sans modifier les journées déjà récupérées. |
-| `weather_fetch_day` | `async (app, trace_id: String, variant: String, date: String, timezone: String) -> Result<WeatherDocumentView, String>` | Échantillonne le GPX de la source tous les 5 km, interroge Open-Meteo pour la date cible et la plage locale 07:00–19:00, écrit la source-date dans `weather.json` et met à jour `weather_updated_at`. |
-| `weather_profile` | `async (app, trace_id: String, date: String, group_id: u8) -> Result<WeatherProfile, String>` | Calcule le profil du groupe depuis le cache : horaire linéaire, interpolation distance/temps, points tous les 500 m (2 000 maximum), marqueurs 5 km. Aucun accès réseau, aucune écriture. Refuse un GPX dont l'empreinte ne correspond plus aux prévisions. |
+| `weather_load` | `async (app, trace_id: String) -> Result<WeatherDocumentView, String>` | Migre l'éventuel `weather.json`, purge les journées antérieures à aujourd'hui et retourne les groupes et le résumé des journées. |
+| `weather_save_groups` | `async (app, trace_id: String, groups: Vec<WeatherGroup>) -> Result<WeatherDocumentView, String>` | Valide (**crans 1–10 uniques**, prénom non vide et présent dans `capitaines.json`, `HH:MM`, vitesse positive, source `main`/`alternative`) et écrit `groupes.json` sans modifier les journées. |
+| `weather_captains_load` | `async (app, trace_id: String) -> Result<Vec<String>, String>` | Liste JSON des prénoms de capitaine autorisés ; amortie depuis les groupes si `capitaines.json` n'existe pas. |
+| `weather_captains_save` | `async (app, trace_id: String, captains: Vec<String>) -> Result<Vec<String>, String>` | Enregistre la liste des prénoms ; refuse de retirer un prénom utilisé par un groupe. |
+| `weather_fetch_day` | `async (app, trace_id: String, variant: String, date: String, timezone: String) -> Result<WeatherDocumentView, String>` | Purge les anciennes journées, échantillonne le GPX (5 km + sommets), interroge Open-Meteo, écrit `weather_YYYYMMDD.json` et met à jour `weather_updated_at`. |
+| `weather_profile` | `async (app, trace_id: String, date: String, group_id: u8) -> Result<WeatherProfile, String>` | Calcule le profil : horaire linéaire, interpolation distance/temps, points tous les 500 m, marqueurs 5 km et sommets, relief altimétrique lissé (`elevationProfile`). Aucun accès réseau. Refuse un GPX dont l'empreinte ne correspond plus aux prévisions. |
 
 **Types** : `WeatherGroup` (`id`, `captain`, `departure`, `speedKmh`,
 `variant`), `WeatherSourceSummary` (`fetchedAt`, `timezone`,
@@ -120,10 +126,12 @@ pub struct ModeInfo {
 
 `weather_profile` renvoie `WeatherProfile` : `traceId`, `groupId`, `date`,
 `variant`, `departureLocal`, `timezone`, `utcOffsetSeconds`, `departureUtcMs`,
-`totalDistanceM` et `points`. Chaque point porte sa distance, son temps écoulé,
-son horaire local et UTC, son indicateur de marqueur 5 km, son altitude, la
-température, le vent, les rafales, la direction, les précipitations, la
-couverture nuageuse et le code WMO.
+`totalDistanceM`, `points` et `elevationProfile`. Chaque point porte sa
+distance, son temps écoulé, son horaire local et UTC, son indicateur de
+marqueur 5 km, son indicateur `summit`, son altitude, la température, le vent,
+les rafales, la direction, les précipitations, la couverture nuageuse et le
+code WMO. `elevationProfile` est le relief lissé de `altimetrie.json` à sa
+résolution native, projeté sur la distance du profil météo.
 
 ### Pauses caméra (`trace_pauses.rs`)
 
@@ -1146,4 +1154,4 @@ await invoke('update_trace', {
 
 ---
 
-**Dernière mise à jour** : 2026-12-09
+**Dernière mise à jour** : 2026-12-17

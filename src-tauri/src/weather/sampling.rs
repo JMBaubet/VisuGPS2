@@ -19,6 +19,7 @@ pub struct SampledPoint {
     pub lon: f64,
     pub elevation_m: Option<f64>,
     pub marker: bool,
+    pub summit: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -33,8 +34,23 @@ struct Position {
 /// Les points sont supposés triés par distance cumulée croissante. Un écart ou
 /// une distance non monotone n'est pas corrigé silencieusement par un tri : la
 /// grille suit l'ordre fourni.
+#[cfg(test)]
 pub fn sample_route(points: &[TracePoint], step_m: f64) -> Vec<SampledPoint> {
     sample_route_with_marker_interval(points, step_m, step_m)
+}
+
+/// Échantillonne la grille météo en ajoutant les sommets.
+///
+/// Un sommet remplace le point de 5 km le plus proche s'il est à moins de
+/// 1,5 km, sinon il est ajouté. Le point conservé est marqué `summit`.
+pub fn sample_weather_grid(
+    points: &[TracePoint],
+    step_m: f64,
+    summit_distances_m: &[f64],
+) -> Vec<SampledPoint> {
+    let mut samples = sample_route_with_marker_interval(points, step_m, step_m);
+    apply_summits(&mut samples, points, summit_distances_m, true);
+    samples
 }
 
 /// Construit une grille de parcours à un pas donné, en marquant les points
@@ -71,6 +87,7 @@ pub fn sample_route_with_marker_interval(
             lon: points[0].lon,
             elevation_m: points[0].alt,
             marker: true,
+            summit: false,
         }];
     }
 
@@ -92,6 +109,7 @@ pub fn sample_route_with_marker_interval(
                 lon: position.lon,
                 elevation_m: position.elevation_m,
                 marker: is_marker(target, marker_step),
+                summit: false,
             }
         })
         .collect()
@@ -100,6 +118,71 @@ pub fn sample_route_with_marker_interval(
 fn is_marker(distance_m: f64, step_m: f64) -> bool {
     let ratio = distance_m / step_m;
     (ratio - ratio.round()).abs() < 1e-6
+}
+
+/// Fusionne des sommets dans des points déjà échantillonnés.
+///
+/// `replace_near_marker` retire le point de 5 km proche (grille météo) ; sinon
+/// il ne lui retire que son marqueur (profil dense, qui garde le point pour les
+/// courbes).
+pub fn apply_summits(
+    samples: &mut Vec<SampledPoint>,
+    points: &[TracePoint],
+    summit_distances_m: &[f64],
+    replace_near_marker: bool,
+) {
+    if samples.is_empty() || summit_distances_m.is_empty() || points.is_empty() {
+        return;
+    }
+    let total = points.last().map(|point| point.distance_m).unwrap_or(0.0);
+    const SUMMIT_REPLACE_DISTANCE_M: f64 = 1_500.0;
+
+    for summit_m in summit_distances_m {
+        if !summit_m.is_finite() || *summit_m < 0.0 || *summit_m > total + 1e-6 {
+            continue;
+        }
+        let nearest_marker = samples
+            .iter()
+            .enumerate()
+            .filter(|(_, sample)| sample.marker && !sample.summit)
+            .min_by(|(_, first), (_, second)| {
+                (first.distance_m - summit_m)
+                    .abs()
+                    .total_cmp(&(second.distance_m - summit_m).abs())
+            })
+            .map(|(index, sample)| (index, sample.distance_m));
+
+        if let Some((index, distance_m)) = nearest_marker {
+            if (distance_m - summit_m).abs() < SUMMIT_REPLACE_DISTANCE_M {
+                if replace_near_marker {
+                    samples.remove(index);
+                } else {
+                    samples[index].marker = false;
+                }
+            }
+        }
+
+        if let Some(existing) = samples
+            .iter_mut()
+            .find(|sample| (sample.distance_m - summit_m).abs() < 0.5)
+        {
+            existing.marker = true;
+            existing.summit = true;
+            continue;
+        }
+
+        let position = interpolate_position(points, *summit_m);
+        samples.push(SampledPoint {
+            distance_m: *summit_m,
+            lat: position.lat,
+            lon: position.lon,
+            elevation_m: position.elevation_m,
+            marker: true,
+            summit: true,
+        });
+    }
+
+    samples.sort_by(|first, second| first.distance_m.total_cmp(&second.distance_m));
 }
 
 fn interpolate_position(points: &[TracePoint], target_m: f64) -> Position {

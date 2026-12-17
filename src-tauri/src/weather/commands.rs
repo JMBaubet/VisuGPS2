@@ -13,7 +13,8 @@ use crate::import_gpx::{
 use super::file;
 use super::open_meteo;
 use super::profile::{build_profile, sample_profile_route, WeatherProfile};
-use super::sampling::{sample_route, DEFAULT_STEP_M};
+use super::sampling::{sample_weather_grid, DEFAULT_STEP_M};
+use super::altimetry::AltimetryReference;
 use super::types::{WeatherDocumentView, WeatherGroup, WeatherSourceDay};
 
 fn ensure_trace_exists(mode_dir: &std::path::Path, trace_id: &str) -> Result<(), String> {
@@ -35,11 +36,7 @@ pub async fn weather_load(
 ) -> Result<WeatherDocumentView, String> {
     let mode_dir = get_mode_dir(&app)?;
     ensure_trace_exists(&mode_dir, &trace_id)?;
-    let path = file::file_path(&mode_dir, &trace_id);
-    match file::load_document(&path, &trace_id)? {
-        Some(document) => Ok(file::document_to_view(&document)),
-        None => Ok(file::empty_view(&trace_id)),
-    }
+    file::load_view(&mode_dir, &trace_id, &file::local_today())
 }
 
 /// Enregistre les groupes d'un circuit.
@@ -53,7 +50,31 @@ pub async fn weather_save_groups(
 ) -> Result<WeatherDocumentView, String> {
     let mode_dir = get_mode_dir(&app)?;
     ensure_trace_exists(&mode_dir, &trace_id)?;
-    file::save_groups(&mode_dir, &trace_id, groups)
+    file::validate_group_captains(&mode_dir, &trace_id, &groups)?;
+    file::save_groups_files(&mode_dir, &trace_id, groups)
+}
+
+/// Charge la liste JSON des prénoms de capitaine autorisés.
+#[tauri::command]
+pub async fn weather_captains_load(
+    app: AppHandle,
+    trace_id: String,
+) -> Result<Vec<String>, String> {
+    let mode_dir = get_mode_dir(&app)?;
+    ensure_trace_exists(&mode_dir, &trace_id)?;
+    file::load_captains(&mode_dir, &trace_id)
+}
+
+/// Enregistre la liste JSON des prénoms de capitaine autorisés.
+#[tauri::command]
+pub async fn weather_captains_save(
+    app: AppHandle,
+    trace_id: String,
+    captains: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mode_dir = get_mode_dir(&app)?;
+    ensure_trace_exists(&mode_dir, &trace_id)?;
+    file::save_captains(&mode_dir, &trace_id, captains)
 }
 
 fn read_trace_points(gpx_path: &std::path::Path) -> Result<Vec<crate::import_gpx::TracePoint>, String> {
@@ -113,7 +134,15 @@ where
     }
     let gpx_hash = compute_file_hash(&gpx_path)?;
     let points = read_trace_points(&gpx_path)?;
-    let samples = sample_route(&points, DEFAULT_STEP_M);
+    let altimetry = AltimetryReference::load(mode_dir, trace_id, gpx_variant, &points);
+    let summits = altimetry
+        .as_ref()
+        .map(|reference| reference.summit_distances(&points))
+        .unwrap_or_default();
+    let mut samples = sample_weather_grid(&points, DEFAULT_STEP_M, &summits);
+    if let Some(reference) = &altimetry {
+        reference.apply_elevations(&points, &mut samples);
+    }
     if samples.is_empty() {
         return Err("La trace ne contient aucun échantillon exploitable.".to_string());
     }
@@ -125,7 +154,7 @@ where
     )
     .await?;
     let (view, latest_fetched_at) =
-        file::store_source_day(mode_dir, trace_id, date, variant, source_day)?;
+        file::store_source_day_files(mode_dir, trace_id, date, variant, source_day)?;
 
     update_registry(&get_traces_path(mode_dir), |registry| {
         let entry = registry
@@ -152,6 +181,7 @@ pub async fn weather_fetch_day(
     timezone: String,
 ) -> Result<WeatherDocumentView, String> {
     let mode_dir = get_mode_dir(&app)?;
+    file::prune_old_day_files(&mode_dir, &trace_id, &file::local_today())?;
     fetch_day_impl(
         &mode_dir,
         &trace_id,
@@ -178,17 +208,12 @@ pub(crate) fn profile_impl(
 ) -> Result<WeatherProfile, String> {
     validate_date(date)?;
     ensure_trace_exists(mode_dir, trace_id)?;
-    let path = file::file_path(mode_dir, trace_id);
-    let document = file::load_document(&path, trace_id)?
-        .ok_or_else(|| "Aucune donnée météo n'a été récupérée pour ce circuit.".to_string())?;
-    let group = document
-        .groups
+    let groups = file::load_groups_file(mode_dir, trace_id)?;
+    let group = groups
         .iter()
         .find(|group| group.id == group_id)
         .ok_or_else(|| format!("Groupe météo introuvable : {}.", group_id))?;
-    let day = document
-        .days
-        .get(date)
+    let day = file::load_day_file(mode_dir, trace_id, date)?
         .ok_or_else(|| format!("Prévisions météo non récupérées pour le {}.", date))?;
     let source = match group.variant.as_str() {
         "main" => day.main.as_ref(),
@@ -223,8 +248,20 @@ pub(crate) fn profile_impl(
         );
     }
     let points = read_trace_points(&gpx_path)?;
-    let route = sample_profile_route(&points);
-    build_profile(trace_id, group, date, source, &route)
+    let altimetry = AltimetryReference::load(mode_dir, trace_id, gpx_variant, &points);
+    let summits = altimetry
+        .as_ref()
+        .map(|reference| reference.summit_distances(&points))
+        .unwrap_or_default();
+    let mut route = sample_profile_route(&points, &summits);
+    if let Some(reference) = &altimetry {
+        reference.apply_elevations(&points, &mut route);
+    }
+    let elevation_profile = altimetry
+        .as_ref()
+        .map(|reference| reference.elevation_profile(&points))
+        .unwrap_or_default();
+    build_profile(trace_id, group, date, source, &route, elevation_profile)
 }
 
 /// Profil de passage d'un groupe : courbes et marqueurs.

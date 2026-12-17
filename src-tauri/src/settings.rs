@@ -474,6 +474,89 @@ fn migrate_legacy_osm_overrides(overrides: &mut toml::Table) -> bool {
     changed
 }
 
+/// Migre les anciennes échelles météo vers leurs sous-ensembles par paramètre.
+///
+/// Le vent et les rafales partagent désormais l'échelle `Vent` : les anciennes
+/// clés `gust*` sont retirées, sans être reportées sur le vent (leurs bornes
+/// étaient indépendantes).
+fn migrate_legacy_weather_overrides(overrides: &mut toml::Table) -> bool {
+    let mut changed = false;
+    for (old_path, new_path) in [
+        (
+            "Weather.Visualisation.Echelles.temperaturePosition",
+            "Weather.Visualisation.Echelles.Temperature.position",
+        ),
+        (
+            "Weather.Visualisation.Echelles.temperatureEchelle",
+            "Weather.Visualisation.Echelles.Temperature.echelle",
+        ),
+        (
+            "Weather.Visualisation.Echelles.temperatureMin",
+            "Weather.Visualisation.Echelles.Temperature.min",
+        ),
+        (
+            "Weather.Visualisation.Echelles.temperatureMax",
+            "Weather.Visualisation.Echelles.Temperature.max",
+        ),
+        (
+            "Weather.Visualisation.Echelles.windPosition",
+            "Weather.Visualisation.Echelles.Vent.position",
+        ),
+        (
+            "Weather.Visualisation.Echelles.windEchelle",
+            "Weather.Visualisation.Echelles.Vent.echelle",
+        ),
+        (
+            "Weather.Visualisation.Echelles.windMin",
+            "Weather.Visualisation.Echelles.Vent.min",
+        ),
+        (
+            "Weather.Visualisation.Echelles.windMax",
+            "Weather.Visualisation.Echelles.Vent.max",
+        ),
+        (
+            "Weather.Visualisation.Echelles.precipPosition",
+            "Weather.Visualisation.Echelles.Precipitations.position",
+        ),
+        (
+            "Weather.Visualisation.Echelles.precipEchelle",
+            "Weather.Visualisation.Echelles.Precipitations.echelle",
+        ),
+        (
+            "Weather.Visualisation.Echelles.precipMin",
+            "Weather.Visualisation.Echelles.Precipitations.min",
+        ),
+        (
+            "Weather.Visualisation.Echelles.precipMax",
+            "Weather.Visualisation.Echelles.Precipitations.max",
+        ),
+    ] {
+        let Some(old_value) = get_toml_value_by_path(overrides, old_path).cloned() else {
+            continue;
+        };
+        if get_toml_value_by_path(overrides, new_path).is_none() {
+            set_toml_value_by_path(overrides, new_path, old_value);
+        }
+        remove_toml_value_by_path(overrides, old_path);
+        changed = true;
+    }
+    for old_path in [
+        "Weather.Visualisation.Echelles.gustPosition",
+        "Weather.Visualisation.Echelles.gustEchelle",
+        "Weather.Visualisation.Echelles.gustMin",
+        "Weather.Visualisation.Echelles.gustMax",
+    ] {
+        if get_toml_value_by_path(overrides, old_path).is_some() {
+            remove_toml_value_by_path(overrides, old_path);
+            changed = true;
+        }
+    }
+    if changed {
+        prune_empty_tables(overrides);
+    }
+    changed
+}
+
 /// Supprime récursivement les tables TOML vides laissées par une migration.
 fn prune_empty_tables(table: &mut toml::Table) -> bool {
     let mut changed = false;
@@ -600,24 +683,26 @@ pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<Settings
     // démarrage pour que le drawer affiche les valeurs réellement utilisées ;
     // un échec d'écriture n'empêche pas l'application de démarrer, la table en
     // mémoire étant déjà migrée.
-    if migrate_legacy_osm_overrides(&mut user_overrides) {
+    let migrated_osm = migrate_legacy_osm_overrides(&mut user_overrides);
+    let migrated_weather = migrate_legacy_weather_overrides(&mut user_overrides);
+    if migrated_osm || migrated_weather {
         match toml::to_string(&user_overrides) {
             Ok(toml_str) => {
                 if let Err(error) = std::fs::write(&config_path, toml_str) {
                     eprintln!(
-                        "[settings] migration des clés OSM non écrite ({}): {}",
+                        "[settings] migration des réglages non écrite ({}): {}",
                         config_path.display(),
                         error
                     );
                 } else {
                     println!(
-                        "[settings] surcharges OSM migrées vers Osm.Fichiers.* ({})",
-                        config_path.display()
+                        "[settings] surcharges migrées (OSM={}, météo={}) dans {}",
+                        migrated_osm, migrated_weather, config_path.display()
                     );
                 }
             }
             Err(error) => {
-                eprintln!("[settings] sérialisation de la migration OSM : {}", error)
+                eprintln!("[settings] sérialisation de la migration : {}", error)
             }
         }
     }
@@ -1080,8 +1165,8 @@ mod tests {
             .collect();
         assert_eq!(
             altimetrie_defs.len(),
-            16,
-            "16 paramètres `Altimetrie.*` attendus : {:?}",
+            19,
+            "19 paramètres `Altimetrie.*` attendus : {:?}",
             altimetrie_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &altimetrie_defs {
@@ -1454,6 +1539,58 @@ mod tests {
         );
     }
 
+    #[test]
+    fn legacy_weather_overrides_are_migrated_to_parameter_subgroups() {
+        let mut overrides: toml::Table = toml::from_str(
+            r#"
+            [Weather.Visualisation.Echelles]
+            temperatureMin = 2.0
+            windMax = 100.0
+            precipEchelle = "manuel"
+            gustMax = 120.0
+            "#,
+        )
+        .unwrap();
+
+        assert!(migrate_legacy_weather_overrides(&mut overrides));
+        assert_eq!(
+            get_toml_value_by_path(
+                &overrides,
+                "Weather.Visualisation.Echelles.Temperature.min"
+            )
+            .and_then(|value| value.as_float()),
+            Some(2.0)
+        );
+        assert_eq!(
+            get_toml_value_by_path(
+                &overrides,
+                "Weather.Visualisation.Echelles.Vent.max"
+            )
+            .and_then(|value| value.as_float()),
+            Some(100.0)
+        );
+        assert_eq!(
+            get_toml_value_by_path(
+                &overrides,
+                "Weather.Visualisation.Echelles.Precipitations.echelle"
+            )
+            .and_then(|value| value.as_str()),
+            Some("manuel")
+        );
+        for old_path in [
+            "Weather.Visualisation.Echelles.temperatureMin",
+            "Weather.Visualisation.Echelles.windMax",
+            "Weather.Visualisation.Echelles.precipEchelle",
+            "Weather.Visualisation.Echelles.gustMax",
+        ] {
+            assert!(
+                get_toml_value_by_path(&overrides, old_path).is_none(),
+                "ancienne clé `{old_path}` encore présente"
+            );
+        }
+        assert!(!migrate_legacy_weather_overrides(&mut overrides));
+    }
+
     /// Le namespace `Communes.*` est déclaré et cohérent avec `_meta`.
     ///
     /// La détection des communes n'a **pas de vue dédiée** : elle se déclenche
@@ -1780,13 +1917,17 @@ mod tests {
         let weather = meta.views.get("weather").expect("vue `weather` déclarée");
         assert_eq!(weather.label, "Météo");
         assert_eq!(weather.icon, "mdi-weather-partly-cloudy");
-        assert_eq!(weather.groups.len(), 6);
+        assert_eq!(weather.groups.len(), 10);
         for group_id in [
             "Weather.Visualisation.Axe",
-            "Weather.Visualisation.Echelles",
+            "Weather.Visualisation.Echelles.Temperature",
+            "Weather.Visualisation.Echelles.Vent",
+            "Weather.Visualisation.Echelles.Precipitations",
             "Weather.Visualisation.CouleursTemperature",
             "Weather.Visualisation.CouleursVent",
+            "Weather.Visualisation.CouleursPrecipitations",
             "Weather.Visualisation.CouleursProfil",
+            "Weather.Visualisation.Marqueurs",
             "Carte.Style.weather",
         ] {
             assert!(
@@ -1807,17 +1948,18 @@ mod tests {
             .collect();
         assert_eq!(
             weather_defs.len(),
-            33,
-            "33 paramètres `Weather.*` attendus : {:?}",
+            34,
+            "34 paramètres `Weather.*` attendus : {:?}",
             weather_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &weather_defs {
-            let group_path = def
-                .path
-                .split('.')
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(".");
+            let group_path = weather
+                .groups
+                .iter()
+                .filter(|group| def.path.starts_with(&format!("{group}.")))
+                .max_by_key(|group| group.len())
+                .cloned()
+                .unwrap_or_else(|| def.path.clone());
             assert!(
                 weather.groups.contains(&group_path),
                 "paramètre `{}` rattaché au groupe `{}`, absent de la vue weather",
@@ -1855,5 +1997,12 @@ mod tests {
             .expect("style de carte météo déclaré");
         assert_eq!(map_style.setting_type, "list");
         assert_eq!(map_style.default.as_str(), Some("outdoors"));
+
+        let marker_content = defs
+            .iter()
+            .find(|d| d.path == "Weather.Visualisation.Marqueurs.contenu")
+            .expect("contenu des marqueurs météo déclaré");
+        assert_eq!(marker_content.setting_type, "list");
+        assert_eq!(marker_content.default.as_str(), Some("complet"));
     }
 }

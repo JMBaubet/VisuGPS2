@@ -1,14 +1,14 @@
 //! Contrats du module Météo.
 //!
-//! Le fichier `weather.json` et les réponses IPC utilisent le camelCase. Les
-//! tableaux de valeurs météo sont alignés sur `hours` ; une valeur absente est
-//! `None` et n'est jamais extrapolée.
+//! Les fichiers météo et les réponses IPC utilisent le camelCase. Les tableaux
+//! de valeurs météo sont alignés sur `hours` ; une valeur absente est `None` et
+//! n'est jamais extrapolée.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Version courante du format `weather.json`.
+/// Version courante des formats météo.
 pub const WEATHER_FILE_VERSION: u32 = 1;
 
 /// Document persistant d'un circuit.
@@ -25,6 +25,7 @@ pub struct WeatherDocument {
 
 impl WeatherDocument {
     /// Document vierge d'une trace, sans aucune donnée récupérée.
+    #[cfg(test)]
     pub fn new(trace_id: &str) -> Self {
         Self {
             version: WEATHER_FILE_VERSION,
@@ -106,6 +107,9 @@ pub struct WeatherSample {
     pub elevation_m: Option<f64>,
     /// Vrai pour les points affichés tous les 5 km (départ compris).
     pub marker: bool,
+    /// Vrai pour un sommet issu de l'analyse altimétrique.
+    #[serde(default)]
+    pub summit: bool,
     pub temperature_c: Vec<Option<f64>>,
     pub wind_kmh: Vec<Option<f64>>,
     pub wind_gust_kmh: Vec<Option<f64>>,

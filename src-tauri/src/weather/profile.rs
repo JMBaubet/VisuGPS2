@@ -11,7 +11,10 @@ use serde::Serialize;
 
 use crate::import_gpx::TracePoint;
 
-use super::sampling::{sample_route_with_marker_interval, SampledPoint};
+use super::altimetry::AltimetryElevationPoint;
+use super::sampling::{
+    apply_summits, sample_route_with_marker_interval, SampledPoint,
+};
 use super::types::{WeatherGroup, WeatherSample, WeatherSourceDay};
 
 const PROFILE_STEP_M: f64 = 500.0;
@@ -37,6 +40,8 @@ pub struct WeatherProfilePoint {
     pub passage_utc_ms: i64,
     /// Vrai tous les 5 km (départ compris), pour les widgets de carte.
     pub marker: bool,
+    /// Vrai pour un sommet de montée.
+    pub summit: bool,
     pub elevation_m: Option<f64>,
     pub temperature_c: Option<f64>,
     pub wind_kmh: Option<f64>,
@@ -61,6 +66,8 @@ pub struct WeatherProfile {
     pub departure_utc_ms: i64,
     pub total_distance_m: f64,
     pub points: Vec<WeatherProfilePoint>,
+    /// Relief lissé de `altimetrie.json`, à sa résolution native.
+    pub elevation_profile: Vec<AltimetryElevationPoint>,
 }
 
 #[derive(Clone, Copy)]
@@ -87,8 +94,12 @@ impl ScalarField {
 /// Échantillonne le parcours pour un profil.
 ///
 /// Le pas est de 500 m et augmente sur les très longs parcours pour rester
-/// sous 2 000 points ; les marqueurs restent espacés de 5 km.
-pub fn sample_profile_route(points: &[TracePoint]) -> Vec<SampledPoint> {
+/// sous 2 000 points ; les marqueurs restent espacés de 5 km, complétés par
+/// les sommets de montée.
+pub fn sample_profile_route(
+    points: &[TracePoint],
+    summit_distances_m: &[f64],
+) -> Vec<SampledPoint> {
     let total = points
         .last()
         .map(|point| point.distance_m)
@@ -99,7 +110,9 @@ pub fn sample_profile_route(points: &[TracePoint]) -> Vec<SampledPoint> {
     } else {
         PROFILE_STEP_M
     };
-    sample_route_with_marker_interval(points, step, MARKER_STEP_M)
+    let mut samples = sample_route_with_marker_interval(points, step, MARKER_STEP_M);
+    apply_summits(&mut samples, points, summit_distances_m, false);
+    samples
 }
 
 /// Construit le profil d'un groupe à partir de sa grille météo.
@@ -109,6 +122,7 @@ pub fn build_profile(
     date: &str,
     source: &WeatherSourceDay,
     route: &[SampledPoint],
+    elevation_profile: Vec<AltimetryElevationPoint>,
 ) -> Result<WeatherProfile, String> {
     let parsed_date =
         NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| {
@@ -189,6 +203,7 @@ pub fn build_profile(
             passage_local,
             passage_utc_ms,
             marker: sample.marker,
+            summit: sample.summit,
             elevation_m: sample.elevation_m,
             temperature_c: value(ScalarField::Temperature),
             wind_kmh: value(ScalarField::Wind),
@@ -211,6 +226,7 @@ pub fn build_profile(
         departure_utc_ms,
         total_distance_m,
         points,
+        elevation_profile,
     })
 }
 

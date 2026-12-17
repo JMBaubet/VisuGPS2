@@ -192,6 +192,8 @@ pub fn run() {
             trace_info::get_trace_info,
             weather::commands::weather_load,
             weather::commands::weather_save_groups,
+            weather::commands::weather_captains_load,
+            weather::commands::weather_captains_save,
             weather::commands::weather_fetch_day,
             weather::commands::weather_profile
         ])

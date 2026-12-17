@@ -10,13 +10,14 @@ use crate::import_gpx::{
 };
 
 use super::commands::{fetch_day_impl, profile_impl};
+use super::altimetry::AltimetryReference;
 use super::file;
 use super::open_meteo::{
     build_query, compose_source_day, hourly_variables, parse_forecast_response,
     select_wind_at_altitude, BATCH_SIZE,
 };
 use super::profile::{build_profile, sample_profile_route};
-use super::sampling::{sample_route, SampledPoint};
+use super::sampling::{sample_route, sample_weather_grid, SampledPoint};
 use super::types::{
     WeatherDay, WeatherDocument, WeatherGroup, WeatherSample, WeatherSourceDay,
     WEATHER_FILE_VERSION,
@@ -56,6 +57,7 @@ fn source_day() -> WeatherSourceDay {
             lon: 2.0,
             elevation_m: Some(850.0),
             marker: true,
+            summit: false,
             temperature_c: vec![Some(4.0), None],
             wind_kmh: vec![Some(12.0), Some(14.0)],
             wind_gust_kmh: vec![Some(20.0), Some(22.0)],
@@ -100,6 +102,80 @@ fn document_roundtrip_preserves_groups_days_and_samples() {
     assert_eq!(file::load_document(&path, "trace-1").unwrap(), Some(original));
 
     let _ = fs::remove_dir_all(&mode);
+}
+
+#[test]
+fn legacy_weather_file_is_migrated_and_old_days_are_pruned() {
+    let mode = temp_mode("migration");
+    let mut original = document("trace-1");
+    original.days.insert(
+        "2026-12-19".to_string(),
+        WeatherDay {
+            main: Some(source_day_at("2026-12-17T13:00:00Z")),
+            alternative: None,
+        },
+    );
+    let legacy_path = file::file_path(&mode, "trace-1");
+    file::save_document(&legacy_path, &original).unwrap();
+
+    let view = file::load_view(&mode, "trace-1", "2026-12-19").unwrap();
+    assert!(!legacy_path.exists(), "l'ancien weather.json doit être retiré");
+    assert!(file::groups_path(&mode, "trace-1").exists());
+    assert!(!file::day_path(&mode, "trace-1", "2026-12-18").exists());
+    assert!(file::day_path(&mode, "trace-1", "2026-12-19").exists());
+    assert_eq!(view.days.len(), 1);
+    assert_eq!(view.days[0].date, "2026-12-19");
+    assert_eq!(view.groups[0].captain, "Jean");
+    let day = file::load_day_file(&mode, "trace-1", "2026-12-19")
+        .unwrap()
+        .expect("fichier quotidien migré");
+    assert!(day.main.is_some());
+    let _ = fs::remove_dir_all(&mode);
+}
+
+#[test]
+fn captains_list_is_persisted_and_groups_must_use_an_allowed_name() {
+    let mode = temp_mode("captains");
+    file::save_groups_files(
+        &mode,
+        "trace-1",
+        vec![group(1, "Jean", "08:30", 20.0, "main")],
+    )
+    .unwrap();
+
+    assert_eq!(
+        file::load_captains(&mode, "trace-1").unwrap(),
+        vec!["Jean".to_string()]
+    );
+    assert!(file::validate_group_captains(
+        &mode,
+        "trace-1",
+        &[group(1, "Jean", "08:30", 20.0, "main")]
+    )
+    .is_ok());
+    assert!(file::validate_group_captains(
+        &mode,
+        "trace-1",
+        &[group(1, "Paul", "08:30", 20.0, "main")]
+    )
+    .is_err());
+
+    let saved = file::save_captains(
+        &mode,
+        "trace-1",
+        vec!["Jean".to_string(), "Paul".to_string()],
+    )
+    .unwrap();
+    assert_eq!(saved, vec!["Jean".to_string(), "Paul".to_string()]);
+    assert_eq!(
+        file::load_captains(&mode, "trace-1").unwrap(),
+        vec!["Jean".to_string(), "Paul".to_string()]
+    );
+    assert!(file::captains_path(&mode, "trace-1").exists());
+    assert!(
+        file::save_captains(&mode, "trace-1", vec!["Paul".to_string()]).is_err(),
+        "un prénom utilisé par un groupe reste obligatoire"
+    );
 }
 
 #[test]
@@ -389,6 +465,135 @@ fn sampling_accepts_a_single_point() {
     assert!(samples[0].marker);
 }
 
+#[test]
+fn weather_grid_replaces_a_nearby_five_km_point_by_a_summit() {
+    let samples = sample_weather_grid(&sample_points(), 5_000.0, &[6_000.0]);
+    let distances: Vec<f64> = samples.iter().map(|sample| sample.distance_m).collect();
+    assert_eq!(distances, vec![0.0, 6_000.0, 10_000.0, 12_000.0]);
+    let markers: Vec<bool> = samples.iter().map(|sample| sample.marker).collect();
+    assert_eq!(markers, vec![true, true, true, false]);
+    assert!(samples[1].summit);
+    assert!(!samples[0].summit);
+    assert!(!samples[2].summit);
+}
+
+#[test]
+fn weather_grid_adds_a_summit_too_far_from_the_nearest_five_km_point() {
+    let samples = sample_weather_grid(&sample_points(), 5_000.0, &[7_600.0]);
+    let distances: Vec<f64> = samples.iter().map(|sample| sample.distance_m).collect();
+    assert_eq!(distances, vec![0.0, 5_000.0, 7_600.0, 10_000.0, 12_000.0]);
+    assert!(samples.iter().any(|sample| sample.summit));
+    assert!(samples.iter().any(|sample| sample.marker && !sample.summit && sample.distance_m == 5_000.0));
+}
+
+#[test]
+fn profile_keeps_curve_points_and_marks_the_summit() {
+    let route = sample_profile_route(&sample_points(), &[6_000.0]);
+    let markers: Vec<f64> = route
+        .iter()
+        .filter(|sample| sample.marker)
+        .map(|sample| sample.distance_m)
+        .collect();
+    assert_eq!(markers, vec![0.0, 6_000.0, 10_000.0]);
+    assert!(route.iter().any(|sample| sample.summit && sample.distance_m == 6_000.0));
+    assert!(route.iter().any(|sample| !sample.marker && sample.distance_m == 5_000.0));
+}
+
+#[test]
+fn altimetry_reference_uses_climb_end_and_smoothed_elevation() {
+    let mode = temp_mode("summit");
+    let trace_id = "trace-summit";
+    let trace_dir = mode.join("traces").join(trace_id);
+    fs::create_dir_all(&trace_dir).unwrap();
+    let altimetry = json!({
+        "version": 1,
+        "traceId": trace_id,
+        "source": "trace.gpx",
+        "updatedAt": "2026-01-01T00:00:00Z",
+        "params": {
+            "pasEchantillonnage": 50.0,
+            "correctionPlateaux": 6,
+            "fenetreAntiPic": 200.0,
+            "seuilAntiPic": 15.0,
+            "fenetreAltitude": 500.0,
+            "fenetrePente": 150.0,
+            "sigmaGaussien": 75.0,
+            "fenetreMediane": 0.0,
+            "lissageRenforce": true,
+            "seuilMontee": 0.5,
+            "ecartFusion": 250.0,
+            "rechercheExtrema": 60.0,
+            "fenetreCalcul": 100.0,
+            "longueurMin": 200.0
+        },
+        "trace": {
+            "totalDistanceM": 12_000.0,
+            "totalDistanceSampledM": 12_000.0,
+            "trailingGapM": 0.0,
+            "stepM": 50.0,
+            "totalPoints": 241
+        },
+        "profile": [
+            { "d": 0.0, "ele": 100.0, "lat": 45.0, "lon": 2.0 },
+            { "d": 5_000.0, "ele": 200.0, "lat": 45.0, "lon": 2.05 }
+            , { "d": 12_000.0, "ele": 350.0, "lat": 45.0, "lon": 2.1 }
+        ],
+        "segments": [],
+        "climbs": [
+            {
+                "id": 1,
+                "index": 0,
+                "startKm": 4.0,
+                "endKm": 5.0,
+                "startProgress": 0.3333,
+                "endProgress": 0.4167,
+                "dPlusM": 100.0,
+                "avgSlopePct": 10.0,
+                "altStartM": 100.0,
+                "altEndM": 200.0,
+                "mergedCount": 0,
+                "fallback": false,
+                "valide": false,
+                "isMerged": false,
+                "isSeparated": false,
+                "originKey": "cl:test"
+            }
+        ],
+        "legend": {
+            "note": "test",
+            "fenetreCalcul": 100.0,
+            "longueurMin": 200.0,
+            "categories": []
+        }
+    });
+    fs::write(
+        trace_dir.join("altimetrie.json"),
+        serde_json::to_string(&altimetry).unwrap(),
+    )
+    .unwrap();
+
+    let reference = AltimetryReference::load(&mode, trace_id, None, &sample_points())
+        .expect("référence altimétrique de test");
+    let distances = reference.summit_distances(&sample_points());
+    assert_eq!(distances, vec![5_000.0]);
+
+    let mut samples = sample_weather_grid(&sample_points(), 5_000.0, &[]);
+    reference.apply_elevations(&sample_points(), &mut samples);
+    let at_five_km = samples
+        .iter()
+        .find(|sample| sample.distance_m == 5_000.0)
+        .expect("échantillon à 5 km");
+    let elevation = at_five_km.elevation_m.expect("élévation altimétrique");
+    assert!(
+        (elevation - 178.54).abs() < 0.5,
+        "élévation lissée attendue vers 178,5 m, obtenue {elevation}"
+    );
+
+    let elevation_profile = reference.elevation_profile(&sample_points());
+    assert_eq!(elevation_profile.len(), 3);
+    assert_eq!(elevation_profile[0].elevation_m, 100.0);
+}
+
 fn sampled(count: usize) -> Vec<SampledPoint> {
     (0..count)
         .map(|index| SampledPoint {
@@ -397,6 +602,7 @@ fn sampled(count: usize) -> Vec<SampledPoint> {
             lon: 2.0,
             elevation_m: Some(800.0),
             marker: true,
+            summit: false,
         })
         .collect()
 }
@@ -478,11 +684,11 @@ async fn fetch_day_stores_the_source_and_updates_registry_freshness() {
     .expect("récupération simulée");
 
     assert_eq!(view.days.len(), 1);
-    let stored = file::load_document(&file::file_path(&mode, "trace-1"), "trace-1")
+    let stored = file::load_day_file(&mode, "trace-1", "2026-12-18")
         .unwrap()
         .unwrap();
     assert_eq!(
-        stored.days["2026-12-18"].main.as_ref().unwrap().fetched_at,
+        stored.main.as_ref().unwrap().fetched_at,
         "2026-12-17T16:00:00Z"
     );
     let entry = load_registry(&get_traces_path(&mode))
@@ -553,6 +759,7 @@ fn profile_sample(distance_m: f64) -> WeatherSample {
         lon: 2.0,
         elevation_m: Some(800.0),
         marker: true,
+        summit: false,
         temperature_c: constant_series(10.0),
         wind_kmh: constant_series(20.0),
         wind_gust_kmh: constant_series(30.0),
@@ -598,6 +805,7 @@ fn profile_route(distances: &[f64]) -> Vec<SampledPoint> {
             lon: 2.0,
             elevation_m: Some(800.0),
             marker: true,
+            summit: false,
         })
         .collect()
 }
@@ -620,6 +828,7 @@ fn profile_interpolates_time_and_direction_at_arrival() {
         "2026-12-18",
         &source,
         &profile_route(&[0.0]),
+        Vec::new(),
     )
     .unwrap();
 
@@ -651,6 +860,7 @@ fn profile_interpolates_space_between_weather_samples() {
         "2026-12-18",
         &source,
         &profile_route(&[0.0, 2_500.0, 5_000.0]),
+        Vec::new(),
     )
     .unwrap();
 
@@ -676,6 +886,7 @@ fn profile_clips_values_outside_the_local_07_to_19_window() {
         "2026-12-18",
         &source,
         &profile_route(&[0.0, 5_000.0, 20_000.0]),
+        Vec::new(),
     )
     .unwrap();
 
@@ -697,6 +908,7 @@ fn profile_recomputes_for_a_new_schedule_without_touching_the_source() {
         "2026-12-18",
         &source,
         &route,
+        Vec::new(),
     )
     .unwrap();
     let fast = build_profile(
@@ -705,6 +917,7 @@ fn profile_recomputes_for_a_new_schedule_without_touching_the_source() {
         "2026-12-18",
         &source,
         &route,
+        Vec::new(),
     )
     .unwrap();
     assert_ne!(
@@ -716,7 +929,7 @@ fn profile_recomputes_for_a_new_schedule_without_touching_the_source() {
 
 #[test]
 fn profile_sampling_marks_every_five_km() {
-    let route = sample_profile_route(&sample_points());
+    let route = sample_profile_route(&sample_points(), &[]);
     let distances: Vec<f64> = route.iter().map(|point| point.distance_m).collect();
     assert_eq!(distances.first().copied(), Some(0.0));
     assert_eq!(distances.last().copied(), Some(12_000.0));
@@ -736,25 +949,30 @@ fn profile_command_rejects_a_gpx_that_no_longer_matches_the_cache() {
     let hash = compute_file_hash(&gpx_path).unwrap();
     let mut source = profile_source(vec![profile_sample(0.0)]);
     source.gpx_hash = hash.clone();
-    let mut document = WeatherDocument::new("trace-1");
-    document.groups = vec![profile_group("08:30", 20.0)];
-    document.days.insert(
-        "2026-12-18".to_string(),
-        WeatherDay {
-            main: Some(source),
-            alternative: None,
-        },
-    );
-    let weather_path = file::file_path(&mode, "trace-1");
-    file::save_document(&weather_path, &document).unwrap();
+    file::save_groups_files(&mode, "trace-1", vec![profile_group("08:30", 20.0)])
+        .unwrap();
+    file::store_source_day_files(
+        &mode,
+        "trace-1",
+        "2026-12-18",
+        "main",
+        source.clone(),
+    )
+    .unwrap();
 
     let profile = profile_impl(&mode, "trace-1", "2026-12-18", 1).unwrap();
     assert_eq!(profile.points.len(), 2);
     assert_eq!(profile.trace_id, "trace-1");
 
-    document.days.get_mut("2026-12-18").unwrap().main.as_mut().unwrap().gpx_hash =
-        "sha256:autre".to_string();
-    file::save_document(&weather_path, &document).unwrap();
+    source.gpx_hash = "sha256:autre".to_string();
+    file::store_source_day_files(
+        &mode,
+        "trace-1",
+        "2026-12-18",
+        "main",
+        source,
+    )
+    .unwrap();
     let error = profile_impl(&mode, "trace-1", "2026-12-18", 1).unwrap_err();
     assert!(error.contains("rafraîchissez"), "message : {}", error);
 }
@@ -921,6 +1139,7 @@ fn composition_produces_the_thirteen_hour_arrays_and_uses_the_gpx_elevation() {
         lon: 2.0,
         elevation_m: None,
         marker: true,
+        summit: false,
     }];
     let day = compose_source_day(
         &samples,
@@ -956,6 +1175,7 @@ fn composition_refuses_a_day_without_any_value() {
         lon: 2.0,
         elevation_m: Some(1490.0),
         marker: true,
+        summit: false,
     }];
     assert!(compose_source_day(
         &samples,

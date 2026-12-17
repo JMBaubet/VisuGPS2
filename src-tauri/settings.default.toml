@@ -98,10 +98,14 @@ label = "Météo"
 icon = "mdi-weather-partly-cloudy"
 groups = [
   "Weather.Visualisation.Axe",
-  "Weather.Visualisation.Echelles",
+  "Weather.Visualisation.Echelles.Temperature",
+  "Weather.Visualisation.Echelles.Vent",
+  "Weather.Visualisation.Echelles.Precipitations",
   "Weather.Visualisation.CouleursTemperature",
   "Weather.Visualisation.CouleursVent",
+  "Weather.Visualisation.CouleursPrecipitations",
   "Weather.Visualisation.CouleursProfil",
+  "Weather.Visualisation.Marqueurs",
   "Carte.Style.weather",
 ]
 
@@ -151,9 +155,17 @@ icon = "mdi-shape-polygon-plus"
 label = "Météo — Axe des courbes"
 icon = "mdi-axis-x"
 
-[_meta.groups."Weather.Visualisation.Echelles"]
-label = "Météo — Échelles"
-icon = "mdi-axis-y"
+[_meta.groups."Weather.Visualisation.Echelles.Temperature"]
+label = "Météo — Échelles — Température"
+icon = "mdi-thermometer"
+
+[_meta.groups."Weather.Visualisation.Echelles.Vent"]
+label = "Météo — Échelles — Vent"
+icon = "mdi-weather-windy"
+
+[_meta.groups."Weather.Visualisation.Echelles.Precipitations"]
+label = "Météo — Échelles — Précipitations"
+icon = "mdi-weather-pouring"
 
 [_meta.groups."Weather.Visualisation.CouleursTemperature"]
 label = "Météo — Couleurs de température"
@@ -163,9 +175,17 @@ icon = "mdi-thermometer"
 label = "Météo — Couleurs du vent"
 icon = "mdi-weather-windy"
 
+[_meta.groups."Weather.Visualisation.CouleursPrecipitations"]
+label = "Météo — Couleurs des précipitations"
+icon = "mdi-water"
+
 [_meta.groups."Weather.Visualisation.CouleursProfil"]
-label = "Météo — Fond altimétrique"
+label = "Météo — Profil altimétrique"
 icon = "mdi-image-filter-hdr"
+
+[_meta.groups."Weather.Visualisation.Marqueurs"]
+label = "Météo — Marqueurs de carte"
+icon = "mdi-map-marker-radius-outline"
 
 [_meta.groups."Affichage.moniteurs"]
 label = "Configuration des fenêtres"
@@ -1616,6 +1636,39 @@ type = "bool"
 default = true
 icon = "mdi-gradient-horizontal"
 
+[Altimetrie.Visualisation.echelleY]
+description = "Échelle verticale du profil altimétrique"
+documentation = """
+`auto` cadre le profil sur ses altitudes extrêmes. `manuel` force les bornes
+altitude minimale et maximale ci-dessous, entre 0 et 3000 m.
+"""
+type = "list"
+default = "auto"
+choices = ["auto", "manuel"]
+icon = "mdi-arrow-expand-vertical"
+
+[Altimetrie.Visualisation.altitudeMin]
+description = "Altitude minimale de l'axe (m)"
+documentation = "Borne basse de l'échelle altimétrique forcée, entre 0 et 3000 m."
+type = "float"
+default = 0.0
+min = 0.0
+max = 3000.0
+step = 10.0
+unit = "m"
+icon = "mdi-arrow-down"
+
+[Altimetrie.Visualisation.altitudeMax]
+description = "Altitude maximale de l'axe (m)"
+documentation = "Borne haute de l'échelle altimétrique forcée, entre 0 et 3000 m."
+type = "float"
+default = 3000.0
+min = 0.0
+max = 3000.0
+step = 10.0
+unit = "m"
+icon = "mdi-arrow-up"
+
 # ---------------------------------------------------------------------------
 # Données OSM partagées (tunnels, communes).
 # `regions.json` et les `.osm.pbf` vivent sur le support externe configuré
@@ -2366,7 +2419,7 @@ step = 0.01
 unit = "km/px"
 icon = "mdi-arrow-expand-horizontal"
 
-[Weather.Visualisation.Echelles.temperaturePosition]
+[Weather.Visualisation.Echelles.Temperature.position]
 description = "Position de l'axe de température"
 documentation = "Côté de l'axe gradué de la température dans la popup."
 type = "list"
@@ -2374,7 +2427,7 @@ default = "gauche"
 choices = ["gauche", "droite"]
 icon = "mdi-format-horizontal-align-left"
 
-[Weather.Visualisation.Echelles.temperatureEchelle]
+[Weather.Visualisation.Echelles.Temperature.echelle]
 description = "Échelle de température"
 documentation = """
 `auto` calcule les bornes depuis les valeurs du groupe ; `manuel` applique les
@@ -2386,7 +2439,7 @@ default = "auto"
 choices = ["auto", "manuel"]
 icon = "mdi-arrow-expand-vertical"
 
-[Weather.Visualisation.Echelles.temperatureMin]
+[Weather.Visualisation.Echelles.Temperature.min]
 description = "Température minimale de l'axe (°C)"
 documentation = "Borne basse de l'échelle manuelle de température."
 type = "float"
@@ -2397,7 +2450,7 @@ step = 1.0
 unit = "°C"
 icon = "mdi-arrow-down"
 
-[Weather.Visualisation.Echelles.temperatureMax]
+[Weather.Visualisation.Echelles.Temperature.max]
 description = "Température maximale de l'axe (°C)"
 documentation = "Borne haute de l'échelle manuelle de température."
 type = "float"
@@ -2408,25 +2461,31 @@ step = 1.0
 unit = "°C"
 icon = "mdi-arrow-up"
 
-[Weather.Visualisation.Echelles.windPosition]
-description = "Position de l'axe de vent"
-documentation = "Côté de l'axe gradué du vent moyen dans la popup."
+[Weather.Visualisation.Echelles.Vent.position]
+description = "Position de l'axe du vent"
+documentation = """
+Côté de l'axe gradué du vent moyen et des rafales dans la popup. Les deux
+séries partagent cette échelle et ces paramètres.
+"""
 type = "list"
 default = "droite"
 choices = ["gauche", "droite"]
 icon = "mdi-format-horizontal-align-right"
 
-[Weather.Visualisation.Echelles.windEchelle]
-description = "Échelle du vent moyen"
-documentation = "Échelle automatique ou bornes manuelles pour le vent moyen."
+[Weather.Visualisation.Echelles.Vent.echelle]
+description = "Échelle du vent et des rafales"
+documentation = """
+Échelle commune au vent moyen et aux rafales. `auto` calcule les bornes depuis
+les valeurs du groupe ; `manuel` applique les bornes ci-dessous.
+"""
 type = "list"
 default = "auto"
 choices = ["auto", "manuel"]
 icon = "mdi-arrow-expand-vertical"
 
-[Weather.Visualisation.Echelles.windMin]
-description = "Vent moyen minimal de l'axe (km/h)"
-documentation = "Borne basse de l'échelle manuelle du vent moyen."
+[Weather.Visualisation.Echelles.Vent.min]
+description = "Vent minimal de l'axe (km/h)"
+documentation = "Borne basse de l'échelle manuelle commune au vent et aux rafales."
 type = "float"
 default = 0.0
 min = 0.0
@@ -2435,9 +2494,9 @@ step = 1.0
 unit = "km/h"
 icon = "mdi-arrow-down"
 
-[Weather.Visualisation.Echelles.windMax]
-description = "Vent moyen maximal de l'axe (km/h)"
-documentation = "Borne haute de l'échelle manuelle du vent moyen."
+[Weather.Visualisation.Echelles.Vent.max]
+description = "Vent maximal de l'axe (km/h)"
+documentation = "Borne haute de l'échelle manuelle commune au vent et aux rafales."
 type = "float"
 default = 80.0
 min = 0.0
@@ -2446,45 +2505,7 @@ step = 1.0
 unit = "km/h"
 icon = "mdi-arrow-up"
 
-[Weather.Visualisation.Echelles.gustPosition]
-description = "Position de l'axe des rafales"
-documentation = "Côté de l'axe gradué des rafales dans la popup."
-type = "list"
-default = "droite"
-choices = ["gauche", "droite"]
-icon = "mdi-format-horizontal-align-right"
-
-[Weather.Visualisation.Echelles.gustEchelle]
-description = "Échelle des rafales"
-documentation = "Échelle automatique ou bornes manuelles pour les rafales."
-type = "list"
-default = "auto"
-choices = ["auto", "manuel"]
-icon = "mdi-arrow-expand-vertical"
-
-[Weather.Visualisation.Echelles.gustMin]
-description = "Rafales minimales de l'axe (km/h)"
-documentation = "Borne basse de l'échelle manuelle des rafales."
-type = "float"
-default = 0.0
-min = 0.0
-max = 200.0
-step = 1.0
-unit = "km/h"
-icon = "mdi-arrow-down"
-
-[Weather.Visualisation.Echelles.gustMax]
-description = "Rafales maximales de l'axe (km/h)"
-documentation = "Borne haute de l'échelle manuelle des rafales."
-type = "float"
-default = 120.0
-min = 0.0
-max = 200.0
-step = 1.0
-unit = "km/h"
-icon = "mdi-arrow-up"
-
-[Weather.Visualisation.Echelles.precipPosition]
+[Weather.Visualisation.Echelles.Precipitations.position]
 description = "Position de l'axe des précipitations"
 documentation = "Côté de l'axe gradué des précipitations dans la popup."
 type = "list"
@@ -2492,7 +2513,7 @@ default = "gauche"
 choices = ["gauche", "droite"]
 icon = "mdi-format-horizontal-align-left"
 
-[Weather.Visualisation.Echelles.precipEchelle]
+[Weather.Visualisation.Echelles.Precipitations.echelle]
 description = "Échelle des précipitations"
 documentation = "Échelle automatique ou bornes manuelles pour les précipitations."
 type = "list"
@@ -2500,7 +2521,7 @@ default = "auto"
 choices = ["auto", "manuel"]
 icon = "mdi-arrow-expand-vertical"
 
-[Weather.Visualisation.Echelles.precipMin]
+[Weather.Visualisation.Echelles.Precipitations.min]
 description = "Précipitations minimales de l'axe (mm/h)"
 documentation = "Borne basse de l'échelle manuelle des précipitations."
 type = "float"
@@ -2511,7 +2532,7 @@ step = 0.1
 unit = "mm/h"
 icon = "mdi-arrow-down"
 
-[Weather.Visualisation.Echelles.precipMax]
+[Weather.Visualisation.Echelles.Precipitations.max]
 description = "Précipitations maximales de l'axe (mm/h)"
 documentation = "Borne haute de l'échelle manuelle des précipitations."
 type = "float"
@@ -2620,6 +2641,16 @@ type = "rgba"
 default = "#AB47BCFF"
 icon = "mdi-circle-outline"
 
+[Weather.Visualisation.CouleursPrecipitations.couleur]
+description = "Couleur des précipitations"
+documentation = """
+Couleur commune à la courbe de précipitations et à son échelle Y. Le défaut est
+un bleu-ciel.
+"""
+type = "rgba"
+default = "#4FC3F7FF"
+icon = "mdi-water"
+
 [Weather.Visualisation.CouleursProfil.fondAltimetrie]
 description = "Fond du profil altimétrique"
 documentation = """
@@ -2629,6 +2660,55 @@ Le canal alpha règle sa discrétion.
 type = "rgba"
 default = "#607D8B40"
 icon = "mdi-image-filter-hdr"
+
+[Weather.Visualisation.CouleursProfil.echelleVerticale]
+description = "Échelle verticale du profil altimétrique"
+documentation = """
+`auto` cadre le profil sur ses altitudes extrêmes. `manuel` force les bornes
+altitude minimale et maximale ci-dessous, entre 0 et 3000 m.
+"""
+type = "list"
+default = "auto"
+choices = ["auto", "manuel"]
+icon = "mdi-arrow-expand-vertical"
+
+[Weather.Visualisation.CouleursProfil.altitudeMin]
+description = "Altitude minimale du profil (m)"
+documentation = "Borne basse de l'échelle altimétrique forcée, entre 0 et 3000 m."
+type = "float"
+default = 0.0
+min = 0.0
+max = 3000.0
+step = 10.0
+unit = "m"
+icon = "mdi-arrow-down"
+
+[Weather.Visualisation.CouleursProfil.altitudeMax]
+description = "Altitude maximale du profil (m)"
+documentation = "Borne haute de l'échelle altimétrique forcée, entre 0 et 3000 m."
+type = "float"
+default = 3000.0
+min = 0.0
+max = 3000.0
+step = 10.0
+unit = "m"
+icon = "mdi-arrow-up"
+
+[Weather.Visualisation.Marqueurs.contenu]
+description = "Contenu des mini-widgets de carte"
+documentation = """
+Contenu des cartes météo posées tous les 5 km :
+- `complet` : icône météo, température, précipitations, vent, rafales, distance
+  et heure de passage ;
+- `vent` : uniquement la direction et la force du vent ; la bordure du cercle
+  reprend la force des rafales ;
+- `aucun` : masque les mini-widgets, les vecteurs et les points d'ancrage ; la
+  trace et sa légende restent affichées.
+"""
+type = "list"
+default = "complet"
+choices = ["complet", "vent", "aucun"]
+icon = "mdi-map-marker-radius-outline"
 
 # ---------------------------------------------------------------------------
 # Paramètres d'exemple — illustrent chaque type pris en charge par ParameterCard.
