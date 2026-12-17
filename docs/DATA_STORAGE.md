@@ -43,7 +43,9 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 │           ├── keyframes_43.json       # keyframes ratio 4:3
 │           ├── pauses.json             # pauses caméra (indépendantes du ratio)
 │           ├── labels.json             # étiquettes SVG (indépendantes du ratio)
-│           └── weather.json            # groupes et cache météo du circuit
+│           ├── groupes.json            # groupes de préparation
+│           ├── capitaines.json         # prénoms de capitaine autorisés
+│           └── weather_YYYYMMDD.json   # prévisions météo par date
 │
 └── EVAL_xxx/                    # Un dossier par mode d'évaluation créé
     ├── config.toml
@@ -62,7 +64,9 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
         ├── keyframes_169.json / keyframes_43.json
         ├── pauses.json
         ├── labels.json
-        └── weather.json
+        ├── groupes.json
+        ├── capitaines.json
+        └── weather_YYYYMMDD.json
 ```
 
 > **Migration automatique** : au premier accès à un mode (point de passage
@@ -183,7 +187,7 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
 **Météo** (`weather_updated_at`) : date ISO 8601 UTC de la dernière
 récupération météo réussie pour ce circuit, toutes sources et dates confondues.
 Le module `weather` la pose avec le résumé de fraîcheur ; la carte du circuit
-la lit sans ouvrir `weather.json`. Absente d'un registre antérieur au module →
+la lit sans ouvrir les fichiers météo. Absente d'un registre antérieur au module →
 `null` : aucune donnée météo n'est signalée. Une réécriture du GPX d'une source
 efface ses données météo et recalcule cet horodatage.
 
@@ -381,12 +385,11 @@ Le sélecteur d'étiquettes lit deux dossiers en **fusion** :
 - Convention de nommage : `Texte__couleur__intensité__orientation.svg`
   (ex. `start__green__500__center.svg`).
 
-### `traces/{trace_id}/weather.json` — Météo du circuit
+### `traces/{trace_id}/groupes.json` — Groupes de préparation
 
-Un seul fichier porte les **groupes de préparation** et le **cache des
-prévisions** du circuit, pour la trace principale comme pour son alternative.
-Il est écrit atomiquement (tmp + rename) et n'est jamais écrasé lorsqu'il est
-illisible, d'une version inconnue ou rattaché à une autre trace.
+Les groupes sont séparés du cache météo et de la liste des capitaines. Le
+fichier est écrit atomiquement et n'est jamais écrasé lorsqu'il est illisible,
+d'une version inconnue ou rattaché à une autre trace.
 
 ```json
 {
@@ -394,61 +397,99 @@ illisible, d'une version inconnue ou rattaché à une autre trace.
   "traceId": "…",
   "groups": [
     { "id": 1, "captain": "Jean", "departure": "08:30", "speedKmh": 22.5, "variant": "main" }
-  ],
-  "days": {
-    "2026-12-18": {
-      "main": {
-        "fetchedAt": "2026-12-17T13:20:00Z",
-        "timezone": "Europe/Paris",
-        "utcOffsetSeconds": 3600,
-        "gpxHash": "sha256:…",
-        "model": "best_match",
-        "hours": ["07:00", "08:00", "…", "19:00"],
-        "samples": []
-      }
-    }
-  }
+  ]
 }
 ```
 
-- **Groupes** : `id` est le cran 1–10, stable et affiché à l'opérateur
-  (raccourcis clavier). Le prénom est non vide, l'heure est au format `HH:MM`,
-  la vitesse est strictement positive et la source vaut `main` ou
-  `alternative`. Supprimer un groupe libère son cran sans renuméroter les
-  autres. Les groupes sont triés par cran à l'enregistrement.
-- **Journées** : une entrée par date `YYYY-MM-DD`, avec au plus une source
-  `main` et une source `alternative`. Chaque source-date porte sa propre date
-  de récupération (`fetchedAt`, ISO 8601 UTC), son fuseau et son décalage, le
-  hash du GPX utilisé et la grille des heures locales de 07:00 à 19:00.
-- **Échantillons** : un point tous les 5 km, plus le départ et l'arrivée ; les
-  tableaux de valeurs (`temperatureC`, `windKmh`, `windGustKmh`,
-  `windDirectionDeg`, `precipitationMm`, `cloudCoverPct`, `weatherCode`,
-  `snowfallCm`, `sunshineDurationS`, `freezingLevelM`) sont alignés sur
-  `hours`. Une valeur absente vaut `null` et n'est jamais extrapolée.
-  `windAtAltitude` conserve le niveau de pression retenu pour l'altitude du
-  point, avec hauteur réelle, écart et mention « estimé ».
+`id` est le cran 1–10, stable et affiché à l'opérateur (raccourcis clavier).
+Le prénom est non vide, doit figurer dans `capitaines.json`, l'heure est au
+format `HH:MM`, la vitesse est strictement positive et la source vaut `main` ou
+`alternative`. Supprimer un groupe libère son cran sans renuméroter les autres.
+Les groupes sont triés par cran à l'enregistrement.
+
+### `traces/{trace_id}/capitaines.json` — Capitaines autorisés
+
+La liste JSON des prénoms sélectionnables pour les groupes est propre à la
+trace. Elle est éditable depuis le dialogue « Groupes » et peut être modifiée
+directement sur disque ; les tests de cohérence des groupes s'y réfèrent.
+
+```json
+{
+  "version": 1,
+  "traceId": "…",
+  "captains": ["Jean", "Paul"]
+}
+```
+
+Si le fichier est absent, la liste est amorcée avec les prénoms des groupes
+existants. Un prénom utilisé par un groupe ne peut pas être retiré.
+
+### `traces/{trace_id}/weather_YYYYMMDD.json` — Prévisions par date
+
+Un fichier par date porte les deux sources possibles (`main`, `alternative`) ;
+il est écrit atomiquement et n'est jamais écrasé lorsqu'il est illisible,
+d'une version inconnue ou rattaché à une autre trace.
+
+```json
+{
+  "version": 1,
+  "traceId": "…",
+  "date": "2026-12-18",
+  "main": {
+    "fetchedAt": "2026-12-17T13:20:00Z",
+    "timezone": "Europe/Paris",
+    "utcOffsetSeconds": 3600,
+    "gpxHash": "sha256:…",
+    "model": "best_match",
+    "hours": ["07:00", "08:00", "…", "19:00"],
+    "samples": []
+  },
+  "alternative": null
+}
+```
+
+- Chaque source-date porte sa propre date de récupération (`fetchedAt`, ISO
+  8601 UTC), son fuseau et son décalage, le hash du GPX utilisé et la grille
+  des heures locales de 07:00 à 19:00.
+- **Échantillons** : un point tous les 5 km et à chaque sommet (remplacement du
+  point de 5 km le plus proche s'il est à moins de 1,5 km, sinon ajout),
+  marqués `marker` et `summit`. Les tableaux de valeurs (`temperatureC`,
+  `windKmh`, `windGustKmh`, `windDirectionDeg`, `precipitationMm`,
+  `cloudCoverPct`, `weatherCode`, `snowfallCm`, `sunshineDurationS`,
+  `freezingLevelM`) sont alignés sur `hours`. Une valeur absente vaut `null` et
+  n'est jamais extrapolée. `windAtAltitude` conserve le niveau de pression
+  retenu pour l'altitude du point.
+- L'altitude des échantillons et du profil météo vient du profil lissé de
+  `altimetrie.json` (repli sur le GPX si l'analyse est absente).
+
+Les fichiers `weather_YYYYMMDD.json` antérieurs à la date du jour sont purgés
+au chargement de la vue et avant une récupération. L'ancien fichier unique
+`weather.json` est migré au premier chargement vers `groupes.json` et les
+fichiers quotidiens, puis supprimé.
 
 La grille est **indépendante des groupes** : modifier l'heure de départ, la
 vitesse ou la source d'un groupe ne change pas le cache météo. Toute
-récriture du GPX d'une source (audit, alternative, lissage d'altitude des
+réécriture du GPX d'une source (audit, alternative, lissage d'altitude des
 tunnels) efface les données météo de cette source ; les groupes sont
 conservés.
 
 **Acquisition** : `weather_fetch_day` demande à Open-Meteo la date cible dans le
-fuseau local de l'opérateur, sur la plage 07:00–19:00, avec l'altitude du GPX
-par échantillon et par lots de 50 points. Les variables générales et les huit
-niveaux de pression du PRD sont demandés ; seul le niveau le plus proche de
-l'altitude du point est conservé (`windAtAltitude`, avec l'altitude réelle,
-l'écart et la mention `estimated` en repli). Un échec HTTP ou réseau, une
-journée entièrement vide ou une réponse incomplète n'écrit rien : le cache
+fuseau local de l'opérateur, sur la plage 07:00–19:00, avec l'altitude
+altimétrique par échantillon et par lots de 50 points. Les variables générales
+et les huit niveaux de pression du PRD sont demandés ; seul le niveau le plus
+proche de l'altitude du point est conservé (`windAtAltitude`, avec l'altitude
+réelle, l'écart et la mention `estimated` en repli). Un échec HTTP ou réseau,
+une journée entièrement vide ou une réponse incomplète n'écrit rien : le cache
 antérieur reste consultable. La date `fetchedAt` est l'horodatage UTC de
 l'écriture ; `weather_updated_at` du registre reprend la plus récente de toutes
 les sources et dates du circuit.
 
 Le **profil de passage** d'un groupe n'est pas persisté :
-`weather_profile` le recalcule à partir de cette grille et du GPX source à
-chaque changement d'horaire, de vitesse ou de groupe. Il n'écrit ni fichier ni
-registre.
+`weather_profile` le recalcule à partir de cette grille, du GPX source et de
+la référence altimétrique à chaque changement d'horaire, de vitesse ou de
+groupe. Il renvoie aussi `elevationProfile`, le relief lissé natif de
+`altimetrie.json` (50 m) projeté sur la distance météo. Il n'écrit ni fichier
+ni registre.
 
 ### `traces/{trace_id}/alternative/` — Trace alternative
 
@@ -1346,4 +1387,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-12-13
+**Dernière mise à jour** : 2026-12-17

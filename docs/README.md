@@ -40,7 +40,7 @@ Plongée approfondie dans l'architecture :
 ### 📡 [COMMANDS.md](./COMMANDS.md)
 **Référence des commandes Tauri**
 
-Catalogue exhaustif des **125 commandes** backend↔frontend :
+Catalogue exhaustif des **137 commandes** backend↔frontend :
 - Application, affichage/multi-écrans, modes d'exécution, paramètres, traces GPX, trace alternative, audit, passages multiples, communes, altimétrie, tunnels, gestion des données OSM
 - Signatures Rust, types de retour, règles métier
 - Exemples d'appel côté TypeScript
@@ -149,7 +149,7 @@ docs/
 ├── README.md                  # Ce fichier (index)
 ├── CONTEXT.md                 # Contexte général
 ├── ARCHITECTURE.md            # Architecture technique
-├── COMMANDS.md                # Référence des 125 commandes Tauri
+├── COMMANDS.md                # Référence des 137 commandes Tauri
 ├── DATA_STORAGE.md            # Schéma de stockage des données
 ├── CONVENTIONS.md             # Conventions de code
 ├── EXTENDING.md               # Guide d'extension
@@ -198,6 +198,6 @@ Material Design mature, composants riches, documentation excellente, grande comm
 
 ---
 
-**Dernière mise à jour** : 2026-12-05
+**Dernière mise à jour** : 2026-12-17
 **Version de l'application** : 0.0.1
 **Status** : En développement actif

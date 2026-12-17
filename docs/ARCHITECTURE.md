@@ -1753,6 +1753,8 @@ les fusions, les groupes séparés, le repli, le fichier et les commandes.
    Colonne des altitudes et bande des distances **fixes**, profil défilant
    horizontalement (et verticalement à 2,5 m/px) ; clic sur la colonne = échelle
    Y (10/5/2,5 m/px), clic sur la bande = échelle X (50/12,5 m/px), touches X/Y.
+   L'échelle Y peut aussi être forcée entre 0 et 3000 m par
+   `Altimetrie.Visualisation.{echelleY,altitudeMin,altitudeMax}`.
    Le profil est coloré par segment, les triangles vallée/sommet sont
    déplaçables, les barres de montée sélectionnent la montée, un clic sur le
    profil recentre la carte et affiche pendant 5 s un tooltip (distance, pente
@@ -2369,4 +2371,4 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 
 **Note** : Cette architecture est conçue pour être simple et extensible. Suivez ces patterns pour maintenir la cohérence du projet.
 
-**Dernière mise à jour** : 2026-12-13
+**Dernière mise à jour** : 2026-12-17
