@@ -49,6 +49,37 @@ export interface WeatherDocumentView {
   days: WeatherDaySummary[]
 }
 
+/** Point du profil de passage, miroir de `WeatherProfilePoint`. */
+export interface WeatherProfilePoint {
+  distanceM: number
+  elapsedSeconds: number
+  passageLocal: string
+  passageUtcMs: number
+  marker: boolean
+  elevationM: number | null
+  temperatureC: number | null
+  windKmh: number | null
+  windGustKmh: number | null
+  windDirectionDeg: number | null
+  precipitationMm: number | null
+  cloudCoverPct: number | null
+  weatherCode: number | null
+}
+
+/** Profil complet d'un groupe pour la date sélectionnée. */
+export interface WeatherProfile {
+  traceId: string
+  groupId: number
+  date: string
+  variant: TraceVariant
+  departureLocal: string
+  timezone: string
+  utcOffsetSeconds: number
+  departureUtcMs: number
+  totalDistanceM: number
+  points: WeatherProfilePoint[]
+}
+
 function messageOf(error: unknown): string {
   if (typeof error === 'string') return error
   if (error instanceof Error) return error.message
@@ -68,6 +99,10 @@ export const useWeatherStore = defineStore('weather', () => {
   const fetching = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
+  const profiles = ref<Record<number, WeatherProfile>>({})
+  const profileErrors = ref<Record<number, string>>({})
+  const profileLoading = ref<number[]>([])
+  const profileEpoch = ref(0)
 
   // ─── Getters ────────────────────────────────────────────────────────
   const orderedGroups = computed(() =>
@@ -95,6 +130,24 @@ export const useWeatherStore = defineStore('weather', () => {
 
   const selectedDayHasData = computed(() => selectedSourceSummary.value !== null)
 
+  const selectedProfile = computed<WeatherProfile | null>(() =>
+    selectedGroupId.value === null
+      ? null
+      : profiles.value[selectedGroupId.value] ?? null,
+  )
+
+  const selectedProfileLoading = computed(
+    () =>
+      selectedGroupId.value !== null &&
+      profileLoading.value.includes(selectedGroupId.value),
+  )
+
+  const selectedProfileError = computed<string | null>(() =>
+    selectedGroupId.value === null
+      ? null
+      : profileErrors.value[selectedGroupId.value] ?? null,
+  )
+
   // ─── Fonctions ──────────────────────────────────────────────────────
   function isUsableGroup(group: WeatherGroup): boolean {
     return group.variant === 'main' || alternativeAvailable.value
@@ -119,6 +172,62 @@ export const useWeatherStore = defineStore('weather', () => {
     days.value = document.days
   }
 
+  function invalidateProfiles(): void {
+    profileEpoch.value += 1
+    profiles.value = {}
+    profileErrors.value = {}
+    profileLoading.value = []
+  }
+
+  async function ensureProfile(
+    groupId: number,
+    force = false,
+  ): Promise<WeatherProfile | null> {
+    if (!traceId.value) return null
+    const group = groups.value.find(candidate => candidate.id === groupId)
+    if (!group || !hasData(selectedDay.value, group.variant)) return null
+    if (!force && profiles.value[groupId]) return profiles.value[groupId]
+    if (profileLoading.value.includes(groupId)) return null
+
+    const epoch = profileEpoch.value
+    profileLoading.value = [...profileLoading.value, groupId]
+    if (profileErrors.value[groupId]) {
+      const { [groupId]: _discarded, ...rest } = profileErrors.value
+      profileErrors.value = rest
+    }
+    try {
+      const profile = await invoke<WeatherProfile>('weather_profile', {
+        traceId: traceId.value,
+        date: selectedDay.value,
+        groupId,
+      })
+      if (epoch !== profileEpoch.value) return null
+      profiles.value = { ...profiles.value, [groupId]: profile }
+      return profile
+    } catch (cause) {
+      if (epoch === profileEpoch.value) {
+        profileErrors.value = {
+          ...profileErrors.value,
+          [groupId]: messageOf(cause),
+        }
+      }
+      return null
+    } finally {
+      if (epoch === profileEpoch.value) {
+        profileLoading.value = profileLoading.value.filter(
+          id => id !== groupId,
+        )
+      }
+    }
+  }
+
+  function ensureSelectedProfile(): void {
+    const group = selectedGroup.value
+    if (!group) return
+    if (!hasData(selectedDay.value, group.variant)) return
+    void ensureProfile(group.id)
+  }
+
   function firstDayWithData(source: TraceVariant): string {
     const today = localDateString(new Date())
     const range = weatherDateRange(new Date(), 15)
@@ -136,6 +245,8 @@ export const useWeatherStore = defineStore('weather', () => {
       activeSource.value = 'main'
     }
     selectedDay.value = firstDayWithData(activeSource.value)
+    invalidateProfiles()
+    ensureSelectedProfile()
   }
 
   function reconcileGroupSelection(): void {
@@ -193,6 +304,7 @@ export const useWeatherStore = defineStore('weather', () => {
       )
       selectedGroupId.value = fallback?.id ?? null
     }
+    ensureSelectedProfile()
   }
 
   function selectGroup(groupId: number | null): void {
@@ -204,10 +316,14 @@ export const useWeatherStore = defineStore('weather', () => {
     if (!group || !isUsableGroup(group)) return
     selectedGroupId.value = group.id
     activeSource.value = group.variant
+    ensureSelectedProfile()
   }
 
   function selectDay(date: string): void {
+    if (date === selectedDay.value) return
     selectedDay.value = date
+    invalidateProfiles()
+    ensureSelectedProfile()
   }
 
   async function fetchDay(): Promise<boolean> {
@@ -223,6 +339,8 @@ export const useWeatherStore = defineStore('weather', () => {
       })
       applyDocument(document)
       reconcileGroupSelection()
+      invalidateProfiles()
+      ensureSelectedProfile()
       return true
     } catch (cause) {
       error.value = messageOf(cause)
@@ -243,6 +361,8 @@ export const useWeatherStore = defineStore('weather', () => {
       })
       applyDocument(document)
       reconcileGroupSelection()
+      invalidateProfiles()
+      ensureSelectedProfile()
       return true
     } catch (cause) {
       error.value = messageOf(cause)
@@ -269,6 +389,9 @@ export const useWeatherStore = defineStore('weather', () => {
     fetching,
     saving,
     error,
+    profiles,
+    profileErrors,
+    profileLoading,
     // Getters
     orderedGroups,
     groupCount,
@@ -277,10 +400,16 @@ export const useWeatherStore = defineStore('weather', () => {
     selectedDaySummary,
     selectedSourceSummary,
     selectedDayHasData,
+    selectedProfile,
+    selectedProfileLoading,
+    selectedProfileError,
     // Actions
     isUsableGroup,
     summaryFor,
     hasData,
+    invalidateProfiles,
+    ensureProfile,
+    ensureSelectedProfile,
     initialize,
     setSource,
     selectGroup,

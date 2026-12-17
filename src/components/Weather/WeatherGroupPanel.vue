@@ -135,7 +135,6 @@ function onSelect(group: WeatherGroup): void {
 .weather-groups {
   display: flex;
   flex-direction: column;
-  height: 100%;
   min-height: 0;
 }
 
@@ -154,9 +153,7 @@ function onSelect(group: WeatherGroup): void {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+  flex: 0 0 auto;
   padding: 12px;
 }
 

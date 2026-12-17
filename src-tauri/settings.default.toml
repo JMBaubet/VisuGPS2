@@ -93,6 +93,17 @@ groups = [
   "Hermes.Limites",
 ]
 
+[_meta.views.weather]
+label = "Météo"
+icon = "mdi-weather-partly-cloudy"
+groups = [
+  "Weather.Visualisation.Axe",
+  "Weather.Visualisation.Echelles",
+  "Weather.Visualisation.CouleursTemperature",
+  "Weather.Visualisation.CouleursVent",
+  "Weather.Visualisation.CouleursProfil",
+]
+
 # --- Métadonnées d'affichage des catégories (libellé / icône) ---
 # Optionnel : à défaut, le libellé est le dernier segment du path du groupe.
 [_meta.groups."Systeme.Key"]
@@ -134,6 +145,26 @@ icon = "mdi-power-sleep"
 [_meta.groups."Hermes.Limites"]
 label = "Hermes — Limites"
 icon = "mdi-shape-polygon-plus"
+
+[_meta.groups."Weather.Visualisation.Axe"]
+label = "Météo — Axe des courbes"
+icon = "mdi-axis-x"
+
+[_meta.groups."Weather.Visualisation.Echelles"]
+label = "Météo — Échelles"
+icon = "mdi-axis-y"
+
+[_meta.groups."Weather.Visualisation.CouleursTemperature"]
+label = "Météo — Couleurs de température"
+icon = "mdi-thermometer"
+
+[_meta.groups."Weather.Visualisation.CouleursVent"]
+label = "Météo — Couleurs du vent"
+icon = "mdi-weather-windy"
+
+[_meta.groups."Weather.Visualisation.CouleursProfil"]
+label = "Météo — Fond altimétrique"
+icon = "mdi-image-filter-hdr"
 
 [_meta.groups."Affichage.moniteurs"]
 label = "Configuration des fenêtres"
@@ -2271,6 +2302,305 @@ max = 100000
 step = 500
 unit = "km²"
 icon = "mdi-database-check"
+
+# ---------------------------------------------------------------------------
+# Visualisation météo — courbes de la colonne gauche et popup détaillée.
+# ---------------------------------------------------------------------------
+
+[Weather.Visualisation.Axe.axeAbscisses]
+description = "Axe des abscisses de la popup météo"
+documentation = """
+Mode d'affichage de l'axe horizontal des courbes détaillées :
+- `distance` : étiquettes en kilomètres ;
+- `temps` : heures de passage du groupe ;
+- `distanceTemps` : les deux.
+
+La largeur du graphique reste proportionnelle à la distance parcourue, selon
+le nombre de kilomètres par pixel ci-dessous.
+"""
+type = "list"
+default = "distance"
+choices = ["distance", "temps", "distanceTemps"]
+icon = "mdi-axis-x"
+
+[Weather.Visualisation.Axe.kmParPixel]
+description = "Échelle horizontale des courbes (km/px)"
+documentation = """
+Nombre de kilomètres représentés par un pixel dans la popup des courbes. Plus
+la valeur est petite, plus le graphique est large et détaillé. La popup défile
+horizontalement au-delà de la largeur disponible.
+"""
+type = "float"
+default = 0.1
+min = 0.02
+max = 1.0
+step = 0.01
+unit = "km/px"
+icon = "mdi-arrow-expand-horizontal"
+
+[Weather.Visualisation.Echelles.temperaturePosition]
+description = "Position de l'axe de température"
+documentation = "Côté de l'axe gradué de la température dans la popup."
+type = "list"
+default = "gauche"
+choices = ["gauche", "droite"]
+icon = "mdi-format-horizontal-align-left"
+
+[Weather.Visualisation.Echelles.temperatureEchelle]
+description = "Échelle de température"
+documentation = """
+`auto` calcule les bornes depuis les valeurs du groupe ; `manuel` applique les
+bornes minimale et maximale ci-dessous. Une échelle manuelle incohérente
+retombe sur le calcul automatique.
+"""
+type = "list"
+default = "auto"
+choices = ["auto", "manuel"]
+icon = "mdi-arrow-expand-vertical"
+
+[Weather.Visualisation.Echelles.temperatureMin]
+description = "Température minimale de l'axe (°C)"
+documentation = "Borne basse de l'échelle manuelle de température."
+type = "float"
+default = -10.0
+min = -50.0
+max = 60.0
+step = 1.0
+unit = "°C"
+icon = "mdi-arrow-down"
+
+[Weather.Visualisation.Echelles.temperatureMax]
+description = "Température maximale de l'axe (°C)"
+documentation = "Borne haute de l'échelle manuelle de température."
+type = "float"
+default = 40.0
+min = -50.0
+max = 60.0
+step = 1.0
+unit = "°C"
+icon = "mdi-arrow-up"
+
+[Weather.Visualisation.Echelles.windPosition]
+description = "Position de l'axe de vent"
+documentation = "Côté de l'axe gradué du vent moyen dans la popup."
+type = "list"
+default = "droite"
+choices = ["gauche", "droite"]
+icon = "mdi-format-horizontal-align-right"
+
+[Weather.Visualisation.Echelles.windEchelle]
+description = "Échelle du vent moyen"
+documentation = "Échelle automatique ou bornes manuelles pour le vent moyen."
+type = "list"
+default = "auto"
+choices = ["auto", "manuel"]
+icon = "mdi-arrow-expand-vertical"
+
+[Weather.Visualisation.Echelles.windMin]
+description = "Vent moyen minimal de l'axe (km/h)"
+documentation = "Borne basse de l'échelle manuelle du vent moyen."
+type = "float"
+default = 0.0
+min = 0.0
+max = 200.0
+step = 1.0
+unit = "km/h"
+icon = "mdi-arrow-down"
+
+[Weather.Visualisation.Echelles.windMax]
+description = "Vent moyen maximal de l'axe (km/h)"
+documentation = "Borne haute de l'échelle manuelle du vent moyen."
+type = "float"
+default = 80.0
+min = 0.0
+max = 200.0
+step = 1.0
+unit = "km/h"
+icon = "mdi-arrow-up"
+
+[Weather.Visualisation.Echelles.gustPosition]
+description = "Position de l'axe des rafales"
+documentation = "Côté de l'axe gradué des rafales dans la popup."
+type = "list"
+default = "droite"
+choices = ["gauche", "droite"]
+icon = "mdi-format-horizontal-align-right"
+
+[Weather.Visualisation.Echelles.gustEchelle]
+description = "Échelle des rafales"
+documentation = "Échelle automatique ou bornes manuelles pour les rafales."
+type = "list"
+default = "auto"
+choices = ["auto", "manuel"]
+icon = "mdi-arrow-expand-vertical"
+
+[Weather.Visualisation.Echelles.gustMin]
+description = "Rafales minimales de l'axe (km/h)"
+documentation = "Borne basse de l'échelle manuelle des rafales."
+type = "float"
+default = 0.0
+min = 0.0
+max = 200.0
+step = 1.0
+unit = "km/h"
+icon = "mdi-arrow-down"
+
+[Weather.Visualisation.Echelles.gustMax]
+description = "Rafales maximales de l'axe (km/h)"
+documentation = "Borne haute de l'échelle manuelle des rafales."
+type = "float"
+default = 120.0
+min = 0.0
+max = 200.0
+step = 1.0
+unit = "km/h"
+icon = "mdi-arrow-up"
+
+[Weather.Visualisation.Echelles.precipPosition]
+description = "Position de l'axe des précipitations"
+documentation = "Côté de l'axe gradué des précipitations dans la popup."
+type = "list"
+default = "gauche"
+choices = ["gauche", "droite"]
+icon = "mdi-format-horizontal-align-left"
+
+[Weather.Visualisation.Echelles.precipEchelle]
+description = "Échelle des précipitations"
+documentation = "Échelle automatique ou bornes manuelles pour les précipitations."
+type = "list"
+default = "auto"
+choices = ["auto", "manuel"]
+icon = "mdi-arrow-expand-vertical"
+
+[Weather.Visualisation.Echelles.precipMin]
+description = "Précipitations minimales de l'axe (mm/h)"
+documentation = "Borne basse de l'échelle manuelle des précipitations."
+type = "float"
+default = 0.0
+min = 0.0
+max = 100.0
+step = 0.1
+unit = "mm/h"
+icon = "mdi-arrow-down"
+
+[Weather.Visualisation.Echelles.precipMax]
+description = "Précipitations maximales de l'axe (mm/h)"
+documentation = "Borne haute de l'échelle manuelle des précipitations."
+type = "float"
+default = 10.0
+min = 0.0
+max = 100.0
+step = 0.1
+unit = "mm/h"
+icon = "mdi-arrow-up"
+
+[Weather.Visualisation.CouleursTemperature.froid]
+description = "Température froide (moins de 0 °C)"
+documentation = "Couleur des segments de courbe sous 0 °C. Bleu par défaut."
+type = "rgba"
+default = "#2196F3FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.frais]
+description = "Température fraîche (0 à 10 °C)"
+documentation = "Couleur des segments de courbe de 0 à 10 °C. Vert par défaut."
+type = "rgba"
+default = "#4CAF50FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.doux]
+description = "Température douce (10 à 20 °C)"
+documentation = "Couleur des segments de courbe de 10 à 20 °C. Jaune par défaut."
+type = "rgba"
+default = "#FBC02DFF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.chaud]
+description = "Température chaude (20 à 28 °C)"
+documentation = "Couleur des segments de courbe de 20 à 28 °C. Orange par défaut."
+type = "rgba"
+default = "#FF9800FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursTemperature.tresChaud]
+description = "Température très chaude (28 °C et plus)"
+documentation = "Couleur des segments de courbe à partir de 28 °C. Rouge par défaut."
+type = "rgba"
+default = "#F44336FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent0a10]
+description = "Vent de 0 à 10 km/h"
+documentation = "Couleur des courbes pour une vitesse inférieure à 10 km/h."
+type = "rgba"
+default = "#81C784FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent10a20]
+description = "Vent de 10 à 20 km/h"
+documentation = "Couleur des courbes pour une vitesse de 10 à 20 km/h."
+type = "rgba"
+default = "#9CCC65FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent20a30]
+description = "Vent de 20 à 30 km/h"
+documentation = "Couleur des courbes pour une vitesse de 20 à 30 km/h."
+type = "rgba"
+default = "#D4E157FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent30a40]
+description = "Vent de 30 à 40 km/h"
+documentation = "Couleur des courbes pour une vitesse de 30 à 40 km/h."
+type = "rgba"
+default = "#FFEE58FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent40a50]
+description = "Vent de 40 à 50 km/h"
+documentation = "Couleur des courbes pour une vitesse de 40 à 50 km/h."
+type = "rgba"
+default = "#FFCA28FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent50a60]
+description = "Vent de 50 à 60 km/h"
+documentation = "Couleur des courbes pour une vitesse de 50 à 60 km/h."
+type = "rgba"
+default = "#FFA726FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent60a70]
+description = "Vent de 60 à 70 km/h"
+documentation = "Couleur des courbes pour une vitesse de 60 à 70 km/h."
+type = "rgba"
+default = "#FF7043FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent70a80]
+description = "Vent de 70 à 80 km/h"
+documentation = "Couleur des courbes pour une vitesse de 70 à 80 km/h."
+type = "rgba"
+default = "#EF5350FF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursVent.vent80Plus]
+description = "Vent de 80 km/h et plus"
+documentation = "Couleur des courbes pour une vitesse égale ou supérieure à 80 km/h."
+type = "rgba"
+default = "#AB47BCFF"
+icon = "mdi-circle-outline"
+
+[Weather.Visualisation.CouleursProfil.fondAltimetrie]
+description = "Fond du profil altimétrique"
+documentation = """
+Couleur de l'enveloppe du profil altimétrique derrière les courbes de la popup.
+Le canal alpha règle sa discrétion.
+"""
+type = "rgba"
+default = "#607D8B40"
+icon = "mdi-image-filter-hdr"
 
 # ---------------------------------------------------------------------------
 # Paramètres d'exemple — illustrent chaque type pris en charge par ParameterCard.

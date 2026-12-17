@@ -19,19 +19,34 @@
       />
 
       <v-navigation-drawer permanent width="360" class="weather-panel">
-        <WeatherGroupPanel
-          :groups="weatherStore.groups"
-          :selected-group-id="weatherStore.selectedGroupId"
-          :active-source="weatherStore.activeSource"
-          :alternative-available="alternativeAvailable"
-          :date-label="selectedDateLong"
-          @select="onSelectGroup"
-          @open-groups="openGroupsDialog"
-        />
+        <div class="weather-side">
+          <WeatherGroupPanel
+            :groups="weatherStore.groups"
+            :selected-group-id="weatherStore.selectedGroupId"
+            :active-source="weatherStore.activeSource"
+            :alternative-available="alternativeAvailable"
+            :date-label="selectedDateLong"
+            @select="onSelectGroup"
+            @open-groups="openGroupsDialog"
+          />
+          <v-divider />
+          <WeatherCurvePanel
+            :profile="weatherStore.selectedProfile"
+            :loading="weatherStore.selectedProfileLoading"
+            :error="weatherStore.selectedProfileError"
+            :empty-message="curvesEmptyMessage"
+            @open-charts="openCharts"
+          />
+        </div>
       </v-navigation-drawer>
 
       <v-main>
-        <div class="weather-stage">
+        <WeatherChartsDialog
+          v-if="chartsOpen"
+          @close="chartsOpen = false"
+        />
+
+        <div v-else class="weather-stage">
           <v-progress-circular
             v-if="weatherStore.loading"
             :size="58"
@@ -107,8 +122,8 @@
             </div>
 
             <p class="text-caption text-medium-emphasis mt-5">
-              Les courbes et la carte seront affichées ici à partir de cette
-              préparation.
+              Les courbes sont disponibles dans la colonne de gauche. La carte
+              météo sera affichée ici à partir de cette préparation.
             </p>
           </v-card>
         </div>
@@ -149,6 +164,8 @@ import type { TraceVariant } from '../stores/traces'
 import { useWeatherClock } from '../composables/useWeatherClock'
 import WeatherToolbar from '../components/Weather/WeatherToolbar.vue'
 import WeatherGroupPanel from '../components/Weather/WeatherGroupPanel.vue'
+import WeatherCurvePanel from '../components/Weather/WeatherCurvePanel.vue'
+import WeatherChartsDialog from '../components/Weather/WeatherChartsDialog.vue'
 import WeatherDayDialog from '../components/Weather/WeatherDayDialog.vue'
 import WeatherGroupsDialog from '../components/Weather/WeatherGroupsDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
@@ -190,6 +207,7 @@ const now = useWeatherClock()
 
 const dayDialogOpen = ref(false)
 const groupsDialogOpen = ref(false)
+const chartsOpen = ref(false)
 const fatalError = ref<string | null>(null)
 
 const traceId = computed(() => {
@@ -264,6 +282,16 @@ const preparationDetails = computed(() => {
   return `${group.captain}, départ ${group.departure}, ${group.speedKmh.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} km/h.`
 })
 
+const curvesEmptyMessage = computed(() => {
+  if (!weatherStore.selectedGroup) {
+    return 'Créez un groupe pour calculer les courbes.'
+  }
+  if (!weatherStore.selectedDayHasData) {
+    return 'Récupérez la météo de cette date pour afficher les courbes.'
+  }
+  return 'Les courbes seront calculées dès que le profil sera disponible.'
+})
+
 function goHome(): void {
   void router.push({ name: 'accueil' })
 }
@@ -290,6 +318,10 @@ function openGroupsDialog(): void {
   if (!ready.value) return
   weatherStore.clearError()
   groupsDialogOpen.value = true
+}
+
+function openCharts(): void {
+  chartsOpen.value = true
 }
 
 async function onFetchDay(): Promise<void> {
@@ -319,6 +351,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (
     dayDialogOpen.value ||
     groupsDialogOpen.value ||
+    chartsOpen.value ||
     appStore.isSettingsDrawerOpen ||
     isTypingTarget(event.target)
   ) {
@@ -358,7 +391,14 @@ onUnmounted(() => {
 
 <style scoped>
 .weather-panel :deep(.v-navigation-drawer__content) {
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.weather-side {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .weather-stage {

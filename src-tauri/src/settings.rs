@@ -1764,4 +1764,88 @@ mod tests {
         assert_eq!(max_dataset_area.step, Some(500.0));
         assert_eq!(max_dataset_area.unit.as_deref(), Some("km²"));
     }
+
+    #[test]
+    fn weather_visualisation_namespace_is_declared_and_consistent() {
+        let manifest_dir = env!("CARGO_MANIFEST_DIR");
+        let toml_str = std::fs::read_to_string(format!("{}/settings.default.toml", manifest_dir))
+            .expect("settings.default.toml doit être lisible");
+        let table: toml::Table = toml::from_str(&toml_str)
+            .expect("settings.default.toml doit être du TOML valide");
+
+        let mut defs = Vec::new();
+        flatten_settings(&table, "", &mut defs);
+        let meta = extract_meta(&table);
+
+        let weather = meta.views.get("weather").expect("vue `weather` déclarée");
+        assert_eq!(weather.label, "Météo");
+        assert_eq!(weather.icon, "mdi-weather-partly-cloudy");
+        assert_eq!(weather.groups.len(), 5);
+        for group_id in [
+            "Weather.Visualisation.Axe",
+            "Weather.Visualisation.Echelles",
+            "Weather.Visualisation.CouleursTemperature",
+            "Weather.Visualisation.CouleursVent",
+            "Weather.Visualisation.CouleursProfil",
+        ] {
+            assert!(
+                weather.groups.contains(&group_id.to_string()),
+                "groupe `{group_id}` absent de la vue weather"
+            );
+            let group = meta
+                .groups
+                .get(group_id)
+                .unwrap_or_else(|| panic!("groupe `{group_id}` affiché sans métadonnée"));
+            assert!(group.label.is_some(), "groupe `{group_id}` sans libellé");
+            assert!(group.icon.is_some(), "groupe `{group_id}` sans icône");
+        }
+
+        let weather_defs: Vec<_> = defs
+            .iter()
+            .filter(|d| d.path.starts_with("Weather."))
+            .collect();
+        assert_eq!(
+            weather_defs.len(),
+            33,
+            "33 paramètres `Weather.*` attendus : {:?}",
+            weather_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
+        );
+        for def in &weather_defs {
+            let group_path = def
+                .path
+                .split('.')
+                .take(3)
+                .collect::<Vec<_>>()
+                .join(".");
+            assert!(
+                weather.groups.contains(&group_path),
+                "paramètre `{}` rattaché au groupe `{}`, absent de la vue weather",
+                def.path,
+                group_path
+            );
+        }
+
+        let x_mode = weather_defs
+            .iter()
+            .find(|d| d.path == "Weather.Visualisation.Axe.axeAbscisses")
+            .expect("paramètre `axeAbscisses` déclaré");
+        assert_eq!(x_mode.setting_type, "list");
+        assert_eq!(x_mode.default.as_str(), Some("distance"));
+
+        let scale = weather_defs
+            .iter()
+            .find(|d| d.path == "Weather.Visualisation.Axe.kmParPixel")
+            .expect("paramètre `kmParPixel` déclaré");
+        assert_eq!(scale.setting_type, "float");
+        assert_eq!(scale.default.as_f64(), Some(0.1));
+        assert_eq!(scale.min, Some(0.02));
+        assert_eq!(scale.max, Some(1.0));
+
+        let high_temp = weather_defs
+            .iter()
+            .find(|d| d.path == "Weather.Visualisation.CouleursTemperature.tresChaud")
+            .expect("couleur de température déclarée");
+        assert_eq!(high_temp.setting_type, "rgba");
+        assert_eq!(high_temp.default.as_str(), Some("#F44336FF"));
+    }
 }
