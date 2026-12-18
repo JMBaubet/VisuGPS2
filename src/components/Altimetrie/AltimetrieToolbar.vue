@@ -1,11 +1,5 @@
 <template>
   <v-app-bar density="compact" color="surface" elevation="1">
-    <v-btn
-      icon="mdi-arrow-left"
-      variant="text"
-      title="Fermer la vue Altimétrie"
-      @click="emit('back')"
-    />
 
     <v-app-bar-title>
       <div class="alt-toolbar-title">
@@ -92,6 +86,13 @@
         :title="settingsTitle"
         @click="emit('open-settings')"
       />
+      <v-btn
+        icon="mdi-location-exit"
+        variant="text"
+        title="Fermer la vue Altimétrie"
+        @click="emit('back')"
+      />
+
     </template>
   </v-app-bar>
 </template>

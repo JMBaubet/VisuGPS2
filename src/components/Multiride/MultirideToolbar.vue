@@ -1,11 +1,5 @@
 <template>
   <v-app-bar density="compact" color="surface" elevation="1">
-    <v-btn
-      icon="mdi-arrow-left"
-      variant="text"
-      title="Retour à l'accueil"
-      @click="emit('back')"
-    />
 
     <v-app-bar-title>
       <v-icon icon="mdi-repeat" class="mr-2" />
@@ -48,6 +42,13 @@
           :disabled="settingsLocked"
           @click="emit('open-settings')"
         />
+        <v-btn
+          icon="mdi-location-exit"
+          variant="text"
+          title="Retour à l'accueil"
+          @click="emit('back')"
+    />
+
       </div>
     </template>
   </v-app-bar>

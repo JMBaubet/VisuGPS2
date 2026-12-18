@@ -1,11 +1,5 @@
 <template>
   <v-app-bar density="compact" color="surface" elevation="1">
-    <v-btn
-      icon="mdi-home"
-      variant="text"
-      title="Retour à l'accueil"
-      @click="emit('back')"
-    />
 
     <v-app-bar-title>
       <div class="weather-toolbar__title">
@@ -65,6 +59,13 @@
         title="Paramètres de la vue"
         @click="emit('open-settings')"
       />
+      <v-btn
+        icon="mdi-location-exit"
+        variant="text"
+        title="Retour à l'accueil"
+        @click="emit('back')"
+      />
+
     </template>
   </v-app-bar>
 </template>
