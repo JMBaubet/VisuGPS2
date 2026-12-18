@@ -41,6 +41,13 @@
       :fill="settings.elevationColor"
     />
 
+    <path
+      v-if="precipitationArea"
+      :d="precipitationArea"
+      :fill="settings.precipitationColor"
+      :fill-opacity="settings.precipitationOpacity"
+    />
+
     <g class="weather-combined__altitude-grid">
       <line
         v-for="tick in altitudeTicks"
@@ -140,6 +147,17 @@
     />
 
     <path
+      v-if="precipitationLine"
+      :d="precipitationLine"
+      fill="none"
+      :stroke="settings.precipitationColor"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      stroke-width="2.3"
+      vector-effect="non-scaling-stroke"
+    />
+
+    <path
       v-for="series in lineSeries"
       :key="series.key"
       :d="series.path"
@@ -183,6 +201,7 @@ import {
   buildColorRuns,
   buildElevationArea,
   buildLinePath,
+  buildSeriesAreaPath,
   buildTemperatureGradientStops,
   colorForValue,
   computeBounds,
@@ -519,6 +538,40 @@ const precipitationBars = computed<PrecipitationBar[]>(() => {
     })
   }
   return bars
+})
+
+const precipitationArea = computed(() => {
+  if (!visibleSeries.value.includes('precipitation')) return ''
+  const bounds = axisBounds('precipitation')
+  if (!bounds) return ''
+  return buildSeriesAreaPath(
+    props.profile.points,
+    props.sharedMaxDistanceM,
+    'precipitation',
+    plotLeft.value,
+    plotWidth.value,
+    PLOT_TOP,
+    PLOT_HEIGHT,
+    bounds.min,
+    bounds.max,
+  )
+})
+
+const precipitationLine = computed(() => {
+  if (!visibleSeries.value.includes('precipitation')) return ''
+  const bounds = axisBounds('precipitation')
+  if (!bounds) return ''
+  return buildLinePath(
+    props.profile.points,
+    props.sharedMaxDistanceM,
+    'precipitation',
+    plotLeft.value,
+    plotWidth.value,
+    PLOT_TOP,
+    PLOT_HEIGHT,
+    bounds.min,
+    bounds.max,
+  )
 })
 
 const activeElevationSamples = computed<WeatherElevationSample[]>(() =>
