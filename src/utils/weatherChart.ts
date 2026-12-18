@@ -164,6 +164,33 @@ export function temperatureColor(
   return colors[colors.length - 1] ?? fallback
 }
 
+/**
+ * Couleur d'un repère d'altitude de température (tous les 5 °C).
+ *
+ * Un repère à 5 °C porte la couleur de la bande qui commence à 5 °C (bleu),
+ * celui à 10 °C la couleur de la bande 10–15 °C (teal), etc. Sous 5 °C, on
+ * garde la couleur de la bande froide.
+ */
+export function temperatureAxisColor(
+  value: number,
+  colors: string[],
+): string {
+  const fallback = colors[0] ?? '#3F51B5FF'
+  if (value < TEMPERATURE_THRESHOLDS[0]) {
+    return colors[0] ?? fallback
+  }
+  const thresholdIndex = TEMPERATURE_THRESHOLDS.findIndex(
+    threshold => Math.abs(value - threshold) < 1e-9,
+  )
+  if (thresholdIndex >= 0) {
+    return (
+      colors[Math.min(thresholdIndex + 1, colors.length - 1)] ??
+      fallback
+    )
+  }
+  return colors[temperatureBand(value)] ?? fallback
+}
+
 export function windBand(value: number): number {
   return Math.min(8, Math.max(0, Math.floor(value / 10)))
 }
