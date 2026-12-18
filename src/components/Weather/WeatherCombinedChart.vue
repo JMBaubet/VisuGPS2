@@ -135,6 +135,7 @@
       :width="bar.width"
       :height="bar.height"
       :fill="settings.precipitationColor"
+      :fill-opacity="settings.precipitationOpacity"
       rx="0.4"
     />
 
@@ -680,7 +681,7 @@ function tickAnchor(
 
 .weather-combined__tick {
   fill: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .weather-combined__time {

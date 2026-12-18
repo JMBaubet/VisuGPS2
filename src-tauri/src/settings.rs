@@ -2050,8 +2050,8 @@ mod tests {
             .collect();
         assert_eq!(
             weather_defs.len(),
-            35,
-            "35 paramètres `Weather.*` attendus : {:?}",
+            36,
+            "36 paramètres `Weather.*` attendus : {:?}",
             weather_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &weather_defs {
@@ -2114,5 +2114,16 @@ mod tests {
             .expect("liste des capitaines déclarée");
         assert_eq!(captains.setting_type, "string_list");
         assert_eq!(captains.default.as_array().map(Vec::len), Some(0));
+
+        let precipitation_opacity = defs
+            .iter()
+            .find(|d| {
+                d.path == "Weather.Visualisation.CouleursPrecipitations.opacite"
+            })
+            .expect("opacité des précipitations déclarée");
+        assert_eq!(precipitation_opacity.setting_type, "float");
+        assert_eq!(precipitation_opacity.default.as_f64(), Some(0.35));
+        assert_eq!(precipitation_opacity.min, Some(0.0));
+        assert_eq!(precipitation_opacity.max, Some(1.0));
     }
 }

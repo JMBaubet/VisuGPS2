@@ -2646,12 +2646,27 @@ icon = "mdi-circle-outline"
 [Weather.Visualisation.CouleursPrecipitations.couleur]
 description = "Couleur des précipitations"
 documentation = """
-Couleur commune à la courbe de précipitations et à son échelle Y. Le défaut est
-un bleu-ciel.
+Couleur commune à la courbe de précipitations, à son remplissage et à son
+échelle Y. Le défaut est un bleu-ciel. L'opacité du remplissage est réglée par
+le paramètre `opacite`.
 """
 type = "rgba"
 default = "#4FC3F7FF"
 icon = "mdi-water"
+
+[Weather.Visualisation.CouleursPrecipitations.opacite]
+description = "Opacité du remplissage des précipitations"
+documentation = """
+Opacité du remplissage des précipitations, entre 0 (invisible) et 1 (opaque).
+Elle s'applique au remplissage de la courbe et aux barres de la popup, en plus
+de la couleur choisie.
+"""
+type = "float"
+default = 0.35
+min = 0.0
+max = 1.0
+step = 0.05
+icon = "mdi-opacity"
 
 [Weather.Visualisation.CouleursProfil.fondAltimetrie]
 description = "Fond du profil altimétrique"

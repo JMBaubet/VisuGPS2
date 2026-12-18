@@ -130,6 +130,16 @@ export function useWeatherChartSettings() {
         'Weather.Visualisation.CouleursPrecipitations.couleur',
         '#4FC3F7FF',
       ),
+      precipitationOpacity: Math.min(
+        1,
+        Math.max(
+          0,
+          numberValue(
+            'Weather.Visualisation.CouleursPrecipitations.opacite',
+            0.35,
+          ),
+        ),
+      ),
       temperatureColors: colorList(
         [
           'Weather.Visualisation.CouleursTemperature.jusqua5',

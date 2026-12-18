@@ -32,6 +32,13 @@
       :fill="elevationColor"
     />
 
+    <path
+      v-if="kind === 'precipitation' && precipitation.area"
+      :d="precipitation.area"
+      :fill="precipitationColor"
+      :fill-opacity="precipitationOpacity"
+    />
+
     <line
       x1="4"
       :y1="BASELINE_Y"
@@ -62,6 +69,7 @@ import {
   buildColorRuns,
   buildElevationArea,
   buildLinePath,
+  buildSeriesAreaPath,
   buildTemperatureGradientStops,
   computeBounds,
   gradientStops,
@@ -77,6 +85,7 @@ const props = defineProps<{
   windColors: string[]
   elevationColor: string
   precipitationColor: string
+  precipitationOpacity: number
   elevationScale: 'auto' | 'manuel'
   elevationMin: number
   elevationMax: number
@@ -200,7 +209,25 @@ const precipitation = computed(() => {
           bounds.min,
           bounds.max,
         )
-  return { path, bounds }
+  return {
+    path,
+    bounds,
+    area:
+      bounds === null
+        ? ''
+        : buildSeriesAreaPath(
+            props.profile.points,
+            props.profile.totalDistanceM,
+            'precipitation',
+            PLOT_LEFT,
+            PLOT_WIDTH,
+            PLOT_TOP,
+            PLOT_HEIGHT,
+            bounds.min,
+            bounds.max,
+            BASELINE_Y,
+          ),
+  }
 })
 
 function runsGradient(

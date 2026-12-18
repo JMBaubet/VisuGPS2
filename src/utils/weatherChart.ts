@@ -27,6 +27,7 @@ export interface WeatherChartSettings {
   kmPerPixel: number
   axes: Record<WeatherSeriesKey, WeatherSeriesAxis>
   precipitationColor: string
+  precipitationOpacity: number
   temperatureColors: string[]
   windColors: string[]
   elevationColor: string
@@ -276,6 +277,55 @@ export function buildLinePath(
     )
     penDown = true
   }
+  return parts.join(' ')
+}
+
+/**
+ * Chemin d'une aire remplie depuis l'axe des abscisses jusqu'à la série.
+ * Chaque segment continu de valeurs est fermé séparément sur la ligne de base.
+ */
+export function buildSeriesAreaPath(
+  points: WeatherProfilePoint[],
+  xMaxDistanceM: number,
+  key: WeatherSeriesKey,
+  plotLeft: number,
+  plotWidth: number,
+  plotTop: number,
+  plotHeight: number,
+  min: number,
+  max: number,
+  baselineY?: number,
+): string {
+  if (xMaxDistanceM <= 0) return ''
+  const baseY =
+    baselineY ?? valueToY(min, min, max, plotTop, plotHeight)
+  const parts: string[] = []
+  let run: { x: number; y: number }[] = []
+
+  const flush = (): void => {
+    if (run.length === 0) return
+    const first = run[0]!
+    const last = run[run.length - 1]!
+    const line = run
+      .map(point => `${point.x.toFixed(2)} ${point.y.toFixed(2)}`)
+      .join(' L')
+    parts.push(
+      `M${first.x.toFixed(2)} ${baseY.toFixed(2)} L${line} L${last.x.toFixed(2)} ${baseY.toFixed(2)} Z`,
+    )
+    run = []
+  }
+
+  for (const point of points) {
+    const value = seriesValue(point, key)
+    if (value === null) {
+      flush()
+      continue
+    }
+    const x = plotLeft + (point.distanceM / xMaxDistanceM) * plotWidth
+    const y = valueToY(value, min, max, plotTop, plotHeight)
+    run.push({ x, y })
+  }
+  flush()
   return parts.join(' ')
 }
 
