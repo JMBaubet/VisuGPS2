@@ -96,21 +96,12 @@
       <WeatherGroupsDialog
         v-model="groupsDialogOpen"
         :groups="weatherStore.groups"
-        :captains="weatherStore.captains"
+        :captains="captains"
         :saving="weatherStore.saving"
         :error="weatherStore.error"
         :alternative-available="alternativeAvailable"
         :active-source="weatherStore.activeSource"
-        @manage-captains="openCaptainsDialog"
         @save="onSaveGroups"
-      />
-
-      <WeatherCaptainsDialog
-        v-model="captainsDialogOpen"
-        :captains="weatherStore.captains"
-        :saving="weatherStore.captainsSaving"
-        :error="weatherStore.captainsError"
-        @save="onSaveCaptains"
       />
     </v-layout>
   </v-app>
@@ -122,6 +113,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '../stores/app'
 import { useTracesStore } from '../stores/traces'
 import { useWeatherStore, type WeatherGroup } from '../stores/weather'
+import { useSettingsStore } from '../stores/settings'
 import type { TraceVariant } from '../stores/traces'
 import { useWeatherClock } from '../composables/useWeatherClock'
 import WeatherToolbar from '../components/Weather/WeatherToolbar.vue'
@@ -131,7 +123,6 @@ import WeatherChartsDialog from '../components/Weather/WeatherChartsDialog.vue'
 import WeatherMap from '../components/Weather/WeatherMap.vue'
 import WeatherDayDialog from '../components/Weather/WeatherDayDialog.vue'
 import WeatherGroupsDialog from '../components/Weather/WeatherGroupsDialog.vue'
-import WeatherCaptainsDialog from '../components/Weather/WeatherCaptainsDialog.vue'
 import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import {
   formatWeatherDateLong,
@@ -167,11 +158,11 @@ const router = useRouter()
 const appStore = useAppStore()
 const tracesStore = useTracesStore()
 const weatherStore = useWeatherStore()
+const settingsStore = useSettingsStore()
 const now = useWeatherClock()
 
 const dayDialogOpen = ref(false)
 const groupsDialogOpen = ref(false)
-const captainsDialogOpen = ref(false)
 const chartsOpen = ref(false)
 const fatalError = ref<string | null>(null)
 
@@ -193,6 +184,17 @@ const alternativeAvailable = computed(() => {
     !!alternative.published_at &&
     !!alternative.gpx_hash
   )
+})
+
+const captains = computed(() => {
+  const value = settingsStore.getParamDef(
+    'Weather.Groupes.Capitaines',
+  )?.value
+  return (Array.isArray(value) ? value : [])
+    .filter((name): name is string => typeof name === 'string')
+    .map(name => name.trim())
+    .filter(Boolean)
+    .sort((first, second) => first.localeCompare(second, 'fr'))
 })
 
 /**
@@ -272,16 +274,6 @@ function openGroupsDialog(): void {
   if (!ready.value) return
   weatherStore.clearError()
   groupsDialogOpen.value = true
-}
-
-function openCaptainsDialog(): void {
-  weatherStore.clearCaptainsError()
-  captainsDialogOpen.value = true
-}
-
-async function onSaveCaptains(captains: string[]): Promise<void> {
-  const saved = await weatherStore.saveCaptains(captains)
-  if (saved) captainsDialogOpen.value = false
 }
 
 function openCharts(): void {

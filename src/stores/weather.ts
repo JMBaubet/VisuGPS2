@@ -99,7 +99,6 @@ export const useWeatherStore = defineStore('weather', () => {
   // ─── State ──────────────────────────────────────────────────────────
   const traceId = ref<string | null>(null)
   const groups = ref<WeatherGroup[]>([])
-  const captains = ref<string[]>([])
   const days = ref<WeatherDaySummary[]>([])
   const alternativeAvailable = ref(false)
   const activeSource = ref<TraceVariant>('main')
@@ -108,9 +107,7 @@ export const useWeatherStore = defineStore('weather', () => {
   const loading = ref(false)
   const fetching = ref(false)
   const saving = ref(false)
-  const captainsSaving = ref(false)
   const error = ref<string | null>(null)
-  const captainsError = ref<string | null>(null)
   const profiles = ref<Record<number, WeatherProfile>>({})
   const profileErrors = ref<Record<number, string>>({})
   const profileLoading = ref<number[]>([])
@@ -182,21 +179,6 @@ export const useWeatherStore = defineStore('weather', () => {
   function applyDocument(document: WeatherDocumentView): void {
     groups.value = document.groups
     days.value = document.days
-  }
-
-  async function loadCaptains(): Promise<void> {
-    if (!traceId.value) {
-      captains.value = []
-      return
-    }
-    try {
-      captains.value = await invoke<string[]>('weather_captains_load', {
-        traceId: traceId.value,
-      })
-    } catch (cause) {
-      captains.value = []
-      console.error('Chargement des capitaines impossible :', cause)
-    }
   }
 
   function invalidateProfiles(): void {
@@ -296,7 +278,6 @@ export const useWeatherStore = defineStore('weather', () => {
     traceId.value = traceIdValue
     alternativeAvailable.value = hasAlternative
     groups.value = []
-    captains.value = []
     days.value = []
     selectedGroupId.value = null
     activeSource.value = 'main'
@@ -308,7 +289,6 @@ export const useWeatherStore = defineStore('weather', () => {
         traceId: traceIdValue,
       })
       applyDocument(document)
-      await loadCaptains()
       initializeSelection()
       return true
     } catch (cause) {
@@ -401,28 +381,6 @@ export const useWeatherStore = defineStore('weather', () => {
     }
   }
 
-  async function saveCaptains(nextCaptains: string[]): Promise<boolean> {
-    if (!traceId.value) return false
-    captainsSaving.value = true
-    captainsError.value = null
-    try {
-      captains.value = await invoke<string[]>('weather_captains_save', {
-        traceId: traceId.value,
-        captains: nextCaptains,
-      })
-      return true
-    } catch (cause) {
-      captainsError.value = messageOf(cause)
-      return false
-    } finally {
-      captainsSaving.value = false
-    }
-  }
-
-  function clearCaptainsError(): void {
-    captainsError.value = null
-  }
-
   function clearError(): void {
     error.value = null
   }
@@ -431,7 +389,6 @@ export const useWeatherStore = defineStore('weather', () => {
     // State
     traceId,
     groups,
-    captains,
     days,
     alternativeAvailable,
     activeSource,
@@ -440,9 +397,7 @@ export const useWeatherStore = defineStore('weather', () => {
     loading,
     fetching,
     saving,
-    captainsSaving,
     error,
-    captainsError,
     profiles,
     profileErrors,
     profileLoading,
@@ -464,15 +419,12 @@ export const useWeatherStore = defineStore('weather', () => {
     invalidateProfiles,
     ensureProfile,
     ensureSelectedProfile,
-    loadCaptains,
     initialize,
     setSource,
     selectGroup,
     selectDay,
     fetchDay,
     saveGroups,
-    saveCaptains,
-    clearCaptainsError,
     clearError,
   }
 })

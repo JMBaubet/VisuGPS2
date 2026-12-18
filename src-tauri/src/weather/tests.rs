@@ -134,51 +134,6 @@ fn legacy_weather_file_is_migrated_and_old_days_are_pruned() {
 }
 
 #[test]
-fn captains_list_is_persisted_and_groups_must_use_an_allowed_name() {
-    let mode = temp_mode("captains");
-    file::save_groups_files(
-        &mode,
-        "trace-1",
-        vec![group(1, "Jean", "08:30", 20.0, "main")],
-    )
-    .unwrap();
-
-    assert_eq!(
-        file::load_captains(&mode, "trace-1").unwrap(),
-        vec!["Jean".to_string()]
-    );
-    assert!(file::validate_group_captains(
-        &mode,
-        "trace-1",
-        &[group(1, "Jean", "08:30", 20.0, "main")]
-    )
-    .is_ok());
-    assert!(file::validate_group_captains(
-        &mode,
-        "trace-1",
-        &[group(1, "Paul", "08:30", 20.0, "main")]
-    )
-    .is_err());
-
-    let saved = file::save_captains(
-        &mode,
-        "trace-1",
-        vec!["Jean".to_string(), "Paul".to_string()],
-    )
-    .unwrap();
-    assert_eq!(saved, vec!["Jean".to_string(), "Paul".to_string()]);
-    assert_eq!(
-        file::load_captains(&mode, "trace-1").unwrap(),
-        vec!["Jean".to_string(), "Paul".to_string()]
-    );
-    assert!(file::captains_path(&mode, "trace-1").exists());
-    assert!(
-        file::save_captains(&mode, "trace-1", vec!["Paul".to_string()]).is_err(),
-        "un prénom utilisé par un groupe reste obligatoire"
-    );
-}
-
-#[test]
 fn view_exposes_summaries_without_weather_arrays() {
     let document = document("trace-1");
     let view = file::document_to_view(&document);

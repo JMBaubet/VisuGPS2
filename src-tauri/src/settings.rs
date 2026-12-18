@@ -557,6 +557,65 @@ fn migrate_legacy_weather_overrides(overrides: &mut toml::Table) -> bool {
     changed
 }
 
+/// Amorce la liste globale des capitaines avec les noms déjà utilisés dans les
+/// anciens fichiers par trace (`groupes.json`, `capitaines.json`, `weather.json`).
+fn seed_captains_from_legacy_storage(
+    mode_dir: &std::path::Path,
+    overrides: &mut toml::Table,
+) -> bool {
+    const PATH: &str = "Weather.Groupes.Capitaines";
+    if get_toml_value_by_path(overrides, PATH).is_some() {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(mode_dir.join("traces")) else {
+        return false;
+    };
+    let mut names = Vec::new();
+    for entry in entries.flatten() {
+        let directory = entry.path();
+        if !directory.is_dir() {
+            continue;
+        }
+        for file_name in ["capitaines.json", "groupes.json", "weather.json"] {
+            let Ok(content) = std::fs::read_to_string(directory.join(file_name)) else {
+                continue;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
+                continue;
+            };
+            if file_name == "capitaines.json" {
+                if let Some(captains) = value.get("captains").and_then(|v| v.as_array()) {
+                    names.extend(
+                        captains
+                            .iter()
+                            .filter_map(|item| item.as_str())
+                            .map(str::to_string),
+                    );
+                }
+            } else if let Some(groups) = value.get("groups").and_then(|v| v.as_array()) {
+                names.extend(
+                    groups
+                        .iter()
+                        .filter_map(|group| group.get("captain").and_then(|v| v.as_str()))
+                        .map(str::to_string),
+                );
+            }
+        }
+    }
+    names.retain(|name| !name.trim().is_empty());
+    names.sort();
+    names.dedup();
+    if names.is_empty() {
+        return false;
+    }
+    set_toml_value_by_path(
+        overrides,
+        PATH,
+        toml::Value::Array(names.into_iter().map(toml::Value::String).collect()),
+    );
+    true
+}
+
 /// Supprime récursivement les tables TOML vides laissées par une migration.
 fn prune_empty_tables(table: &mut toml::Table) -> bool {
     let mut changed = false;
@@ -685,7 +744,9 @@ pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<Settings
     // mémoire étant déjà migrée.
     let migrated_osm = migrate_legacy_osm_overrides(&mut user_overrides);
     let migrated_weather = migrate_legacy_weather_overrides(&mut user_overrides);
-    if migrated_osm || migrated_weather {
+    let migrated_captains =
+        seed_captains_from_legacy_storage(&mode_dir, &mut user_overrides);
+    if migrated_osm || migrated_weather || migrated_captains {
         match toml::to_string(&user_overrides) {
             Ok(toml_str) => {
                 if let Err(error) = std::fs::write(&config_path, toml_str) {
@@ -696,8 +757,11 @@ pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<Settings
                     );
                 } else {
                     println!(
-                        "[settings] surcharges migrées (OSM={}, météo={}) dans {}",
-                        migrated_osm, migrated_weather, config_path.display()
+                        "[settings] surcharges migrées (OSM={}, météo={}, capitaines={}) dans {}",
+                        migrated_osm,
+                        migrated_weather,
+                        migrated_captains,
+                        config_path.display()
                     );
                 }
             }
@@ -821,6 +885,43 @@ pub async fn update_setting(
                 }
             }
             toml::Value::String(val_str)
+        }
+        "string_list" => {
+            let items = value.as_array().ok_or_else(|| {
+                format!(
+                    "Valeur invalide pour une liste de noms (tableau attendu) : {:?}",
+                    value
+                )
+            })?;
+            if items.len() > 100 {
+                return Err("La liste est limitée à 100 noms.".to_string());
+            }
+            let mut names = Vec::new();
+            for item in items {
+                let name = item
+                    .as_str()
+                    .ok_or_else(|| "Chaque entrée doit être un texte.".to_string())?
+                    .trim();
+                if name.is_empty() {
+                    return Err("Un nom de la liste ne peut pas être vide.".to_string());
+                }
+                if name.chars().count() > 80 {
+                    return Err(format!(
+                        "Le nom « {} » est trop long (80 caractères maximum).",
+                        name
+                    ));
+                }
+                if !names.iter().any(|existing: &String| existing == name) {
+                    names.push(name.to_string());
+                }
+            }
+            names.sort();
+            toml::Value::Array(
+                names
+                    .into_iter()
+                    .map(toml::Value::String)
+                    .collect(),
+            )
         }
         "rgba" | "material_primary" | "material_extended" => {
             // Toutes les couleurs sont stockées au format hexadécimal avec alpha : #RRGGBBAA.
@@ -1917,7 +2018,7 @@ mod tests {
         let weather = meta.views.get("weather").expect("vue `weather` déclarée");
         assert_eq!(weather.label, "Météo");
         assert_eq!(weather.icon, "mdi-weather-partly-cloudy");
-        assert_eq!(weather.groups.len(), 10);
+        assert_eq!(weather.groups.len(), 11);
         for group_id in [
             "Weather.Visualisation.Axe",
             "Weather.Visualisation.Echelles.Temperature",
@@ -1928,6 +2029,7 @@ mod tests {
             "Weather.Visualisation.CouleursPrecipitations",
             "Weather.Visualisation.CouleursProfil",
             "Weather.Visualisation.Marqueurs",
+            "Weather.Groupes",
             "Carte.Style.weather",
         ] {
             assert!(
@@ -1948,8 +2050,8 @@ mod tests {
             .collect();
         assert_eq!(
             weather_defs.len(),
-            34,
-            "34 paramètres `Weather.*` attendus : {:?}",
+            35,
+            "35 paramètres `Weather.*` attendus : {:?}",
             weather_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &weather_defs {
@@ -2005,5 +2107,12 @@ mod tests {
             .expect("contenu des marqueurs météo déclaré");
         assert_eq!(marker_content.setting_type, "list");
         assert_eq!(marker_content.default.as_str(), Some("complet"));
+
+        let captains = defs
+            .iter()
+            .find(|d| d.path == "Weather.Groupes.Capitaines")
+            .expect("liste des capitaines déclarée");
+        assert_eq!(captains.setting_type, "string_list");
+        assert_eq!(captains.default.as_array().map(Vec::len), Some(0));
     }
 }

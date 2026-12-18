@@ -13,6 +13,7 @@ const TYPE_ICONS: Record<string, string> = {
   string: 'mdi-form-textbox',
   secret: 'mdi-form-textbox-password',
   list: 'mdi-format-list-bulleted',
+  string_list: 'mdi-format-list-bulleted',
   rgba: 'mdi-palette',
   material_primary: 'mdi-palette-outline',
   material_extended: 'mdi-palette-swatch',

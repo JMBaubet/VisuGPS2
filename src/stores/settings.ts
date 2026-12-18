@@ -14,6 +14,7 @@ export type SettingType =
   | 'directory'
   | 'secret'
   | 'list'
+  | 'string_list'
   | 'rgba'
   | 'material_primary'
   | 'material_extended'
@@ -41,6 +42,14 @@ export interface SettingDefinition {
   /** Icône MDI optionnelle pour le drawer (défaut = icône par type). */
   icon?: string | null
   is_overridden: boolean
+}
+
+function sameSettingValue(first: any, second: any): boolean {
+  if (first === second) return true
+  if (Array.isArray(first) && Array.isArray(second)) {
+    return JSON.stringify(first) === JSON.stringify(second)
+  }
+  return false
 }
 
 // --- Métadonnées d'organisation du drawer (table `_meta` du TOML) ----------
@@ -123,7 +132,7 @@ export const useSettingsStore = defineStore('settings', () => {
     loading.value = true
     try {
       const def = getParamDef(path)
-      if (def && value === def.default) {
+      if (def && sameSettingValue(value, def.default)) {
         await invoke('reset_setting', { path })
       } else {
         await invoke('update_setting', { path, value })
@@ -184,14 +193,14 @@ export const useSettingsStore = defineStore('settings', () => {
   /** true si la valeur en cours de saisie diffère de la valeur persistée. */
   function isModified(key: string): boolean {
     if (!(key in drafts.value)) return false
-    return drafts.value[key] !== currentValue(key)
+    return !sameSettingValue(drafts.value[key], currentValue(key))
   }
 
   /** true si la valeur en cours de saisie est égale à la valeur par défaut. */
   function isDefault(key: string): boolean {
     const def = getParamDef(key)
     if (!def) return true
-    return getDraft(key) === def.default
+    return sameSettingValue(getDraft(key), def.default)
   }
 
   /** Persiste la valeur du draft, puis resynchronise le draft. */

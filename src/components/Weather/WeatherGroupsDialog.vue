@@ -29,21 +29,10 @@
           linéaire sur tout le parcours.
         </p>
 
-        <div class="d-flex align-center ga-2 mb-3">
-          <span class="text-caption text-medium-emphasis">
-            Les prénoms de capitaine proviennent de la liste JSON autorisée.
-          </span>
-          <v-spacer />
-          <v-btn
-            size="small"
-            variant="tonal"
-            prepend-icon="mdi-account-cog-outline"
-            :disabled="saving"
-            @click="emit('manage-captains')"
-          >
-            Gérer les capitaines
-          </v-btn>
-        </div>
+        <p class="text-caption text-medium-emphasis mb-3">
+          Les prénoms de capitaine proviennent du paramètre
+          « Météo — Groupes ».
+        </p>
 
         <v-alert
           v-if="error"
@@ -93,7 +82,7 @@
                 <v-select
                   v-model="group.captain"
                   label="Prénom du capitaine"
-                  :items="captains"
+                  :items="sortedCaptains"
                   density="compact"
                   variant="outlined"
                   hide-details="auto"
@@ -195,11 +184,16 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   save: [groups: WeatherGroup[]]
-  'manage-captains': []
 }>()
 
 const draft = ref<WeatherGroup[]>([])
 const MAX_GROUPS = 10
+
+const sortedCaptains = computed(() =>
+  [...props.captains].sort((first, second) =>
+    first.localeCompare(second, 'fr'),
+  ),
+)
 
 const orderedDraft = computed(() =>
   [...draft.value].sort((first, second) => first.id - second.id),

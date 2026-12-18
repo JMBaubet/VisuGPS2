@@ -50,31 +50,7 @@ pub async fn weather_save_groups(
 ) -> Result<WeatherDocumentView, String> {
     let mode_dir = get_mode_dir(&app)?;
     ensure_trace_exists(&mode_dir, &trace_id)?;
-    file::validate_group_captains(&mode_dir, &trace_id, &groups)?;
     file::save_groups_files(&mode_dir, &trace_id, groups)
-}
-
-/// Charge la liste JSON des prénoms de capitaine autorisés.
-#[tauri::command]
-pub async fn weather_captains_load(
-    app: AppHandle,
-    trace_id: String,
-) -> Result<Vec<String>, String> {
-    let mode_dir = get_mode_dir(&app)?;
-    ensure_trace_exists(&mode_dir, &trace_id)?;
-    file::load_captains(&mode_dir, &trace_id)
-}
-
-/// Enregistre la liste JSON des prénoms de capitaine autorisés.
-#[tauri::command]
-pub async fn weather_captains_save(
-    app: AppHandle,
-    trace_id: String,
-    captains: Vec<String>,
-) -> Result<Vec<String>, String> {
-    let mode_dir = get_mode_dir(&app)?;
-    ensure_trace_exists(&mode_dir, &trace_id)?;
-    file::save_captains(&mode_dir, &trace_id, captains)
 }
 
 fn read_trace_points(gpx_path: &std::path::Path) -> Result<Vec<crate::import_gpx::TracePoint>, String> {

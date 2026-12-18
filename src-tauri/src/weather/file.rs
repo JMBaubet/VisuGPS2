@@ -1,7 +1,7 @@
 //! Persistance des fichiers météo d'une trace.
 //!
-//! `groupes.json` porte les groupes, `capitaines.json` la liste des prénoms
-//! autorisés et `weather_YYYYMMDD.json` les prévisions de chaque date.
+//! `groupes.json` porte les groupes et `weather_YYYYMMDD.json` les prévisions
+//! de chaque date. La liste des capitaines est un paramètre d'application.
 //! L'ancien `weather.json`, qui mélangeait groupes et cache, est migré au
 //! chargement puis supprimé. L'écriture est atomique ; un fichier illisible,
 //! d'une version inconnue ou rattaché à une autre trace n'est jamais écrasé.
@@ -28,9 +28,6 @@ pub const GROUPS_FILE_NAME: &str = "groupes.json";
 /// Préfixe des fichiers météo quotidiens (`weather_YYYYMMDD.json`).
 pub const DAY_FILE_PREFIX: &str = "weather_";
 
-/// Liste des prénoms de capitaine autorisés pour la trace.
-pub const CAPTAINS_FILE_NAME: &str = "capitaines.json";
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WeatherGroupsFile {
@@ -50,15 +47,6 @@ struct WeatherDayFile {
     main: Option<WeatherSourceDay>,
     #[serde(default)]
     alternative: Option<WeatherSourceDay>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WeatherCaptainsFile {
-    version: u32,
-    trace_id: String,
-    #[serde(default)]
-    captains: Vec<String>,
 }
 
 /// Sérialise les mutations weather (groupes et, plus tard, récupérations).
@@ -92,11 +80,6 @@ pub fn day_path(mode_dir: &Path, trace_id: &str, date: &str) -> PathBuf {
         DAY_FILE_PREFIX,
         date.replace('-', "")
     ))
-}
-
-/// Chemin du fichier `capitaines.json`.
-pub fn captains_path(mode_dir: &Path, trace_id: &str) -> PathBuf {
-    trace_dir(mode_dir, trace_id).join(CAPTAINS_FILE_NAME)
 }
 
 /// Date locale au format `YYYY-MM-DD`.
@@ -777,148 +760,4 @@ pub fn store_source_day_files(
     let view = current_view_unlocked(mode_dir, trace_id)?;
     let latest = latest_fetched_at_files_unlocked(mode_dir, trace_id)?;
     Ok((view, latest))
-}
-
-fn current_groups_unlocked(
-    mode_dir: &Path,
-    trace_id: &str,
-) -> Result<Vec<WeatherGroup>, String> {
-    if groups_path(mode_dir, trace_id).exists() {
-        return load_groups_file(mode_dir, trace_id);
-    }
-    let legacy_path = file_path(mode_dir, trace_id);
-    match load_document(&legacy_path, trace_id)? {
-        Some(document) => Ok(document.groups),
-        None => Ok(Vec::new()),
-    }
-}
-
-fn normalize_captains(captains: Vec<String>) -> Result<Vec<String>, String> {
-    if captains.len() > 100 {
-        return Err("La liste des capitaines est limitée à 100 prénoms.".to_string());
-    }
-    let mut normalized = Vec::new();
-    for captain in captains {
-        let captain = captain.trim().to_string();
-        if captain.is_empty() {
-            return Err("Un prénom de capitaine ne peut pas être vide.".to_string());
-        }
-        if captain.chars().count() > 80 {
-            return Err(format!(
-                "Le prénom « {} » est trop long (80 caractères maximum).",
-                captain
-            ));
-        }
-        if !normalized.contains(&captain) {
-            normalized.push(captain);
-        }
-    }
-    Ok(normalized)
-}
-
-fn write_captains_file_unlocked(
-    path: &Path,
-    trace_id: &str,
-    captains: &[String],
-) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| {
-            format!(
-                "Création du dossier du fichier météo ({}): {}",
-                parent.display(),
-                error
-            )
-        })?;
-    }
-    let file = WeatherCaptainsFile {
-        version: WEATHER_FILE_VERSION,
-        trace_id: trace_id.to_string(),
-        captains: captains.to_vec(),
-    };
-    let json = serde_json::to_string_pretty(&file)
-        .map_err(|error| format!("Sérialisation des capitaines : {}", error))?;
-    write_atomic(path, json.as_bytes())
-}
-
-/// Charge la liste des capitaines autorisés.
-///
-/// Si `capitaines.json` n'existe pas encore, la liste est amorcée avec les
-/// prénoms actuellement portés par les groupes de la trace.
-pub fn load_captains(mode_dir: &Path, trace_id: &str) -> Result<Vec<String>, String> {
-    let path = captains_path(mode_dir, trace_id);
-    if path.exists() {
-        let content = std::fs::read_to_string(&path).map_err(|error| {
-            format!("Lecture du fichier capitaines ({}): {}", path.display(), error)
-        })?;
-        let file: WeatherCaptainsFile = serde_json::from_str(&content).map_err(|error| {
-            format!("Fichier capitaines illisible ({}): {}", path.display(), error)
-        })?;
-        if file.version != WEATHER_FILE_VERSION {
-            return Err(format!(
-                "Version du fichier capitaines non prise en charge ({}).",
-                file.version
-            ));
-        }
-        if file.trace_id != trace_id {
-            return Err(format!(
-                "Le fichier capitaines appartient à une autre trace (attendu {}, trouvé {}).",
-                trace_id, file.trace_id
-            ));
-        }
-        return Ok(file.captains);
-    }
-
-    let mut captains: Vec<String> = current_groups_unlocked(mode_dir, trace_id)?
-        .into_iter()
-        .map(|group| group.captain.trim().to_string())
-        .filter(|captain| !captain.is_empty())
-        .collect();
-    captains.sort();
-    captains.dedup();
-    Ok(captains)
-}
-
-/// Enregistre la liste des capitaines autorisés.
-///
-/// Un prénom utilisé par un groupe ne peut pas être retiré de la liste.
-pub fn save_captains(
-    mode_dir: &Path,
-    trace_id: &str,
-    captains: Vec<String>,
-) -> Result<Vec<String>, String> {
-    let normalized = normalize_captains(captains)?;
-    let _guard = WEATHER_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    migrate_legacy_storage_unlocked(mode_dir, trace_id)?;
-    for group in load_groups_file(mode_dir, trace_id)? {
-        let captain = group.captain.trim();
-        if !captain.is_empty() && !normalized.iter().any(|name| name == captain) {
-            return Err(format!(
-                "Le capitaine « {} » est utilisé par le groupe {} et ne peut pas être retiré.",
-                captain, group.id
-            ));
-        }
-    }
-    write_captains_file_unlocked(&captains_path(mode_dir, trace_id), trace_id, &normalized)?;
-    Ok(normalized)
-}
-
-/// Vérifie que tous les capitaines des groupes figurent dans la liste autorisée.
-pub fn validate_group_captains(
-    mode_dir: &Path,
-    trace_id: &str,
-    groups: &[WeatherGroup],
-) -> Result<(), String> {
-    let captains = load_captains(mode_dir, trace_id)?;
-    for group in groups {
-        let captain = group.captain.trim();
-        if !captain.is_empty() && !captains.iter().any(|name| name == captain) {
-            return Err(format!(
-                "Le capitaine « {} » du groupe {} ne figure pas dans la liste des capitaines.",
-                captain, group.id
-            ));
-        }
-    }
-    Ok(())
 }

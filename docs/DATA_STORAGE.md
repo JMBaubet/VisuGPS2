@@ -44,7 +44,6 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
 │           ├── pauses.json             # pauses caméra (indépendantes du ratio)
 │           ├── labels.json             # étiquettes SVG (indépendantes du ratio)
 │           ├── groupes.json            # groupes de préparation
-│           ├── capitaines.json         # prénoms de capitaine autorisés
 │           └── weather_YYYYMMDD.json   # prévisions météo par date
 │
 └── EVAL_xxx/                    # Un dossier par mode d'évaluation créé
@@ -65,7 +64,6 @@ Toutes les données persistantes vivent dans le `app_data_dir` de Tauri, résolu
         ├── pauses.json
         ├── labels.json
         ├── groupes.json
-        ├── capitaines.json
         └── weather_YYYYMMDD.json
 ```
 
@@ -387,9 +385,9 @@ Le sélecteur d'étiquettes lit deux dossiers en **fusion** :
 
 ### `traces/{trace_id}/groupes.json` — Groupes de préparation
 
-Les groupes sont séparés du cache météo et de la liste des capitaines. Le
-fichier est écrit atomiquement et n'est jamais écrasé lorsqu'il est illisible,
-d'une version inconnue ou rattaché à une autre trace.
+Les groupes sont séparés du cache météo et de la liste globale des capitaines.
+Le fichier est écrit atomiquement et n'est jamais écrasé lorsqu'il est
+illisible, d'une version inconnue ou rattaché à une autre trace.
 
 ```json
 {
@@ -402,27 +400,18 @@ d'une version inconnue ou rattaché à une autre trace.
 ```
 
 `id` est le cran 1–10, stable et affiché à l'opérateur (raccourcis clavier).
-Le prénom est non vide, doit figurer dans `capitaines.json`, l'heure est au
-format `HH:MM`, la vitesse est strictement positive et la source vaut `main` ou
-`alternative`. Supprimer un groupe libère son cran sans renuméroter les autres.
-Les groupes sont triés par cran à l'enregistrement.
+Le prénom est non vide et choisi dans le paramètre global
+`Weather.Groupes.Capitaines`; l'heure est au format `HH:MM`, la vitesse est
+strictement positive et la source vaut `main` ou `alternative`. Supprimer un
+groupe libère son cran sans renuméroter les autres. Les groupes sont triés par
+cran à l'enregistrement.
 
-### `traces/{trace_id}/capitaines.json` — Capitaines autorisés
-
-La liste JSON des prénoms sélectionnables pour les groupes est propre à la
-trace. Elle est éditable depuis le dialogue « Groupes » et peut être modifiée
-directement sur disque ; les tests de cohérence des groupes s'y réfèrent.
-
-```json
-{
-  "version": 1,
-  "traceId": "…",
-  "captains": ["Jean", "Paul"]
-}
-```
-
-Si le fichier est absent, la liste est amorcée avec les prénoms des groupes
-existants. Un prénom utilisé par un groupe ne peut pas être retiré.
+La liste des capitaines est un paramètre d'application (`type = "string_list"`)
+stocké dans le `config.toml` du mode et édité dans **Paramètres > Météo —
+Groupes**. Elle est présentée triée par ordre alphabétique. Au démarrage, si ce
+paramètre n'a pas de surcharge, les anciens `capitaines.json` et les prénoms
+des groupes existants servent à l'amorcer. Les anciens fichiers
+`capitaines.json` ne sont plus utilisés ensuite.
 
 ### `traces/{trace_id}/weather_YYYYMMDD.json` — Prévisions par date
 

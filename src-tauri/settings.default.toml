@@ -106,6 +106,7 @@ groups = [
   "Weather.Visualisation.CouleursPrecipitations",
   "Weather.Visualisation.CouleursProfil",
   "Weather.Visualisation.Marqueurs",
+  "Weather.Groupes",
   "Carte.Style.weather",
 ]
 
@@ -186,6 +187,10 @@ icon = "mdi-image-filter-hdr"
 [_meta.groups."Weather.Visualisation.Marqueurs"]
 label = "Météo — Marqueurs de carte"
 icon = "mdi-map-marker-radius-outline"
+
+[_meta.groups."Weather.Groupes"]
+label = "Météo — Groupes"
+icon = "mdi-account-group-outline"
 
 [_meta.groups."Affichage.moniteurs"]
 label = "Configuration des fenêtres"
@@ -2706,6 +2711,16 @@ type = "list"
 default = "complet"
 choices = ["complet", "vent", "aucun"]
 icon = "mdi-map-marker-radius-outline"
+
+[Weather.Groupes.Capitaines]
+description = "Prénoms des capitaines"
+documentation = """
+Liste des prénoms pouvant être choisis comme capitaine d'un groupe météo. Les
+prénoms sont présentés triés par ordre alphabétique dans les interfaces.
+"""
+type = "string_list"
+default = []
+icon = "mdi-account-group-outline"
 
 # ---------------------------------------------------------------------------
 # Paramètres d'exemple — illustrent chaque type pris en charge par ParameterCard.
