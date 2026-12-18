@@ -627,12 +627,12 @@ function createWeatherMarkerElement(point: WeatherProfilePoint): {
   body.appendChild(windColumn)
   element.appendChild(body)
 
-  if (!windOnly) {
+  //if (!windOnly) {
     const distanceElement = document.createElement('div')
     distanceElement.className = 'weather-marker__distance'
     distanceElement.textContent = `Km ${distanceKm} - ${passageLabel}`
     element.appendChild(distanceElement)
-  }
+  //}
 
   return {
     element,
