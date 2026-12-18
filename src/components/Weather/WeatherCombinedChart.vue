@@ -134,18 +134,6 @@
       </text>
     </g>
 
-    <rect
-      v-for="bar in precipitationBars"
-      :key="`precip-${bar.distance}`"
-      :x="bar.x"
-      :y="bar.y"
-      :width="bar.width"
-      :height="bar.height"
-      :fill="settings.precipitationColor"
-      :fill-opacity="settings.precipitationOpacity"
-      rx="0.4"
-    />
-
     <path
       v-if="precipitationLine"
       :d="precipitationLine"
@@ -279,14 +267,6 @@ interface AxisView {
   label: string
   color: string | undefined
   ticks: AxisTick[]
-}
-
-interface PrecipitationBar {
-  distance: number
-  x: number
-  y: number
-  width: number
-  height: number
 }
 
 interface ElevationTick {
@@ -497,48 +477,6 @@ const seriesData = computed<RenderedSeries[]>(() => {
 
 const gradientSeries = computed(() => seriesData.value)
 const lineSeries = computed(() => seriesData.value)
-
-const precipitationBars = computed<PrecipitationBar[]>(() => {
-  if (!visibleSeries.value.includes('precipitation')) return []
-  const bounds = axisBounds('precipitation')
-  if (!bounds) return []
-  const maxDistance = Math.max(props.sharedMaxDistanceM, 1)
-  const pixelsPerMeter = plotWidth.value / maxDistance
-  const width = Math.max(
-    1,
-    Math.min(10, 500 * pixelsPerMeter * 0.7),
-  )
-  const bars: PrecipitationBar[] = []
-  for (const point of props.profile.points) {
-    if (
-      point.precipitationMm === null ||
-      point.precipitationMm <= 0
-    ) {
-      continue
-    }
-    const rawX =
-      plotLeft.value + (point.distanceM / maxDistance) * plotWidth.value
-    const x = Math.min(
-      plotLeft.value + plotWidth.value - width,
-      Math.max(plotLeft.value, rawX - width / 2),
-    )
-    const y = valueToY(
-      point.precipitationMm,
-      bounds.min,
-      bounds.max,
-      PLOT_TOP,
-      PLOT_HEIGHT,
-    )
-    bars.push({
-      distance: point.distanceM,
-      x,
-      y,
-      width,
-      height: Math.max(0, PLOT_BOTTOM - y),
-    })
-  }
-  return bars
-})
 
 const precipitationArea = computed(() => {
   if (!visibleSeries.value.includes('precipitation')) return ''
