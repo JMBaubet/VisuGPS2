@@ -886,7 +886,7 @@ Ajoutez-le dans `src-tauri/settings.default.toml` :
 [MaNouvelle.Section.monParametre]
 description = "Description courte de ce paramètre"
 documentation = "Explication Markdown détaillée pour l'utilisateur"
-type = "int" # Actuellement gérés: "int", "float", "bool", "string", "directory", "secret", "list", "rgba", "material_primary", "material_extended", "monitor", "label"
+type = "int" # Actuellement gérés: "int", "float", "bool", "string", "directory", "secret", "list", "string_list", "rgba", "material_primary", "material_extended", "monitor", "label"
 default = 42
 min = 0 # Optionnel
 max = 100 # Optionnel
@@ -900,6 +900,12 @@ critical = false # Optionnel : paramètre sensible (icône affichée en orange d
 > existence de la variante `center`, et `km-*` obligatoire pour un paramètre
 > dont le chemin contient `.Distance.`). Le composant `InputLabel.vue` propose
 > un navigateur de catalogue avec aperçus à 100 %.
+
+> **Type `string_list`** : la valeur est un tableau de noms (liste TOML),
+> validé à l'enregistrement (noms non vides, 80 caractères maximum, 100 entrées
+> maximum, doublons retirés, tri alphabétique). Le composant
+> `InputStringList.vue` permet d'ajouter et de retirer des noms sous forme de
+> puces, toujours présentés triés. Exemple : `Weather.Groupes.Capitaines`.
 
 ### Étape 2 : Référencer le groupe dans `[_meta]`
 Pour que le paramètre s'affiche, ajoutez son groupe à `_meta` :
@@ -964,4 +970,4 @@ const monParam = computed(() => {
 
 ---
 
-**Dernière mise à jour** : 2026-11-27
+**Dernière mise à jour** : 2026-12-18

@@ -358,4 +358,4 @@ R : Oui ! "Ajoute cette convention à docs/CONVENTIONS.md"
 
 **Note** : Cette documentation évoluera avec le projet. N'hésitez pas à l'améliorer en fonction de votre expérience.
 
-**Dernière mise à jour** : 2026-12-17
+**Dernière mise à jour** : 2026-12-18

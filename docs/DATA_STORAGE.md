@@ -1376,4 +1376,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-12-17
+**Dernière mise à jour** : 2026-12-18

@@ -198,6 +198,6 @@ Material Design mature, composants riches, documentation excellente, grande comm
 
 ---
 
-**Dernière mise à jour** : 2026-12-17
+**Dernière mise à jour** : 2026-12-18
 **Version de l'application** : 0.0.1
 **Status** : En développement actif

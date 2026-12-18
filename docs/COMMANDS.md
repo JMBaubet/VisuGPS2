@@ -1153,4 +1153,4 @@ await invoke('update_trace', {
 
 ---
 
-**Dernière mise à jour** : 2026-12-17
+**Dernière mise à jour** : 2026-12-18

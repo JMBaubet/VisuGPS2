@@ -872,7 +872,7 @@ L'application intègre un système robuste de gestion des paramètres de configu
 ### Architecture du système de paramètres
 
 1. **Définition (Backend Rust)** :
-   - Les paramètres par défaut sont définis dans `src-tauri/settings.default.toml` (embarqué dans l'exécutable). Chaque paramètre porte `description`, `documentation` (Markdown), `type`, `default`, et optionnellement `min`/`max`/`step`/`unit`/`choices`/`critical`/`icon` (icône MDI pour le drawer). Les types disponibles incluent `int`, `float`, `bool`, `string`, `directory`, `secret`, `list`, `rgba`, `material_primary`, `material_extended`, `monitor` et **`label`** (référence d'étiquette `dossier|base`, validée à l'enregistrement : format, existence dans le catalogue fusionné, contrainte `km-*` pour le set Distance).
+   - Les paramètres par défaut sont définis dans `src-tauri/settings.default.toml` (embarqué dans l'exécutable). Chaque paramètre porte `description`, `documentation` (Markdown), `type`, `default`, et optionnellement `min`/`max`/`step`/`unit`/`choices`/`critical`/`icon` (icône MDI pour le drawer). Les types disponibles incluent `int`, `float`, `bool`, `string`, `directory`, `secret`, `list`, `string_list`, `rgba`, `material_primary`, `material_extended`, `monitor` et **`label`** (référence d'étiquette `dossier|base`, validée à l'enregistrement : format, existence dans le catalogue fusionné, contrainte `km-*` pour le set Distance).
    - Ce même fichier contient une **table spéciale `[_meta]`** qui décrit l'organisation du drawer : vues (associées aux noms de routes), groupes système communs à toutes les vues (ex. `Systeme.Key`, qui regroupe les clés de licence Mapbox et OpenRouteService), actions (entrées non-paramètres comme les modes d'exécution), handlers (catégories à carte dédiée, ex. `Affichage.moniteurs`), et libellés/icônes des catégories. Cette table est **exclue du « flatten »** des paramètres et exposée par la commande `get_settings_meta`. Un groupe n'affiche que ses paramètres **directs** : `Edition.Etiquettes` garde ses 4 défauts, les sous-groupes `.Depart`, `.Distance`, `.Arrivee` portant les leurs.
    - Les paramètres modifiés par l'utilisateur sont sauvegardés dans un fichier `config-dev.toml` (en mode dev) ou `config.toml` (en production) dans le dossier de configuration de l'OS (`Application Support` sur macOS).
 
@@ -2371,4 +2371,4 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 
 **Note** : Cette architecture est conçue pour être simple et extensible. Suivez ces patterns pour maintenir la cohérence du projet.
 
-**Dernière mise à jour** : 2026-12-17
+**Dernière mise à jour** : 2026-12-18
