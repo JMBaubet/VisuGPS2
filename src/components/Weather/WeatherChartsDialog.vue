@@ -103,6 +103,13 @@
         Prévisions non récupérées pour cette date et cette source.
       </div>
       <div
+        v-else-if="profilesLoading"
+        class="weather-charts__empty text-medium-emphasis"
+      >
+        <v-progress-circular size="20" width="3" color="primary" indeterminate />
+        <span class="ml-2">Calcul des profils…</span>
+      </div>
+      <div
         v-else-if="profileLoading"
         class="weather-charts__empty text-medium-emphasis"
       >
@@ -129,6 +136,7 @@
             :profile="profile"
             :series="graph.series"
             :shared-max-distance-m="maxDistanceM"
+            :bounds-profiles="boundProfiles"
           />
         </section>
       </div>
@@ -178,6 +186,18 @@ const dateLabel = computed(() => formatWeatherDateLong(weatherStore.selectedDay)
 const profile = computed(() => weatherStore.selectedProfile)
 const profileLoading = computed(() => weatherStore.selectedProfileLoading)
 const profileError = computed(() => weatherStore.selectedProfileError)
+const boundProfiles = computed(() => Object.values(weatherStore.profiles))
+const profilesLoading = computed(() =>
+  weatherStore.orderedGroups.some(group => {
+    if (!weatherStore.isUsableGroup(group)) return false
+    if (!weatherStore.hasData(weatherStore.selectedDay, group.variant)) {
+      return false
+    }
+    if (weatherStore.profiles[group.id]) return false
+    if (weatherStore.profileErrors[group.id]) return false
+    return true
+  }),
+)
 const hasData = computed(() =>
   activeGroup.value
     ? weatherStore.hasData(
@@ -188,13 +208,19 @@ const hasData = computed(() =>
 )
 const hasPrecipitation = computed(
   () =>
-    profile.value?.points.some(
-      point =>
-        point.precipitationMm !== null && point.precipitationMm > 0,
-    ) ?? false,
+    boundProfiles.value.some(profile =>
+      profile.points.some(
+        point =>
+          point.precipitationMm !== null &&
+          point.precipitationMm > 0,
+      ),
+    ),
 )
 const maxDistanceM = computed(() =>
-  Math.max(0, profile.value?.totalDistanceM ?? 0),
+  Math.max(
+    0,
+    ...boundProfiles.value.map(profile => profile.totalDistanceM),
+  ),
 )
 const graphs = computed<
   { key: string; title: string; series: WeatherSeriesKey[] }[]
@@ -226,8 +252,8 @@ const formatKmPerPixel = computed(() =>
   String(Number(kmPerPixelDraft.value.toFixed(5))).replace('.', ','),
 )
 
-function ensureActiveProfile(): void {
-  weatherStore.ensureSelectedProfile()
+function ensureProfiles(): void {
+  weatherStore.ensureAllProfiles()
 }
 
 function toggleSettings(): void {
@@ -246,7 +272,7 @@ watch(
     weatherStore.selectedDay,
     weatherStore.activeSource,
   ],
-  ensureActiveProfile,
+  ensureProfiles,
 )
 
 watch(
@@ -292,7 +318,7 @@ async function applyKmPerPixel(): Promise<void> {
 }
 
 onMounted(() => {
-  ensureActiveProfile()
+  ensureProfiles()
   window.addEventListener('keydown', onKeydown)
 })
 

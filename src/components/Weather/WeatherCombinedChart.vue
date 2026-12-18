@@ -199,6 +199,7 @@ const props = defineProps<{
   profile: WeatherProfile
   series: WeatherSeriesKey[]
   sharedMaxDistanceM: number
+  boundsProfiles?: WeatherProfile[]
 }>()
 
 const uid = useId()
@@ -230,6 +231,10 @@ const plotWidth = computed(() =>
 
 const visibleSeries = computed(() =>
   props.series.filter((key): key is WeatherSeriesKey => key in WEATHER_SERIES_LABELS),
+)
+
+const profilesForBounds = computed<WeatherProfile[]>(() =>
+  props.boundsProfiles?.length ? props.boundsProfiles : [props.profile],
 )
 
 interface PreparedSeries {
@@ -280,8 +285,11 @@ function axisStep(key: WeatherSeriesKey): number {
   return 0.2
 }
 
-function seriesValues(key: WeatherSeriesKey): (number | null)[] {
-  return props.profile.points.map(point => {
+function seriesValues(
+  profile: WeatherProfile,
+  key: WeatherSeriesKey,
+): (number | null)[] {
+  return profile.points.map(point => {
     switch (key) {
       case 'temperature':
         return point.temperatureC
@@ -306,8 +314,13 @@ function axisBounds(
   }
   const values =
     group === 'wind'
-      ? [...seriesValues('wind'), ...seriesValues('gust')]
-      : seriesValues(group)
+      ? profilesForBounds.value.flatMap(profile => [
+          ...seriesValues(profile, 'wind'),
+          ...seriesValues(profile, 'gust'),
+        ])
+      : profilesForBounds.value.flatMap(profile =>
+          seriesValues(profile, group),
+        )
   const raw = computeBounds(values, group !== 'temperature')
   if (!raw) return null
   const step = axisStep(group)
@@ -507,10 +520,18 @@ const precipitationBars = computed<PrecipitationBar[]>(() => {
   return bars
 })
 
-const elevationSamples = computed<WeatherElevationSample[]>(() =>
+const activeElevationSamples = computed<WeatherElevationSample[]>(() =>
   props.profile.elevationProfile.length > 1
     ? props.profile.elevationProfile
     : props.profile.points,
+)
+
+const elevationSamplesForBounds = computed<WeatherElevationSample[]>(() =>
+  profilesForBounds.value.flatMap<WeatherElevationSample>(profile =>
+    profile.elevationProfile.length > 1
+      ? profile.elevationProfile
+      : profile.points,
+  ),
 )
 
 const resolvedElevationBounds = computed(() => {
@@ -523,7 +544,7 @@ const resolvedElevationBounds = computed(() => {
       max: settings.value.elevationMax,
     }
   }
-  const elevations = elevationSamples.value
+  const elevations = elevationSamplesForBounds.value
     .map(point => point.elevationM)
     .filter((value): value is number => value !== null)
   if (elevations.length < 2) return null
@@ -535,7 +556,7 @@ const resolvedElevationBounds = computed(() => {
 
 const elevationArea = computed(() =>
   buildElevationArea(
-    elevationSamples.value,
+    activeElevationSamples.value,
     props.sharedMaxDistanceM,
     plotLeft.value,
     plotWidth.value,

@@ -237,6 +237,19 @@ export const useWeatherStore = defineStore('weather', () => {
     void ensureProfile(group.id)
   }
 
+  /**
+   * Charge les profils de tous les groupes utilisables pour la journée
+   * sélectionnée afin que les échelles automatiques de la popup des courbes
+   * soient identiques quel que soit le groupe affiché.
+   */
+  function ensureAllProfiles(): void {
+    for (const group of orderedGroups.value) {
+      if (!isUsableGroup(group)) continue
+      if (!hasData(selectedDay.value, group.variant)) continue
+      void ensureProfile(group.id)
+    }
+  }
+
   function firstDayWithData(source: TraceVariant): string {
     const today = localDateString(new Date())
     const range = weatherDateRange(new Date(), 15)
@@ -419,6 +432,7 @@ export const useWeatherStore = defineStore('weather', () => {
     invalidateProfiles,
     ensureProfile,
     ensureSelectedProfile,
+    ensureAllProfiles,
     initialize,
     setSource,
     selectGroup,
