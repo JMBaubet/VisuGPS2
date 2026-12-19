@@ -131,7 +131,9 @@
             :shared-max-distance-m="maxDistanceM"
             :bounds-profiles="boundProfiles"
             :selected-distance-m="selectedDistanceM"
+            :scroll-left="chartScrollLeft"
             @select-distance="onSelectDistance"
+            @scroll-left="onChartScrollLeft"
           />
         </section>
       </div>
@@ -171,6 +173,7 @@ const KM_PER_PIXEL_STEP = 0.00625
 
 const kmPerPixelDraft = ref(settings.value.kmPerPixel)
 const selectedDistanceM = ref<number | null>(null)
+const chartScrollLeft = ref(0)
 
 const activeGroup = computed(() => weatherStore.selectedGroup)
 const activeGroupLabel = computed(() =>
@@ -254,6 +257,10 @@ function ensureProfiles(): void {
 
 function onSelectDistance(distanceM: number | null): void {
   selectedDistanceM.value = distanceM
+}
+
+function onChartScrollLeft(value: number): void {
+  chartScrollLeft.value = value
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -407,7 +414,8 @@ onUnmounted(() => {
 .weather-charts__body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 14px 4px 18px 0;
 }
 
@@ -419,19 +427,19 @@ onUnmounted(() => {
 .weather-charts__panels {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 14px;
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
 }
 
 .weather-chart-panel {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
   padding: 10px 12px 12px;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   border-radius: 10px;
-  background: rgba(var(--v-theme-surface), 0.7);
+  background: rgb(var(--v-theme-surface));
 }
 
 .weather-chart-panel__head {

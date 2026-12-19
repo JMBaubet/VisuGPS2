@@ -1,245 +1,258 @@
 <template>
-  <svg
-    class="weather-combined"
-    :width="totalWidth"
-    :height="CHART_HEIGHT"
-    :viewBox="`0 0 ${totalWidth} ${CHART_HEIGHT}`"
-    role="img"
-    aria-label="Courbes météo"
-    @pointerdown="onChartPointerDown"
-    @pointermove="onChartPointerMove"
-    @pointerup="onChartPointerUp"
-    @pointercancel="onChartPointerCancel"
-    @lostpointercapture="onLostPointerCapture"
-  >
-    <defs>
-      <linearGradient
-        v-for="series in gradientSeries"
-        :id="series.gradientId"
-        :key="series.gradientId"
-        gradientUnits="userSpaceOnUse"
-        :x1="plotLeft"
-        y1="0"
-        :x2="plotLeft + plotWidth"
-        y2="0"
+  <div class="weather-combined">
+    <div
+      ref="scroller"
+      class="weather-combined__scroller"
+      @scroll="onPlotScroll"
+    >
+      <svg
+        class="weather-combined__content"
+        :width="totalWidth"
+        :height="CHART_HEIGHT"
+        :viewBox="`0 0 ${totalWidth} ${CHART_HEIGHT}`"
+        role="img"
+        aria-label="Courbes météo"
+        @pointerdown="onChartPointerDown"
+        @pointermove="onChartPointerMove"
+        @pointerup="onChartPointerUp"
+        @pointercancel="onChartPointerCancel"
+        @lostpointercapture="onLostPointerCapture"
       >
-        <stop
-          v-for="(stop, index) in series.stops"
-          :key="`${series.gradientId}-${index}`"
-          :offset="stop.offset"
-          :stop-color="stop.color"
+        <defs>
+          <linearGradient
+            v-for="series in gradientSeries"
+            :id="series.gradientId"
+            :key="series.gradientId"
+            gradientUnits="userSpaceOnUse"
+            :x1="plotLeft"
+            y1="0"
+            :x2="plotLeft + plotWidth"
+            y2="0"
+          >
+            <stop
+              v-for="(stop, index) in series.stops"
+              :key="`${series.gradientId}-${index}`"
+              :offset="stop.offset"
+              :stop-color="stop.color"
+            />
+          </linearGradient>
+        </defs>
+
+        <rect
+          :x="plotLeft"
+          :y="PLOT_TOP"
+          :width="plotWidth"
+          :height="PLOT_HEIGHT"
+          class="weather-combined__plot"
         />
-      </linearGradient>
-    </defs>
 
-    <rect
-      :x="plotLeft"
-      :y="PLOT_TOP"
-      :width="plotWidth"
-      :height="PLOT_HEIGHT"
-      class="weather-combined__plot"
-    />
+        <path
+          v-if="elevationArea"
+          :d="elevationArea"
+          :fill="settings.elevationColor"
+        />
 
-    <path
-      v-if="elevationArea"
-      :d="elevationArea"
-      :fill="settings.elevationColor"
-    />
+        <path
+          v-if="precipitationArea"
+          :d="precipitationArea"
+          :fill="settings.precipitationColor"
+          :fill-opacity="settings.precipitationOpacity"
+        />
 
-    <path
-      v-if="precipitationArea"
-      :d="precipitationArea"
-      :fill="settings.precipitationColor"
-      :fill-opacity="settings.precipitationOpacity"
-    />
+        <g class="weather-combined__altitude-grid">
+          <line
+            v-for="tick in altitudeTicks"
+            :key="`altitude-${tick.altitude}`"
+            :x1="plotLeft"
+            :x2="plotLeft + plotWidth"
+            :y1="tick.y"
+            :y2="tick.y"
+            stroke="rgba(var(--v-theme-on-surface), 0.24)"
+            stroke-width="0.55"
+            stroke-dasharray="2 4"
+            vector-effect="non-scaling-stroke"
+          />
+        </g>
 
-    <g class="weather-combined__altitude-grid">
-      <line
-        v-for="tick in altitudeTicks"
-        :key="`altitude-${tick.altitude}`"
-        :x1="plotLeft"
-        :x2="plotLeft + plotWidth"
-        :y1="tick.y"
-        :y2="tick.y"
-        stroke="rgba(var(--v-theme-on-surface), 0.24)"
-        stroke-width="0.55"
-        stroke-dasharray="2 4"
-        vector-effect="non-scaling-stroke"
-      />
-    </g>
+        <g v-for="series in axesLeft" :key="`grid-${series.key}`">
+          <line
+            v-for="tick in series.ticks"
+            :key="`${series.key}-grid-${tick.y}`"
+            :x1="plotLeft"
+            :x2="plotLeft + plotWidth"
+            :y1="tick.y"
+            :y2="tick.y"
+            :stroke="tick.color"
+            stroke-width="0.5"
+            stroke-dasharray="1 3"
+            vector-effect="non-scaling-stroke"
+            class="weather-combined__grid"
+          />
+        </g>
 
-    <g v-for="series in axesLeft" :key="`grid-${series.key}`">
-      <line
-        v-for="tick in series.ticks"
-        :key="`${series.key}-grid-${tick.y}`"
-        :x1="plotLeft"
-        :x2="plotLeft + plotWidth"
-        :y1="tick.y"
-        :y2="tick.y"
-        :stroke="tick.color"
-        stroke-width="0.5"
-        stroke-dasharray="1 3"
-        vector-effect="non-scaling-stroke"
-        class="weather-combined__grid"
-      />
-    </g>
+        <line
+          :x1="plotLeft"
+          :y1="PLOT_BOTTOM"
+          :x2="plotLeft + plotWidth"
+          :y2="PLOT_BOTTOM"
+          class="weather-combined__axis"
+        />
 
-    <line
-      :x1="plotLeft"
-      :y1="PLOT_BOTTOM"
-      :x2="plotLeft + plotWidth"
-      :y2="PLOT_BOTTOM"
-      class="weather-combined__axis"
-    />
+        <path
+          v-if="precipitationLine"
+          :d="precipitationLine"
+          fill="none"
+          :stroke="settings.precipitationColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2.3"
+          vector-effect="non-scaling-stroke"
+        />
 
-    <g v-for="(series, index) in axesLeft" :key="`left-${series.key}`">
-      <text
-        :x="axisX(index)"
-        :y="PLOT_TOP - 12"
-        text-anchor="end"
-        class="weather-combined__axis-label"
-        :fill="series.color"
-      >
-        {{ series.label }}
-      </text>
-      <template v-for="tick in series.ticks" :key="`${series.key}-tick-${tick.y}`">
+        <path
+          v-for="series in lineSeries"
+          :key="series.key"
+          :d="series.path"
+          fill="none"
+          :stroke="series.stroke"
+          :stroke-dasharray="
+            series.key === 'gust'
+              ? GUST_LINE_DASH[settings.gustLineStyle]
+              : undefined
+          "
+          :stroke-opacity="
+            series.key === 'gust' ? settings.gustOpacity : undefined
+          "
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2.3"
+          vector-effect="non-scaling-stroke"
+        />
+
+        <g v-for="(tick, index) in xTicks" :key="`x-${tick.distance}`">
+          <text
+            v-if="showDistance"
+            :x="tick.x"
+            :y="PLOT_BOTTOM + 14"
+            :text-anchor="tickAnchor(index, xTicks.length)"
+            class="weather-combined__tick"
+          >
+            {{ tick.distanceLabel }}
+          </text>
+          <text
+            v-if="showTime && tick.timeLabel"
+            :x="tick.x"
+            :y="PLOT_BOTTOM + (showDistance ? 27 : 14)"
+            :text-anchor="tickAnchor(index, xTicks.length)"
+            class="weather-combined__tick weather-combined__time"
+          >
+            {{ tick.timeLabel }}
+          </text>
+        </g>
+      </svg>
+    </div>
+
+    <svg
+      class="weather-combined__fixed-axis weather-combined__fixed-axis--left"
+      :width="plotLeft"
+      :height="CHART_HEIGHT"
+      :viewBox="`0 0 ${plotLeft} ${CHART_HEIGHT}`"
+      aria-hidden="true"
+    >
+      <g v-for="(series, index) in axesLeft" :key="`left-${series.key}`">
         <text
-          v-if="tick.label"
           :x="axisX(index)"
-          :y="tick.y"
+          :y="PLOT_TOP - 12"
           text-anchor="end"
+          class="weather-combined__axis-label"
+          :fill="series.color"
+        >
+          {{ series.label }}
+        </text>
+        <template v-for="tick in series.ticks" :key="`${series.key}-tick-${tick.y}`">
+          <text
+            v-if="tick.label"
+            :x="axisX(index)"
+            :y="tick.y"
+            text-anchor="end"
+            dominant-baseline="middle"
+            class="weather-combined__tick"
+            :fill="tick.color"
+          >
+            {{ tick.label }}
+          </text>
+        </template>
+      </g>
+    </svg>
+
+    <svg
+      class="weather-combined__fixed-axis weather-combined__fixed-axis--right"
+      :width="RIGHT_AXIS_WIDTH"
+      :height="CHART_HEIGHT"
+      :viewBox="`0 0 ${RIGHT_AXIS_WIDTH} ${CHART_HEIGHT}`"
+      aria-hidden="true"
+    >
+      <g v-if="altitudeTicks.length">
+        <text
+          x="6"
+          :y="PLOT_TOP - 12"
+          text-anchor="start"
+          class="weather-combined__axis-label"
+        >
+          Alt. (m)
+        </text>
+        <text
+          v-for="tick in altitudeTicks"
+          :key="`altitude-label-${tick.altitude}`"
+          x="6"
+          :y="tick.y"
+          text-anchor="start"
           dominant-baseline="middle"
           class="weather-combined__tick"
-          :fill="tick.color"
         >
           {{ tick.label }}
         </text>
-      </template>
-    </g>
+      </g>
+    </svg>
 
-    <g v-if="altitudeTicks.length">
-      <text
-        :x="plotLeft + plotWidth + 6"
-        :y="PLOT_TOP - 12"
-        text-anchor="start"
-        class="weather-combined__axis-label"
-      >
-        Alt. (m)
-      </text>
-      <text
-        v-for="tick in altitudeTicks"
-        :key="`altitude-label-${tick.altitude}`"
-        :x="plotLeft + plotWidth + 6"
-        :y="tick.y"
-        text-anchor="start"
-        dominant-baseline="middle"
-        class="weather-combined__tick"
-      >
-        {{ tick.label }}
-      </text>
-    </g>
-
-    <path
-      v-if="precipitationLine"
-      :d="precipitationLine"
-      fill="none"
-      :stroke="settings.precipitationColor"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="2.3"
-      vector-effect="non-scaling-stroke"
-    />
-
-    <path
-      v-for="series in lineSeries"
-      :key="series.key"
-      :d="series.path"
-      fill="none"
-      :stroke="series.stroke"
-      :stroke-dasharray="
-        series.key === 'gust'
-          ? GUST_LINE_DASH[settings.gustLineStyle]
-          : undefined
-      "
-      :stroke-opacity="
-        series.key === 'gust' ? settings.gustOpacity : undefined
-      "
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      stroke-width="2.3"
-      vector-effect="non-scaling-stroke"
-    />
-
-    <g v-for="(tick, index) in xTicks" :key="`x-${tick.distance}`">
-      <text
-        v-if="showDistance"
-        :x="tick.x"
-        :y="PLOT_BOTTOM + 14"
-        :text-anchor="tickAnchor(index, xTicks.length)"
-        class="weather-combined__tick"
-      >
-        {{ tick.distanceLabel }}
-      </text>
-      <text
-        v-if="showTime && tick.timeLabel"
-        :x="tick.x"
-        :y="PLOT_BOTTOM + (showDistance ? 27 : 14)"
-        :text-anchor="tickAnchor(index, xTicks.length)"
-        class="weather-combined__tick weather-combined__time"
-      >
-        {{ tick.timeLabel }}
-      </text>
-    </g>
-
-    <g
+    <div
       v-if="tooltip"
       class="weather-combined__tooltip"
-      pointer-events="none"
+      :class="`weather-combined__tooltip--${tooltip.kind}`"
+      :style="{
+        left: `${tooltip.left}px`,
+        top: `${tooltip.top}px`,
+        width: `${tooltip.width}px`,
+      }"
     >
-      <path
-        :d="tooltip.arrow"
-        class="weather-combined__tooltip-box"
-        :class="`weather-combined__tooltip-box--${tooltip.kind}`"
+      <span
+        class="weather-combined__tooltip-arrow"
+        :style="{ left: `${tooltip.arrowLeft}px` }"
       />
-      <rect
-        :x="tooltip.left"
-        :y="tooltip.top"
-        :width="tooltip.width"
-        :height="tooltip.height"
-        rx="4"
-        class="weather-combined__tooltip-box"
-        :class="`weather-combined__tooltip-box--${tooltip.kind}`"
-      />
-      <text
-        :x="tooltip.centerX"
-        :y="tooltip.top + 15"
-        text-anchor="middle"
-        class="weather-combined__tooltip-head"
-      >
-        {{ tooltip.header }}
-      </text>
-      <text
+      <div class="weather-combined__tooltip-head">{{ tooltip.header }}</div>
+      <div
         v-for="(row, index) in tooltip.rows"
         :key="`tooltip-${index}`"
-        :x="tooltip.centerX"
-        :y="tooltip.top + 32 + index * 15"
-        text-anchor="middle"
-        class="weather-combined__tooltip-value"
+        class="weather-combined__tooltip-row"
       >
-        <tspan
-          v-if="row.label"
-          class="weather-combined__tooltip-label"
-        >
+        <span v-if="row.label" class="weather-combined__tooltip-label">
           {{ row.label }}
-        </tspan>
-        {{ row.value }}
-      </text>
-    </g>
-  </svg>
+        </span>
+        <span class="weather-combined__tooltip-value">{{ row.value }}</span>
+      </div>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, useId } from 'vue'
+import {
+  computed,
+  onMounted,
+  onUnmounted,
+  ref,
+  useId,
+  watch,
+} from 'vue'
 import type {
   WeatherProfile,
   WeatherProfilePoint,
@@ -270,14 +283,20 @@ const props = defineProps<{
   sharedMaxDistanceM: number
   boundsProfiles?: WeatherProfile[]
   selectedDistanceM?: number | null
+  scrollLeft?: number
 }>()
 
 const emit = defineEmits<{
   'select-distance': [distanceM: number | null]
+  'scroll-left': [value: number]
 }>()
 
 const uid = useId()
 const { settings } = useWeatherChartSettings()
+const scroller = ref<HTMLDivElement | null>(null)
+const scrollLeftValue = ref(0)
+const scrollerWidth = ref(0)
+let resizeObserver: ResizeObserver | null = null
 
 const PLOT_TOP = 28
 const PLOT_HEIGHT = 220
@@ -286,6 +305,7 @@ const CHART_HEIGHT = PLOT_BOTTOM + 38
 const SIDE_PADDING = 10
 const AXIS_COLUMN_WIDTH = 48
 const ALTITUDE_AXIS_WIDTH = 58
+const RIGHT_AXIS_WIDTH = SIDE_PADDING + ALTITUDE_AXIS_WIDTH
 const ALTITUDE_STEP_M = 500
 const X_AXIS_STEP_M = 10_000
 const TOOLTIP_WIDTH = 160
@@ -720,6 +740,31 @@ function nearestProfilePoint(distanceM: number): WeatherProfilePoint | null {
   return closest
 }
 
+function nearestMagnetLandmark(
+  distanceM: number,
+): WeatherProfilePoint | null {
+  let closest: WeatherProfilePoint | null = null
+  let bestDelta = Number.POSITIVE_INFINITY
+  let bestIsSummit = false
+  for (const point of props.profile.points) {
+    if (!point.marker && !point.summit) continue
+    const delta = Math.abs(point.distanceM - distanceM)
+    if (delta >= 500) continue
+    const isSummit = Boolean(point.summit)
+    if (
+      delta < bestDelta - 1e-9 ||
+      (Math.abs(delta - bestDelta) <= 1e-9 &&
+        isSummit &&
+        !bestIsSummit)
+    ) {
+      bestDelta = delta
+      bestIsSummit = isSummit
+      closest = point
+    }
+  }
+  return closest
+}
+
 const selectedPoint = computed<WeatherProfilePoint | null>(() => {
   if (
     props.selectedDistanceM === null ||
@@ -727,7 +772,16 @@ const selectedPoint = computed<WeatherProfilePoint | null>(() => {
   ) {
     return null
   }
+  const landmark = nearestMagnetLandmark(props.selectedDistanceM)
+  if (landmark) return landmark
   return nearestProfilePoint(props.selectedDistanceM)
+})
+
+const tooltipAnchorDistance = computed<number | null>(() => {
+  const raw = props.selectedDistanceM
+  if (raw === null || raw === undefined) return null
+  const landmark = nearestMagnetLandmark(raw)
+  return landmark ? landmark.distanceM : raw
 })
 
 const selectedPointKind = computed<
@@ -781,48 +835,84 @@ const tooltipRows = computed<TooltipRow[]>(() => {
 
 const tooltip = computed(() => {
   const point = selectedPoint.value
-  const selectedDistance = props.selectedDistanceM
+  const selectedDistance = tooltipAnchorDistance.value
   if (
     !point ||
     selectedDistance === null ||
-    selectedDistance === undefined ||
     tooltipRows.value.length === 0
   ) {
     return null
   }
   const maxDistance = Math.max(props.sharedMaxDistanceM, 1)
-  const x =
+  const contentX =
     plotLeft.value +
     (Math.min(maxDistance, Math.max(0, selectedDistance)) / maxDistance) *
       plotWidth.value
-  const width = Math.min(
-    TOOLTIP_WIDTH,
-    Math.max(80, plotWidth.value),
-  )
+  const viewportX = contentX - scrollLeftValue.value
+  const visibleWidth = scrollerWidth.value - RIGHT_AXIS_WIDTH
+  const available = Math.max(80, visibleWidth - plotLeft.value - 8)
+  const width = Math.min(TOOLTIP_WIDTH, available)
   const left = Math.min(
-    plotLeft.value + plotWidth.value - width,
-    Math.max(plotLeft.value, x - width / 2),
+    Math.max(plotLeft.value + 4, visibleWidth - width - 4),
+    Math.max(plotLeft.value + 4, viewportX - width / 2),
   )
-  const top = PLOT_BOTTOM + TOOLTIP_TOP_OFFSET
-  const height = 22 + tooltipRows.value.length * 15 + 4
   const header = `Km : ${(point.distanceM / 1000).toLocaleString(
     'fr-FR',
     { maximumFractionDigits: 1 },
   )} - ${passageClock(point).replace(':', 'h')}`
   return {
     left,
-    top,
+    top: PLOT_BOTTOM + TOOLTIP_TOP_OFFSET,
     width,
-    height,
-    centerX: left + width / 2,
     header,
     rows: tooltipRows.value,
     kind: selectedPointKind.value,
-    arrow: `M${x.toFixed(2)} ${PLOT_BOTTOM} L${(x - 5).toFixed(
-      2,
-    )} ${top} L${(x + 5).toFixed(2)} ${top} Z`,
+    arrowLeft: Math.min(width - 8, Math.max(8, viewportX - left)),
   }
 })
+
+function measureScroller(): void {
+  scrollerWidth.value = scroller.value?.clientWidth ?? 0
+}
+
+function onPlotScroll(): void {
+  const element = scroller.value
+  if (!element) return
+  scrollLeftValue.value = element.scrollLeft
+  emit('scroll-left', element.scrollLeft)
+}
+
+function ensureDistanceVisible(distanceM: number): void {
+  const element = scroller.value
+  if (!element) return
+  const landmark = nearestMagnetLandmark(distanceM)
+  const target = landmark ? landmark.distanceM : distanceM
+  const maxDistance = Math.max(props.sharedMaxDistanceM, 1)
+  const contentX =
+    plotLeft.value +
+    (Math.min(maxDistance, Math.max(0, target)) / maxDistance) *
+      plotWidth.value
+  const viewportX = contentX - element.scrollLeft
+  const visibleWidth =
+    element.clientWidth - plotLeft.value - RIGHT_AXIS_WIDTH
+  const margin = Math.min(
+    TOOLTIP_WIDTH / 2 + 12,
+    Math.max(20, visibleWidth / 3),
+  )
+  const leftBound = plotLeft.value + margin
+  const rightBound =
+    element.clientWidth - RIGHT_AXIS_WIDTH - margin
+  let delta = 0
+  if (viewportX < leftBound) delta = viewportX - leftBound
+  else if (viewportX > rightBound) delta = viewportX - rightBound
+  if (Math.abs(delta) < 0.5) return
+  const maxScroll = Math.max(0, element.scrollWidth - element.clientWidth)
+  const next = Math.min(maxScroll, Math.max(0, element.scrollLeft + delta))
+  if (Math.abs(next - element.scrollLeft) < 0.5) return
+  element.scrollLeft = next
+  scrollLeftValue.value = next
+  emit('scroll-left', next)
+}
 
 let activePointerId: number | null = null
 
@@ -865,6 +955,7 @@ function onChartPointerDown(event: PointerEvent): void {
   activePointerId = event.pointerId
   svg.setPointerCapture(event.pointerId)
   emit('select-distance', coords.distance)
+  ensureDistanceVisible(coords.distance)
 }
 
 function onChartPointerMove(event: PointerEvent): void {
@@ -872,6 +963,7 @@ function onChartPointerMove(event: PointerEvent): void {
   const coords = pointerCoordinates(event)
   if (!coords) return
   emit('select-distance', coords.distance)
+  ensureDistanceVisible(coords.distance)
 }
 
 function clearPointerSelection(pointerId?: number): void {
@@ -902,6 +994,38 @@ function onLostPointerCapture(event: PointerEvent): void {
   clearPointerSelection(event.pointerId)
 }
 
+watch(
+  () => props.scrollLeft,
+  value => {
+    if (typeof value !== 'number') return
+    const element = scroller.value
+    if (!element) return
+    if (Math.abs(element.scrollLeft - value) > 0.5) {
+      element.scrollLeft = value
+    }
+    scrollLeftValue.value = element.scrollLeft
+    measureScroller()
+  },
+)
+
+onMounted(() => {
+  const element = scroller.value
+  if (element) {
+    if (typeof props.scrollLeft === 'number') {
+      element.scrollLeft = props.scrollLeft
+      scrollLeftValue.value = props.scrollLeft
+    }
+    measureScroller()
+    resizeObserver = new ResizeObserver(measureScroller)
+    resizeObserver.observe(element)
+  }
+})
+
+onUnmounted(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
+
 function axisX(index: number): number {
   return SIDE_PADDING + index * AXIS_COLUMN_WIDTH + AXIS_COLUMN_WIDTH - 4
 }
@@ -918,11 +1042,38 @@ function tickAnchor(
 
 <style scoped>
 .weather-combined {
+  position: relative;
   display: block;
-  overflow: visible;
+  width: 100%;
+}
+
+.weather-combined__scroller {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
   cursor: crosshair;
   touch-action: none;
   user-select: none;
+}
+
+.weather-combined__content {
+  display: block;
+}
+
+.weather-combined__fixed-axis {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  background: rgb(var(--v-theme-surface));
+  cursor: default;
+}
+
+.weather-combined__fixed-axis--left {
+  left: 0;
+}
+
+.weather-combined__fixed-axis--right {
+  right: 0;
 }
 
 .weather-combined__plot {
@@ -950,38 +1101,64 @@ function tickAnchor(
   fill: rgba(var(--v-theme-on-surface), 0.48);
 }
 
-.weather-combined__tooltip-box {
-  fill: rgb(var(--v-theme-surface));
-  stroke: rgba(var(--v-theme-on-surface), 0.22);
-  stroke-width: 1.5;
+.weather-combined__tooltip {
+  position: absolute;
+  z-index: 4;
+  box-sizing: border-box;
+  padding: 6px 10px 7px;
+  border: 1.5px solid var(--tooltip-border);
+  border-radius: 6px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
 }
 
-.weather-combined__tooltip-box--regular {
-  stroke: rgb(var(--v-theme-on-surface));
+.weather-combined__tooltip--regular {
+  --tooltip-border: rgb(var(--v-theme-on-surface));
 }
 
-.weather-combined__tooltip-box--summit {
-  stroke: #2196F3;
+.weather-combined__tooltip--summit {
+  --tooltip-border: #2196F3;
 }
 
-.weather-combined__tooltip-box--extrapolated {
-  stroke: rgba(var(--v-theme-on-surface), 0.55);
+.weather-combined__tooltip--extrapolated {
+  --tooltip-border: rgba(var(--v-theme-on-surface), 0.55);
+}
+
+.weather-combined__tooltip-arrow {
+  position: absolute;
+  top: -8px;
+  width: 0;
+  height: 0;
+  border-right: 5px solid transparent;
+  border-bottom: 8px solid var(--tooltip-border);
+  border-left: 5px solid transparent;
+  transform: translateX(-50%);
 }
 
 .weather-combined__tooltip-head {
-  fill: rgba(var(--v-theme-on-surface), 0.65);
   font-size: 9.5px;
+  line-height: 1.25;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  white-space: nowrap;
+}
+
+.weather-combined__tooltip-row {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .weather-combined__tooltip-label {
-  fill: rgba(var(--v-theme-on-surface), 0.62);
   font-size: 10px;
   font-weight: 500;
-}
-
-.weather-combined__tooltip-value {
-  fill: rgb(var(--v-theme-on-surface));
-  font-size: 12.5px;
-  font-weight: 700;
+  color: rgba(var(--v-theme-on-surface), 0.62);
 }
 </style>
