@@ -6,7 +6,11 @@
     :viewBox="`0 0 ${totalWidth} ${chartHeight}`"
     role="img"
     aria-label="Courbes météo"
-    @click="onChartClick"
+    @pointerdown="onChartPointerDown"
+    @pointermove="onChartPointerMove"
+    @pointerup="onChartPointerUp"
+    @pointercancel="onChartPointerCancel"
+    @lostpointercapture="onLostPointerCapture"
   >
     <defs>
       <linearGradient
@@ -267,7 +271,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  'select-distance': [distanceM: number]
+  'select-distance': [distanceM: number | null]
 }>()
 
 const uid = useId()
@@ -765,11 +769,19 @@ const tooltipRows = computed<TooltipRow[]>(() => {
 
 const tooltip = computed(() => {
   const point = selectedPoint.value
-  if (!point || tooltipRows.value.length === 0) return null
+  const selectedDistance = props.selectedDistanceM
+  if (
+    !point ||
+    selectedDistance === null ||
+    selectedDistance === undefined ||
+    tooltipRows.value.length === 0
+  ) {
+    return null
+  }
   const maxDistance = Math.max(props.sharedMaxDistanceM, 1)
   const x =
     plotLeft.value +
-    (Math.min(maxDistance, Math.max(0, point.distanceM)) / maxDistance) *
+    (Math.min(maxDistance, Math.max(0, selectedDistance)) / maxDistance) *
       plotWidth.value
   const width = Math.min(
     TOOLTIP_WIDTH,
@@ -808,28 +820,82 @@ const chartHeight = computed(() =>
     : BASE_CHART_HEIGHT,
 )
 
-function onChartClick(event: MouseEvent): void {
+let activePointerId: number | null = null
+
+function pointerCoordinates(
+  event: PointerEvent,
+): { x: number; y: number; distance: number } | null {
   const svg = event.currentTarget as SVGSVGElement | null
-  if (!svg) return
+  if (!svg) return null
   const rect = svg.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return
+  if (rect.width <= 0 || rect.height <= 0) return null
   const x =
     ((event.clientX - rect.left) / rect.width) * totalWidth.value
   const y =
     ((event.clientY - rect.top) / rect.height) * chartHeight.value
+  const distance = Math.min(
+    Math.max(props.sharedMaxDistanceM, 1),
+    Math.max(
+      0,
+      ((x - plotLeft.value) / plotWidth.value) *
+        Math.max(props.sharedMaxDistanceM, 1),
+    ),
+  )
+  return { x, y, distance }
+}
+
+function onChartPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return
+  const coords = pointerCoordinates(event)
+  if (!coords) return
   if (
-    x < plotLeft.value ||
-    x > plotLeft.value + plotWidth.value ||
-    y < PLOT_TOP ||
-    y > PLOT_BOTTOM
+    coords.x < plotLeft.value ||
+    coords.x > plotLeft.value + plotWidth.value ||
+    coords.y < PLOT_TOP ||
+    coords.y > PLOT_BOTTOM
   ) {
     return
   }
-  const distance =
-    ((x - plotLeft.value) / plotWidth.value) *
-    Math.max(props.sharedMaxDistanceM, 1)
-  const point = nearestProfilePoint(distance)
-  if (point) emit('select-distance', point.distanceM)
+  event.preventDefault()
+  const svg = event.currentTarget as SVGSVGElement
+  activePointerId = event.pointerId
+  svg.setPointerCapture(event.pointerId)
+  emit('select-distance', coords.distance)
+}
+
+function onChartPointerMove(event: PointerEvent): void {
+  if (activePointerId !== event.pointerId) return
+  const coords = pointerCoordinates(event)
+  if (!coords) return
+  emit('select-distance', coords.distance)
+}
+
+function clearPointerSelection(pointerId?: number): void {
+  if (
+    activePointerId === null ||
+    (pointerId !== undefined && pointerId !== activePointerId)
+  ) {
+    return
+  }
+  activePointerId = null
+  emit('select-distance', null)
+}
+
+function onChartPointerUp(event: PointerEvent): void {
+  if (activePointerId !== event.pointerId) return
+  const svg = event.currentTarget as SVGSVGElement
+  if (svg.hasPointerCapture(event.pointerId)) {
+    svg.releasePointerCapture(event.pointerId)
+  }
+  clearPointerSelection(event.pointerId)
+}
+
+function onChartPointerCancel(event: PointerEvent): void {
+  clearPointerSelection(event.pointerId)
+}
+
+function onLostPointerCapture(event: PointerEvent): void {
+  clearPointerSelection(event.pointerId)
 }
 
 function axisX(index: number): number {
@@ -851,6 +917,8 @@ function tickAnchor(
   display: block;
   overflow: visible;
   cursor: crosshair;
+  touch-action: none;
+  user-select: none;
 }
 
 .weather-combined__plot {

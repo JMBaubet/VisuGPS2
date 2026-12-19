@@ -259,7 +259,7 @@ function ensureProfiles(): void {
   weatherStore.ensureAllProfiles()
 }
 
-function onSelectDistance(distanceM: number): void {
+function onSelectDistance(distanceM: number | null): void {
   selectedDistanceM.value = distanceM
 }
 
