@@ -115,7 +115,7 @@ pub struct ModeInfo {
 |---|---|---|
 | `weather_load` | `async (app, trace_id: String) -> Result<WeatherDocumentView, String>` | Migre l'éventuel `weather.json`, purge les journées antérieures à aujourd'hui et retourne les groupes et le résumé des journées. |
 | `weather_save_groups` | `async (app, trace_id: String, groups: Vec<WeatherGroup>) -> Result<WeatherDocumentView, String>` | Valide (**crans 1–10 uniques**, prénom non vide, `HH:MM`, vitesse positive, source `main`/`alternative`) et écrit `groupes.json` sans modifier les journées. |
-| `weather_fetch_day` | `async (app, trace_id: String, variant: String, date: String, timezone: String) -> Result<WeatherDocumentView, String>` | Purge les anciennes journées, échantillonne le GPX (5 km + sommets), interroge Open-Meteo, écrit `weather_YYYYMMDD.json` et met à jour `weather_updated_at`. |
+| `weather_fetch_day` | `async (app, trace_id: String, date: String, timezone: String) -> Result<WeatherDocumentView, String>` | Purge les anciennes journées, échantillonne le GPX (5 km + sommets), interroge Open-Meteo pour la source principale **et** pour la source alternative si son GPX existe (même sans groupe associé), écrit `weather_YYYYMMDD.json` et met à jour `weather_updated_at`. |
 | `weather_profile` | `async (app, trace_id: String, date: String, group_id: u8) -> Result<WeatherProfile, String>` | Calcule le profil : horaire linéaire, interpolation distance/temps, points tous les 500 m, marqueurs 5 km et sommets, relief altimétrique lissé (`elevationProfile`). Aucun accès réseau. Refuse un GPX dont l'empreinte ne correspond plus aux prévisions. |
 
 **Types** : `WeatherGroup` (`id`, `captain`, `departure`, `speedKmh`,
@@ -1153,4 +1153,4 @@ await invoke('update_trace', {
 
 ---
 
-**Dernière mise à jour** : 2026-12-18
+**Dernière mise à jour** : 2026-12-19

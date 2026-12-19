@@ -355,7 +355,6 @@ export const useWeatherStore = defineStore('weather', () => {
     try {
       const document = await invoke<WeatherDocumentView>('weather_fetch_day', {
         traceId: traceId.value,
-        variant: activeSource.value,
         date: selectedDay.value,
         timezone: browserTimeZone(),
       })

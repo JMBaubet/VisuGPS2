@@ -9,7 +9,9 @@ use crate::import_gpx::{
     TracePoint,
 };
 
-use super::commands::{fetch_day_impl, profile_impl};
+use super::commands::{
+    fetch_all_day_impl, fetch_day_impl, profile_impl,
+};
 use super::altimetry::AltimetryReference;
 use super::file;
 use super::open_meteo::{
@@ -653,6 +655,54 @@ async fn fetch_day_stores_the_source_and_updates_registry_freshness() {
     assert_eq!(
         entry.weather_updated_at.as_deref(),
         Some("2026-12-17T16:00:00Z")
+    );
+    let _ = fs::remove_dir_all(&mode);
+}
+
+#[tokio::test]
+async fn fetch_all_day_fetches_main_and_alternative_even_without_groups() {
+    let mode = setup_fetch_mode("fetch-all-sources");
+    let alternative_path =
+        crate::import_gpx::variant_gpx_path(&mode, "trace-1", Some("alternative"))
+            .unwrap();
+    fs::create_dir_all(alternative_path.parent().unwrap()).unwrap();
+    fs::write(
+        &alternative_path,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<gpx version=\"1.1\" creator=\"test\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n\
+<trk><trkseg>\n\
+<trkpt lat=\"45.0000\" lon=\"2.0000\"><ele>100</ele></trkpt>\n\
+<trkpt lat=\"45.0010\" lon=\"2.0010\"><ele>101</ele></trkpt>\n\
+</trkseg></trk></gpx>\n",
+    )
+    .unwrap();
+
+    fetch_all_day_impl(
+        &mode,
+        "trace-1",
+        "2026-12-18",
+        "Europe/Paris",
+        |_samples, _date, _timezone, _hash| {
+            async {
+                Ok::<WeatherSourceDay, String>(fetched_source_day(
+                    "2026-12-17T16:00:00Z",
+                ))
+            }
+        },
+    )
+    .await
+    .expect("récupération des deux sources");
+
+    let stored = file::load_day_file(&mode, "trace-1", "2026-12-18")
+        .unwrap()
+        .unwrap();
+    assert!(
+        stored.main.is_some(),
+        "la source principale doit être récupérée"
+    );
+    assert!(
+        stored.alternative.is_some(),
+        "la source alternative doit être récupérée même sans groupe"
     );
     let _ = fs::remove_dir_all(&mode);
 }

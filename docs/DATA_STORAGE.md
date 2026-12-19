@@ -462,8 +462,10 @@ réécriture du GPX d'une source (audit, alternative, lissage d'altitude des
 tunnels) efface les données météo de cette source ; les groupes sont
 conservés.
 
-**Acquisition** : `weather_fetch_day` demande à Open-Meteo la date cible dans le
-fuseau local de l'opérateur, sur la plage 07:00–19:00, avec l'altitude
+**Acquisition** : `weather_fetch_day` demande à Open-Meteo la date cible pour la
+source principale, et aussi pour la source alternative dès que son GPX existe —
+même si aucun groupe de préparation ne l'utilise. Les demandes sont faites dans
+le fuseau local de l'opérateur, sur la plage 07:00–19:00, avec l'altitude
 altimétrique par échantillon et par lots de 50 points. Les variables générales
 et les huit niveaux de pression du PRD sont demandés ; seul le niveau le plus
 proche de l'altitude du point est conservé (`windAtAltitude`, avec l'altitude
@@ -1376,4 +1378,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-12-18
+**Dernière mise à jour** : 2026-12-19
