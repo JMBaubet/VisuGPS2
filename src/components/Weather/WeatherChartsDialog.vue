@@ -187,9 +187,9 @@ const activeGroupLabel = computed(() =>
 )
 const traceColor = computed(() =>
   activeGroup.value?.variant === 'alternative'
-    ? '#BA68C8'
+    ? '#FB8C00'
     : activeGroup.value
-      ? '#4CAF50'
+      ? '#2196F3'
       : 'rgba(var(--v-theme-on-surface), 0.6)',
 )
 const dateLabel = computed(() => formatWeatherDateLong(weatherStore.selectedDay))
@@ -227,10 +227,7 @@ const hasPrecipitation = computed(
     ),
 )
 const maxDistanceM = computed(() =>
-  Math.max(
-    0,
-    ...boundProfiles.value.map(profile => profile.totalDistanceM),
-  ),
+  Math.max(0, profile.value?.totalDistanceM ?? 0),
 )
 const graphs = computed<
   { key: string; title: string; series: WeatherSeriesKey[] }[]

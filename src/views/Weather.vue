@@ -3,16 +3,14 @@
     <v-layout>
       <WeatherToolbar
         :trace-name="traceName"
-        :source="weatherStore.activeSource"
-        :alternative-available="alternativeAvailable"
+        :alternative-selected="alternativeSelected"
         :ready="ready"
         :group-count="weatherStore.groupCount"
-        :weather-date="selectedDateShort"
+        :weather-date="selectedDateToolbar"
         :weather-color="weatherColor"
         :weather-title="weatherTitle"
         :fetching="weatherStore.fetching"
         @back="goHome"
-        @update:source="onSourceChange"
         @open-day="openDayDialog"
         @open-groups="openGroupsDialog"
         @open-settings="toggleSettings"
@@ -116,7 +114,6 @@ import { useAppStore } from '../stores/app'
 import { useTracesStore } from '../stores/traces'
 import { useWeatherStore, type WeatherGroup } from '../stores/weather'
 import { useSettingsStore } from '../stores/settings'
-import type { TraceVariant } from '../stores/traces'
 import { useWeatherClock } from '../composables/useWeatherClock'
 import WeatherToolbar from '../components/Weather/WeatherToolbar.vue'
 import WeatherGroupPanel from '../components/Weather/WeatherGroupPanel.vue'
@@ -129,6 +126,7 @@ import SettingsDrawer from '../components/Accueil/SettingsDrawer.vue'
 import {
   formatWeatherDateLong,
   formatWeatherDateShort,
+  formatWeatherDateToolbar,
 } from '../utils/weatherDates'
 import { weatherFreshness } from '../utils/weatherFreshness'
 
@@ -222,8 +220,16 @@ const selectedDateLong = computed(() =>
   formatWeatherDateLong(weatherStore.selectedDay),
 )
 
+const selectedDateToolbar = computed(() =>
+  formatWeatherDateToolbar(weatherStore.selectedDay),
+)
+
 const selectedDateShort = computed(() =>
   formatWeatherDateShort(weatherStore.selectedDay),
+)
+
+const alternativeSelected = computed(
+  () => weatherStore.selectedGroup?.variant === 'alternative',
 )
 
 const selectedSummary = computed(() => weatherStore.selectedSourceSummary)
@@ -256,10 +262,6 @@ function goHome(): void {
 
 function toggleSettings(): void {
   appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen
-}
-
-function onSourceChange(source: TraceVariant): void {
-  weatherStore.setSource(source)
 }
 
 function onSelectGroup(groupId: number): void {

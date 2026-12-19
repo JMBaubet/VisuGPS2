@@ -8,30 +8,14 @@
       </div>
     </v-app-bar-title>
 
-    <template #append>
-      <v-btn-toggle
-        :model-value="source"
-        mandatory
-        density="compact"
-        divided
-        variant="outlined"
-        class="mr-2"
-        :disabled="!ready || fetching"
-        title="Trace utilisée pour la préparation"
-        @update:model-value="onSourceChange"
-      >
-        <v-btn value="main" prepend-icon="mdi-map-marker-path">
-          Principale
-        </v-btn>
-        <v-btn
-          value="alternative"
-          prepend-icon="mdi-source-branch"
-          :disabled="!alternativeAvailable"
-        >
-          Alternative
-        </v-btn>
-      </v-btn-toggle>
+    <div
+      v-if="alternativeSelected"
+      class="weather-toolbar__source"
+    >
+      Trace alternative
+    </div>
 
+    <template #append>
       <v-btn
         class="weather-toolbar__weather mr-2"
         :color="weatherColor"
@@ -77,12 +61,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useAppStore } from '../../stores/app'
-import type { TraceVariant } from '../../stores/traces'
 
 const props = defineProps<{
   traceName: string
-  source: TraceVariant
-  alternativeAvailable: boolean
+  alternativeSelected: boolean
   ready: boolean
   groupCount: number
   weatherDate: string
@@ -93,7 +75,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   back: []
-  'update:source': [source: TraceVariant]
   'open-day': []
   'open-groups': []
   'open-settings': []
@@ -111,11 +92,6 @@ const groupWidgetTitle = computed(() =>
     : 'Gérer les groupes de préparation',
 )
 
-function onSourceChange(value: unknown): void {
-  if (value === 'main' || value === 'alternative') {
-    emit('update:source', value)
-  }
-}
 </script>
 
 <style scoped>
@@ -123,6 +99,17 @@ function onSourceChange(value: unknown): void {
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+.weather-toolbar__source {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #FB8C00;
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .weather-toolbar__groups {

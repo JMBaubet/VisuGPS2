@@ -82,3 +82,14 @@ export function formatWeatherDateLong(value: string): string {
     month: 'long',
   }).format(date)
 }
+
+/** Libellé compact de la toolbar : `sam. 19 déc.`. */
+export function formatWeatherDateToolbar(value: string): string {
+  const date = parseWeatherDate(value)
+  if (!date) return value
+  return new Intl.DateTimeFormat('fr-FR', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  }).format(date)
+}

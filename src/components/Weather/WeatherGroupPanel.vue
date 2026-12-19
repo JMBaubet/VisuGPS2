@@ -38,14 +38,21 @@
           class="weather-group"
           :class="{
             'weather-group--selected': group.id === selectedGroupId,
-            'weather-group--alternative': group.variant === 'alternative',
             'weather-group--disabled': isDisabled(group),
           }"
           :title="isDisabled(group) ? 'Trace alternative indisponible' : undefined"
           @click="onSelect(group)"
         >
           <div class="weather-group__line">
-            <span class="weather-group__number">G{{ group.id }}</span>
+            <span
+              class="weather-group__number"
+              :class="{
+                'weather-group__number--alternative':
+                  group.variant === 'alternative',
+              }"
+            >
+              G{{ group.id }}
+            </span>
             <span class="weather-group__captain text-truncate">
               {{ group.captain || 'Sans prénom' }}
             </span>
@@ -163,15 +170,7 @@ function onSelect(group: WeatherGroup): void {
 
 .weather-group--selected {
   background: rgba(56, 189, 248, 0.16);
-}
-
-.weather-group--selected:not(.weather-group--alternative) {
   border-color: rgba(56, 189, 248, 0.6);
-}
-
-.weather-group--alternative {
-  border-color: #FBC02D;
-  border-width: 2px;
 }
 
 .weather-group--disabled {
@@ -192,6 +191,10 @@ function onSelect(group: WeatherGroup): void {
   font-size: 0.72rem;
   font-weight: 700;
   color: rgb(var(--v-theme-primary));
+}
+
+.weather-group__number--alternative {
+  color: #FB8C00;
 }
 
 .weather-group__captain {
