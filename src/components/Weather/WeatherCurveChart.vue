@@ -100,8 +100,8 @@ const uid = useId()
 const PLOT_LEFT = 4
 const PLOT_WIDTH = 312
 const PLOT_TOP = 5
-const PLOT_HEIGHT = 78
 const BASELINE_Y = 92
+const PLOT_HEIGHT = BASELINE_Y - PLOT_TOP
 
 const colors = computed<ThresholdColorSet>(() => ({
   temperatureColors: props.temperatureColors,

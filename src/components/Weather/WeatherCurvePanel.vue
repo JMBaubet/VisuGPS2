@@ -305,9 +305,9 @@ function formatMetric(value: number | null): string {
 
 .weather-curve-card__swatches {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 2px;
 }
 
