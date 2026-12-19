@@ -2,10 +2,11 @@
   <svg
     class="weather-combined"
     :width="totalWidth"
-    :height="CHART_HEIGHT"
-    :viewBox="`0 0 ${totalWidth} ${CHART_HEIGHT}`"
+    :height="chartHeight"
+    :viewBox="`0 0 ${totalWidth} ${chartHeight}`"
     role="img"
     aria-label="Courbes météo"
+    @click="onChartClick"
   >
     <defs>
       <linearGradient
@@ -185,12 +186,58 @@
         {{ tick.timeLabel }}
       </text>
     </g>
+
+    <g
+      v-if="tooltip"
+      class="weather-combined__tooltip"
+      pointer-events="none"
+    >
+      <path
+        :d="tooltip.arrow"
+        class="weather-combined__tooltip-box"
+      />
+      <rect
+        :x="tooltip.left"
+        :y="tooltip.top"
+        :width="tooltip.width"
+        :height="tooltip.height"
+        rx="4"
+        class="weather-combined__tooltip-box"
+      />
+      <text
+        :x="tooltip.centerX"
+        :y="tooltip.top + 15"
+        text-anchor="middle"
+        class="weather-combined__tooltip-head"
+      >
+        {{ tooltip.header }}
+      </text>
+      <text
+        v-for="(row, index) in tooltip.rows"
+        :key="`tooltip-${index}`"
+        :x="tooltip.centerX"
+        :y="tooltip.top + 32 + index * 15"
+        text-anchor="middle"
+        class="weather-combined__tooltip-value"
+      >
+        <tspan
+          v-if="row.label"
+          class="weather-combined__tooltip-label"
+        >
+          {{ row.label }}
+        </tspan>
+        {{ row.value }}
+      </text>
+    </g>
   </svg>
 </template>
 
 <script setup lang="ts">
 import { computed, useId } from 'vue'
-import type { WeatherProfile } from '../../stores/weather'
+import type {
+  WeatherProfile,
+  WeatherProfilePoint,
+} from '../../stores/weather'
 import { useWeatherChartSettings } from '../../composables/useWeatherChartSettings'
 import {
   buildColorRuns,
@@ -216,6 +263,11 @@ const props = defineProps<{
   series: WeatherSeriesKey[]
   sharedMaxDistanceM: number
   boundsProfiles?: WeatherProfile[]
+  selectedDistanceM?: number | null
+}>()
+
+const emit = defineEmits<{
+  'select-distance': [distanceM: number]
 }>()
 
 const uid = useId()
@@ -224,12 +276,14 @@ const { settings } = useWeatherChartSettings()
 const PLOT_TOP = 28
 const PLOT_HEIGHT = 220
 const PLOT_BOTTOM = PLOT_TOP + PLOT_HEIGHT
-const CHART_HEIGHT = PLOT_BOTTOM + 38
+const BASE_CHART_HEIGHT = PLOT_BOTTOM + 38
 const SIDE_PADDING = 10
 const AXIS_COLUMN_WIDTH = 48
 const ALTITUDE_AXIS_WIDTH = 58
 const ALTITUDE_STEP_M = 500
 const X_AXIS_STEP_M = 10_000
+const TOOLTIP_WIDTH = 160
+const TOOLTIP_TOP_OFFSET = 8
 
 const colors = computed<ThresholdColorSet>(() => ({
   temperatureColors: settings.value.temperatureColors,
@@ -642,6 +696,142 @@ const xTicks = computed(() => {
   return result
 })
 
+interface TooltipRow {
+  label: string
+  value: string
+}
+
+function nearestProfilePoint(distanceM: number): WeatherProfilePoint | null {
+  let closest: WeatherProfilePoint | null = null
+  let bestDelta = Number.POSITIVE_INFINITY
+  for (const point of props.profile.points) {
+    const delta = Math.abs(point.distanceM - distanceM)
+    if (delta < bestDelta) {
+      bestDelta = delta
+      closest = point
+    }
+  }
+  return closest
+}
+
+const selectedPoint = computed<WeatherProfilePoint | null>(() => {
+  if (
+    props.selectedDistanceM === null ||
+    props.selectedDistanceM === undefined
+  ) {
+    return null
+  }
+  return nearestProfilePoint(props.selectedDistanceM)
+})
+
+function formatTooltipValue(value: number | null): string {
+  if (value === null) return '—'
+  return value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
+}
+
+const tooltipRows = computed<TooltipRow[]>(() => {
+  const point = selectedPoint.value
+  if (!point) return []
+  if (visibleSeries.value.includes('temperature')) {
+    return [
+      {
+        label: '',
+        value: `${formatTooltipValue(point.temperatureC)} °C`,
+      },
+    ]
+  }
+  if (visibleSeries.value.includes('wind')) {
+    return [
+      {
+        label: 'Vent',
+        value: `${formatTooltipValue(point.windKmh)} km/h`,
+      },
+      {
+        label: 'Rafales',
+        value: `${formatTooltipValue(point.windGustKmh)} km/h`,
+      },
+    ]
+  }
+  if (visibleSeries.value.includes('precipitation')) {
+    return [
+      {
+        label: '',
+        value: `${formatTooltipValue(point.precipitationMm)} mm/h`,
+      },
+    ]
+  }
+  return []
+})
+
+const tooltip = computed(() => {
+  const point = selectedPoint.value
+  if (!point || tooltipRows.value.length === 0) return null
+  const maxDistance = Math.max(props.sharedMaxDistanceM, 1)
+  const x =
+    plotLeft.value +
+    (Math.min(maxDistance, Math.max(0, point.distanceM)) / maxDistance) *
+      plotWidth.value
+  const width = Math.min(
+    TOOLTIP_WIDTH,
+    Math.max(80, plotWidth.value),
+  )
+  const left = Math.min(
+    plotLeft.value + plotWidth.value - width,
+    Math.max(plotLeft.value, x - width / 2),
+  )
+  const top = PLOT_BOTTOM + TOOLTIP_TOP_OFFSET
+  const height = 22 + tooltipRows.value.length * 15 + 4
+  const header = `Km : ${(point.distanceM / 1000).toLocaleString(
+    'fr-FR',
+    { maximumFractionDigits: 1 },
+  )} - ${passageClock(point).replace(':', 'h')}`
+  return {
+    left,
+    top,
+    width,
+    height,
+    centerX: left + width / 2,
+    header,
+    rows: tooltipRows.value,
+    arrow: `M${x.toFixed(2)} ${PLOT_BOTTOM} L${(x - 5).toFixed(
+      2,
+    )} ${top} L${(x + 5).toFixed(2)} ${top} Z`,
+  }
+})
+
+const chartHeight = computed(() =>
+  tooltip.value
+    ? Math.max(
+        BASE_CHART_HEIGHT,
+        tooltip.value.top + tooltip.value.height + 8,
+      )
+    : BASE_CHART_HEIGHT,
+)
+
+function onChartClick(event: MouseEvent): void {
+  const svg = event.currentTarget as SVGSVGElement | null
+  if (!svg) return
+  const rect = svg.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return
+  const x =
+    ((event.clientX - rect.left) / rect.width) * totalWidth.value
+  const y =
+    ((event.clientY - rect.top) / rect.height) * chartHeight.value
+  if (
+    x < plotLeft.value ||
+    x > plotLeft.value + plotWidth.value ||
+    y < PLOT_TOP ||
+    y > PLOT_BOTTOM
+  ) {
+    return
+  }
+  const distance =
+    ((x - plotLeft.value) / plotWidth.value) *
+    Math.max(props.sharedMaxDistanceM, 1)
+  const point = nearestProfilePoint(distance)
+  if (point) emit('select-distance', point.distanceM)
+}
+
 function axisX(index: number): number {
   return SIDE_PADDING + index * AXIS_COLUMN_WIDTH + AXIS_COLUMN_WIDTH - 4
 }
@@ -660,6 +850,7 @@ function tickAnchor(
 .weather-combined {
   display: block;
   overflow: visible;
+  cursor: crosshair;
 }
 
 .weather-combined__plot {
@@ -685,5 +876,28 @@ function tickAnchor(
 
 .weather-combined__time {
   fill: rgba(var(--v-theme-on-surface), 0.48);
+}
+
+.weather-combined__tooltip-box {
+  fill: rgb(var(--v-theme-surface));
+  stroke: rgba(var(--v-theme-on-surface), 0.22);
+  stroke-width: 1;
+}
+
+.weather-combined__tooltip-head {
+  fill: rgba(var(--v-theme-on-surface), 0.65);
+  font-size: 9.5px;
+}
+
+.weather-combined__tooltip-label {
+  fill: rgba(var(--v-theme-on-surface), 0.62);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.weather-combined__tooltip-value {
+  fill: rgb(var(--v-theme-on-surface));
+  font-size: 12.5px;
+  font-weight: 700;
 }
 </style>

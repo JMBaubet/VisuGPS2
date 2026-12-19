@@ -137,6 +137,8 @@
             :series="graph.series"
             :shared-max-distance-m="maxDistanceM"
             :bounds-profiles="boundProfiles"
+            :selected-distance-m="selectedDistanceM"
+            @select-distance="onSelectDistance"
           />
         </section>
       </div>
@@ -175,6 +177,7 @@ const MAX_KM_PER_PIXEL = 0.0875
 const KM_PER_PIXEL_STEP = 0.00625
 
 const kmPerPixelDraft = ref(settings.value.kmPerPixel)
+const selectedDistanceM = ref<number | null>(null)
 
 const activeGroup = computed(() => weatherStore.selectedGroup)
 const activeGroupLabel = computed(() =>
@@ -254,6 +257,10 @@ const formatKmPerPixel = computed(() =>
 
 function ensureProfiles(): void {
   weatherStore.ensureAllProfiles()
+}
+
+function onSelectDistance(distanceM: number): void {
+  selectedDistanceM.value = distanceM
 }
 
 function toggleSettings(): void {
