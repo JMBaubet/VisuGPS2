@@ -543,6 +543,11 @@ Fichiers existants :
 - `mapStyles.ts` : catalogue des styles de carte (identifiant court → URL Mapbox) et libellés
 - `mapTheme.ts` : charte commune des cartes d'analyse (palette, largeurs, `framePadding` pour le cadrage à 80 %) — exception assumée pour `applyMapRelief`, qui manipule la carte Mapbox reçue
 - `altitudeProfile.ts` : profils d'altitude bruts (points de trace) et polylignes des sparklines (`ProfilePoint`, `ProfileRange`, `downsamplePolyline`)
+- `weatherChart.ts` : helpers purs des courbes météo (chemins, aires, dégradés, échelles, couleurs de seuils)
+- `weatherCodes.ts` : libellés et icônes des codes météo Open-Meteo
+- `weatherDates.ts` : dates locales, plages de prévision et libellés courts/longs/toolbar
+- `weatherFreshness.ts` : niveau de fraîcheur, couleur et âge des prévisions
+- `weatherTrace.ts` : coloration de la trace par vent relatif et construction des arrêts de `line-gradient` Mapbox
 
 **Règles** :
 - Named exports uniquement (pas de `export default`)
@@ -556,6 +561,8 @@ Les composables encapsulent de la **logique réutilisable avec état réactif** 
 
 Fichier existant :
 - `useSettingsTree.ts` : construit l'arbre catégories/paramètres du drawer de paramètres à partir de `[_meta]`, filtré selon la route active, avec calcul des remontées criticité/surcharge.
+- `useWeatherChartSettings.ts` : lit et valide les réglages `Weather.Visualisation.*` utilisés par les courbes et la carte.
+- `useWeatherClock.ts` : horloge réactive partagée par la vue Météo (fraîcheur et journée courante).
 
 **Règles** :
 - Convention de nommage : `use` + Nom + `Store`/`Tree`/… en PascalCase, fonction `useXxx()` exportée nommée

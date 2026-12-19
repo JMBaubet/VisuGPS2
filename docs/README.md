@@ -41,7 +41,7 @@ Plongée approfondie dans l'architecture :
 **Référence des commandes Tauri**
 
 Catalogue exhaustif des **135 commandes** backend↔frontend :
-- Application, affichage/multi-écrans, modes d'exécution, paramètres, traces GPX, trace alternative, audit, passages multiples, communes, altimétrie, tunnels, gestion des données OSM
+- Application, affichage/multi-écrans, modes d'exécution, paramètres, traces GPX, trace alternative, audit, passages multiples, communes, altimétrie, météo, tunnels, gestion des données OSM
 - Signatures Rust, types de retour, règles métier
 - Exemples d'appel côté TypeScript
 - Procédure pour ajouter une nouvelle commande
@@ -198,6 +198,6 @@ Material Design mature, composants riches, documentation excellente, grande comm
 
 ---
 
-**Dernière mise à jour** : 2026-12-18
+**Dernière mise à jour** : 2026-12-19
 **Version de l'application** : 0.0.1
 **Status** : En développement actif

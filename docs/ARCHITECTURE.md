@@ -923,13 +923,14 @@ L'application permet d'importer des fichiers GPX provenant de plateformes comme 
 
 4. **Composants Vue** :
    - `CircuitsDrawer.vue` : câblage du bouton `mdi-image-plus-outline` sur `importerGpx()`, liste pilotée par le store, filtrée par viewport (`visibleTracesByDistance`), plafonnée au paramètre `Accueil.nbrCircuits.list`.
-   - `Circuit.vue` : affiche les statistiques calculées (distance, dénivelé) ; deux lignes d'icônes d'action masquées par opacité hors survol — ligne de titre (Éditer, Groupes, Météo, Visualiser) et ligne Distance/Dénivelé (Anomalies de la source, Passages multiples, Terrain, Communes, Supprimer, Exporter, Info, Affichage, Favoris) ; extension `v-expand-transition` au clic Info (date d'import, source, lien, puis synthèse) ; déclenche le focus carte via `tracesStore.focusedTraceId`. **Icône Éditer** : `mdi-map-marker-path` **orange** tant que `audit_status !== 'clean'` (**barrière 1** — audit requis), `mdi-pencil` sinon. Le bouton **Éditer** appelle `editerCircuit()`, qui **enchaîne les deux barrières** : trace non « clean » → `/audit?traceId=…` (cf. § « Audit GPX » ci-dessous), passages multiples à valider → `/multiride?traceId=…` ; sinon `editionStore.selectTrace` puis vue `editionCamera`. **Indicateur d'avancement de l'édition** : au montage, `Circuit` charge le fichier keyframes du **viewport paramétré** (`Edition.Camera.viewportDefaut`) via `keyframesStore.loadKeyframes` et calcule le ratio de segments verrouillés ; l'icône Éditer est **colorée** selon ce ratio (vert 100 % / ambre > 50 % / orange ≥ 10 % / rouge sinon, mêmes seuils que la toolbar d'édition, qui emploie le jaune au palier > 50 %) et **forcée visible quand l'édition est incomplète** (non verte), même sans survol ; masquée uniquement si **verte et non survolée** ; visible au survol quelle que soit la couleur. **Actions de la seconde rangée** — principe : affichées et actives, ou **absentes** ; plus d'état grisé désactivé :
+   - `Circuit.vue` : affiche les statistiques calculées (distance, dénivelé) ; deux lignes d'icônes d'action masquées par opacité hors survol — ligne de titre (Éditer, Météo, Visualiser) et ligne Distance/Dénivelé (Anomalies de la source, Passages multiples, Terrain, Communes, Supprimer, Exporter, Info, Affichage, Favoris) ; extension `v-expand-transition` au clic Info (date d'import, source, lien, puis synthèse) ; déclenche le focus carte via `tracesStore.focusedTraceId`. **Icône Éditer** : `mdi-map-marker-path` **orange** tant que `audit_status !== 'clean'` (**barrière 1** — audit requis), `mdi-pencil` sinon. Le bouton **Éditer** appelle `editerCircuit()`, qui **enchaîne les deux barrières** : trace non « clean » → `/audit?traceId=…` (cf. § « Audit GPX » ci-dessous), passages multiples à valider → `/multiride?traceId=…` ; sinon `editionStore.selectTrace` puis vue `editionCamera`. **Indicateur d'avancement de l'édition** : au montage, `Circuit` charge le fichier keyframes du **viewport paramétré** (`Edition.Camera.viewportDefaut`) via `keyframesStore.loadKeyframes` et calcule le ratio de segments verrouillés ; l'icône Éditer est **colorée** selon ce ratio (vert 100 % / ambre > 50 % / orange ≥ 10 % / rouge sinon, mêmes seuils que la toolbar d'édition, qui emploie le jaune au palier > 50 %) et **forcée visible quand l'édition est incomplète** (non verte), même sans survol ; masquée uniquement si **verte et non survolée** ; visible au survol quelle que soit la couleur. **Actions de la seconde rangée** — principe : affichées et actives, ou **absentes** ; plus d'état grisé désactivé :
      - `mdi-map-marker-path` (consultation des anomalies) : rendue seulement si `audit_status === 'clean'` **et** `audit_archived` ; le clic ouvre `/audit?traceId=…` en **consultation** (lecture seule). Sans archive, le bouton est absent.
      - `mdi-repeat` : segments de la principale sans verdict → **orange foncé**, forcée visible (barrière 2) ; principale complète mais segments de l'alternative sans verdict → **orange clair**, forcée visible, le clic ouvre la source alternative ; les deux complètes → **verte** au survol ; `none` → **blanche** au survol, le clic affiche le message bleu « Aucun passage multiple détecté sur cette trace. » ; `null` → **absente**, la détection n'a jamais été jouée. La complétude par segment (`multiride_complete`, méta alternative comprise) fait foi, et la validation est automatique.
      - `mdi-terrain` : trace non nettoyée → grise, le clic affiche « L'altimétrie n'est disponible qu'après le nettoyage de la trace. » ; trace propre sans sauvegarde utilisateur → **jaune, forcée visible** (validation à mener) ; `altimetrie_validated` → **verte**, au survol ; **blanche** si l'analyse validée ne contient aucune montée (`altimetrie_climb_count = 0`). Le clic ouvre `/altimetrie`.
      - `mdi-city` : cinq états — grise (trace non nettoyée, le clic explique la condition d'accès), jaune (traitement de ce circuit), orange (en attente), verte (détection faite, consultation) et rouge (à lancer) ; seuls le rouge et le vert sont actionnables.
      **Volet Info** : à l'ouverture, `Circuit` appelle `useCircuitInfo().load(traceId)` → commande `get_trace_info`, qui agrège les artefacts sans transférer les archives complètes (profil réduit à ~120 points). Une ligne par catégorie, avec la date à droite : **aller-retours** puis **rond-points** (libellé rouge / jaune / vert selon l'avancement, compteurs traités en vert et non traités en rouge, date de l'archive sur la ligne des rond-points), **modifications manuelles** (icône crayon violette, résumé « N départs · N arrivées · N reroutages » ou « Aucune », hors compteurs AR/RP), **passages multiples** (libellé de la couleur de l'icône, compteurs colorés, date ; **ligne absente** si aucune description de détection n'existe, « Aucune détection » restant affiché quand la détection a été jouée sans portion répétée), **montées** (total global et nombre de fusionnées ; **toute la ligne passe en jaune** tant que l'analyse n'est pas validée, avec « Attente de validation » ; elle reprend sa couleur normale et affiche la date une fois validée). Le **profil d'altitude** n'est affiché que si des montées existent ; les **communes** viennent en dessous. Le **bloc d'audit est omis** pour une trace propre qui n'a jamais eu d'archive (trace `clean` d'origine, `audit.json` absent) : le repli « Audit : Aucune archive » n'apparaît que sur une trace encore à auditer. En **mode debug** (`appStore.isDebug`), l'identifiant de la trace est ajouté en pied avec une icône de copie dans le presse-papiers.
-     Les autres boutons de la ligne de titre (Groupes, Météo) restent à câbler.
+     Le bouton **Météo** de la ligne de titre ouvre la vue `/weather?traceId=…` ;
+     la gestion des groupes de préparation se fait depuis cette vue.
 
 5. **Carte Mapbox** (`src/components/Accueil/Map.vue`) :
    - Carte Mapbox GL (style `standard`, token depuis `Systeme.Key.mapBox`).
@@ -2235,6 +2236,69 @@ Communes) :
   `protobuf` pour lire l'en-tête PBF (`osmosis_replication_timestamp`), et
   `flag-icons` côté frontend pour les drapeaux (repli `mdi-flag`).
 
+## Météo (`/weather`)
+
+La vue `/weather?traceId=…` prépare la météo d'une trace à partir d'un cache
+quotidien Open-Meteo. Elle s'appuie sur `src/views/Weather.vue`, le store
+`src/stores/weather.ts`, les composants `src/components/Weather/` et les
+helpers `src/utils/weather*.ts` ; les réglages des courbes sont lus par
+`src/composables/useWeatherChartSettings.ts`.
+
+**Stockage et backend** :
+- Les groupes sont stockés dans `traces/{trace_id}/groupes.json`, les prévisions
+  dans `weather_YYYYMMDD.json` (deux sources possibles) et la liste des
+  capitaines dans le paramètre global `Weather.Groupes.Capitaines`
+  (`string_list`). Le détail est dans [DATA_STORAGE.md](./DATA_STORAGE.md).
+- Le module `src-tauri/src/weather/` regroupe les commandes, le cache, le
+  client Open-Meteo, l'échantillonnage (500 m + sommets), le profil de passage
+  et le chargement altimétrique. Les références de commandes sont dans
+  [COMMANDS.md](./COMMANDS.md).
+- `weather_fetch_day` interroge toujours la source principale puis, si son GPX
+  existe, la source alternative — indépendamment des groupes sélectionnés ou
+  existants. Les appels réseau sont terminés avant les écritures.
+- `weather_profile` recalcule un profil sans réseau ; la popup charge tous les
+  profils de la journée pour partager les échelles Y entre groupes.
+
+**Interface** :
+- La toolbar météo affiche la date sélectionnée au format `sam. 19 déc.` avec la
+  couleur de fraîcheur, le nombre de groupes (orange si aucun) et le libellé
+  orange `Trace alternative` lorsqu'un groupe de cette source est sélectionné.
+  La bascule Principale/Alternative a été retirée.
+- La colonne gauche présente les groupes sur une ligne (`G1`, prénom, heure,
+  vitesse), avec fond bleu ciel pour la sélection et numéro orange pour la
+  trace alternative. Les cartes de courbes sont cliquables et affichent leurs
+  extrema ; la légende de précipitations affiche `Aucune` sans précipitation.
+- La carte colore la trace selon la palette vent (direction relative et force),
+  expose les mini-widgets `complet`/`vent`/`aucun` et une légende adaptée au
+  thème clair/sombre.
+- La popup des courbes affiche la date avec la couleur météo, le groupe en bleu
+  (principale) ou orange (alternative), le curseur d'échelle X centré et les
+  légendes dans l'en-tête de chaque graphe. Les axes Y restent fixes pendant le
+  défilement horizontal synchronisé des courbes.
+
+**Courbes et interactions** :
+- Température : dégradé continu entre les huit seuils de 5 à 40 °C, repères et
+  lignes pointillées tous les 5 °C, bornes automatiques multiples de 5.
+- Vent : repères et lignes tous les 10 km/h, bornes multiples de 10 ; les
+  rafales ont une opacité et un type de trait configurables.
+- Précipitations : aire remplie depuis l'axe X avec opacité réglable, lignes
+  tous les 0,2 mm/h, sans barres. L'axe d'altitude à droite porte les lignes
+  tous les 500 m.
+- Les échelles Y sont mutualisées entre tous les groupes ; la largeur X suit le
+  profil affiché et l'axe d'altitude reste collé à la fin de la courbe.
+- Un glisser sélectionne la même distance sur les trois courbes. Les infobulles
+  suivent le pointeur, disparaissent au relâchement et s'aimantent à moins de
+  500 m d'un repère de 5 km ou d'un sommet. Leur cadre est blanc/noir pour un
+  repère, bleu pour un sommet et gris pour un point interpolé.
+- Après une récupération ou un enregistrement de groupes, la popup relance le
+  calcul de tous les profils nécessaires à ses échelles partagées.
+
+**Réglages** : `Weather.Visualisation.*` couvre l'axe X et le pas km/px, les
+échelles manuelles, les huit couleurs de température, les couleurs du vent,
+`Rafales` (opacité et type de trait), `CouleursPrecipitations` (couleur et
+opacité), le profil altimétrique et les mini-widgets de carte ;
+`Weather.Groupes.Capitaines` est la liste globale des prénoms.
+
 ## Vue d'édition caméra (`/edition-camera`)
 
 La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox ») est l'interface de réglage de la caméra qui suit une trace. Elle dispose d'un **playback fonctionnel** avec : génération de keyframes, boucle d'animation `requestAnimationFrame`, contrôles de lecture (Composant A), **graphe SVG d'avancement (§4.6)** et HUD de télémétrie (Composant C). S'y ajoutent le **Composant B** (édition fine des keyframes via `CameraEditor`) et l'**algorithme intelligent de frustum** (spec §3.3) — le tout décrit ci-dessous.
@@ -2371,4 +2435,4 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 
 **Note** : Cette architecture est conçue pour être simple et extensible. Suivez ces patterns pour maintenir la cohérence du projet.
 
-**Dernière mise à jour** : 2026-12-18
+**Dernière mise à jour** : 2026-12-19

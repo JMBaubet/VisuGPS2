@@ -110,6 +110,8 @@ pub struct ModeInfo {
 > Un fichier illisible, d'une version inconnue ou rattaché à une autre trace est
 > signalé et n'est **jamais écrasé**. Une récupération en échec laisse également
 > le cache précédent intact.
+> `weather_fetch_day` récupère la source principale et, si son GPX existe, la
+> source alternative, quelle que soit la sélection de groupes.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|

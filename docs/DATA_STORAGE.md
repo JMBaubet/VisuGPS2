@@ -482,6 +482,14 @@ groupe. Il renvoie aussi `elevationProfile`, le relief lissé natif de
 `altimetrie.json` (50 m) projeté sur la distance météo. Il n'écrit ni fichier
 ni registre.
 
+**Visualisation** : les réglages `Weather.Visualisation.*` pilotent les courbes
+et la carte sans recalcul de cache : axe X et pas `kmParPixel` (0,025 à
+0,0875), échelles automatiques ou manuelles, huit seuils de température
+`CouleursTemperature`, palette du vent `CouleursVent`, style des rafales
+`Rafales` (opacité et type de trait), couleur et opacité du remplissage des
+précipitations (`CouleursPrecipitations`), profil altimétrique et mini-widgets
+de carte. La liste globale des capitaines est `Weather.Groupes.Capitaines`.
+
 ### `traces/{trace_id}/alternative/` — Trace alternative
 
 Trace **dérivée** d'une trace principale `clean`, créée depuis la vue Audit par
