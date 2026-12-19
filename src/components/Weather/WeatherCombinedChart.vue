@@ -2,8 +2,8 @@
   <svg
     class="weather-combined"
     :width="totalWidth"
-    :height="chartHeight"
-    :viewBox="`0 0 ${totalWidth} ${chartHeight}`"
+    :height="CHART_HEIGHT"
+    :viewBox="`0 0 ${totalWidth} ${CHART_HEIGHT}`"
     role="img"
     aria-label="Courbes météo"
     @pointerdown="onChartPointerDown"
@@ -280,7 +280,7 @@ const { settings } = useWeatherChartSettings()
 const PLOT_TOP = 28
 const PLOT_HEIGHT = 220
 const PLOT_BOTTOM = PLOT_TOP + PLOT_HEIGHT
-const BASE_CHART_HEIGHT = PLOT_BOTTOM + 38
+const CHART_HEIGHT = PLOT_BOTTOM + 38
 const SIDE_PADDING = 10
 const AXIS_COLUMN_WIDTH = 48
 const ALTITUDE_AXIS_WIDTH = 58
@@ -811,15 +811,6 @@ const tooltip = computed(() => {
   }
 })
 
-const chartHeight = computed(() =>
-  tooltip.value
-    ? Math.max(
-        BASE_CHART_HEIGHT,
-        tooltip.value.top + tooltip.value.height + 8,
-      )
-    : BASE_CHART_HEIGHT,
-)
-
 let activePointerId: number | null = null
 
 function pointerCoordinates(
@@ -832,7 +823,7 @@ function pointerCoordinates(
   const x =
     ((event.clientX - rect.left) / rect.width) * totalWidth.value
   const y =
-    ((event.clientY - rect.top) / rect.height) * chartHeight.value
+    ((event.clientY - rect.top) / rect.height) * CHART_HEIGHT
   const distance = Math.min(
     Math.max(props.sharedMaxDistanceM, 1),
     Math.max(

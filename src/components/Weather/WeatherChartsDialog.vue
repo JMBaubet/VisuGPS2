@@ -4,18 +4,11 @@
       <v-icon icon="mdi-chart-areaspline" size="20" class="mr-2" />
       <div class="weather-charts__heading">
         <span class="text-subtitle-1 font-weight-bold">Courbes détaillées</span>
-        <span class="text-caption text-medium-emphasis">
-          Météo du {{ dateLabel }} · {{ activeGroupLabel }}
+        <span class="weather-charts__context text-caption text-medium-emphasis">
+          Météo du {{ dateLabel }} · {{ activeGroupLabel }} · touches 1 à 0
         </span>
       </div>
       <v-spacer />
-      <v-btn
-        icon="mdi-cog-outline"
-        variant="text"
-        density="comfortable"
-        title="Paramètres de la vue"
-        @click="toggleSettings"
-      />
       <v-btn
         icon="mdi-close"
         variant="text"
@@ -41,50 +34,6 @@
         />
         <span class="text-caption text-medium-emphasis">
           {{ formatKmPerPixel }} km/px
-        </span>
-      </div>
-      <span class="weather-charts__active-group">
-        Groupe actif : {{ activeGroupLabel }} · touches 1 à 0
-      </span>
-    </div>
-
-    <div class="weather-charts__legend">
-      <div class="weather-charts__legend-group">
-        <span class="weather-charts__control-title">Température</span>
-        <span
-          v-for="(label, index) in TEMPERATURE_BAND_LABELS"
-          :key="label"
-          class="weather-charts__legend-item"
-        >
-          <span
-            class="weather-charts__swatch"
-            :style="{ backgroundColor: settings.temperatureColors[index] }"
-          />
-          {{ label }}
-        </span>
-      </div>
-      <div class="weather-charts__legend-group">
-        <span class="weather-charts__control-title">Vent (km/h)</span>
-        <span
-          v-for="(label, index) in WIND_BAND_LABELS"
-          :key="label"
-          class="weather-charts__legend-item"
-        >
-          <span
-            class="weather-charts__swatch"
-            :style="{ backgroundColor: settings.windColors[index] }"
-          />
-          {{ label }}
-        </span>
-      </div>
-      <div class="weather-charts__legend-group">
-        <span class="weather-charts__control-title">Précipitations</span>
-        <span class="weather-charts__legend-item">
-          <span
-            class="weather-charts__swatch"
-            :style="{ backgroundColor: settings.precipitationColor }"
-          />
-          mm/h
         </span>
       </div>
     </div>
@@ -131,6 +80,50 @@
         >
           <div class="weather-chart-panel__head">
             <span class="weather-chart-panel__title">{{ graph.title }}</span>
+            <div
+              v-if="graph.key === 'temperature'"
+              class="weather-chart-panel__legend"
+            >
+              <span
+                v-for="(label, index) in TEMPERATURE_BAND_LABELS"
+                :key="label"
+                class="weather-charts__legend-item"
+              >
+                <span
+                  class="weather-charts__swatch"
+                  :style="{ backgroundColor: settings.temperatureColors[index] }"
+                />
+                {{ label }}
+              </span>
+            </div>
+            <div
+              v-else-if="graph.key === 'wind'"
+              class="weather-chart-panel__legend"
+            >
+              <span
+                v-for="(label, index) in WIND_BAND_LABELS"
+                :key="label"
+                class="weather-charts__legend-item"
+              >
+                <span
+                  class="weather-charts__swatch"
+                  :style="{ backgroundColor: settings.windColors[index] }"
+                />
+                {{ label }}
+              </span>
+            </div>
+            <div
+              v-else
+              class="weather-chart-panel__legend"
+            >
+              <span class="weather-charts__legend-item">
+                <span
+                  class="weather-charts__swatch"
+                  :style="{ backgroundColor: settings.precipitationColor }"
+                />
+                mm/h
+              </span>
+            </div>
           </div>
           <WeatherCombinedChart
             :profile="profile"
@@ -263,10 +256,6 @@ function onSelectDistance(distanceM: number | null): void {
   selectedDistanceM.value = distanceM
 }
 
-function toggleSettings(): void {
-  appStore.isSettingsDrawerOpen = !appStore.isSettingsDrawerOpen
-}
-
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && !appStore.isSettingsDrawerOpen) {
     emit('close')
@@ -354,13 +343,26 @@ onUnmounted(() => {
 
 .weather-charts__heading {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  flex: 1 1 auto;
+  gap: 10px;
   min-width: 0;
+}
+
+.weather-charts__heading > .text-subtitle-1 {
+  white-space: nowrap;
+}
+
+.weather-charts__context {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .weather-charts__controls {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px 22px;
   flex: 0 0 auto;
   padding: 10px 0 6px;
@@ -368,7 +370,7 @@ onUnmounted(() => {
 
 .weather-charts__control-group {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 2px 10px;
 }
@@ -378,14 +380,6 @@ onUnmounted(() => {
   min-width: 140px;
 }
 
-.weather-charts__active-group {
-  align-self: center;
-  margin-left: auto;
-  font-size: 0.72rem;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  white-space: nowrap;
-}
-
 .weather-charts__control-title {
   font-size: 0.72rem;
   font-weight: 700;
@@ -393,22 +387,6 @@ onUnmounted(() => {
   letter-spacing: 0.03em;
   color: rgba(var(--v-theme-on-surface), 0.55);
   white-space: nowrap;
-}
-
-.weather-charts__legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  flex: 0 0 auto;
-  padding: 4px 0 10px;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
-}
-
-.weather-charts__legend-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 8px;
 }
 
 .weather-charts__legend-item {
@@ -459,6 +437,7 @@ onUnmounted(() => {
 .weather-chart-panel__head {
   display: flex;
   align-items: center;
+  gap: 12px;
   min-height: 24px;
   margin-bottom: 4px;
 }
@@ -466,6 +445,14 @@ onUnmounted(() => {
 .weather-chart-panel__title {
   font-size: 0.82rem;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.weather-chart-panel__legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
 }
 
 .weather-chart-panel__state {
