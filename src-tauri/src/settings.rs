@@ -2018,7 +2018,7 @@ mod tests {
         let weather = meta.views.get("weather").expect("vue `weather` déclarée");
         assert_eq!(weather.label, "Météo");
         assert_eq!(weather.icon, "mdi-weather-partly-cloudy");
-        assert_eq!(weather.groups.len(), 11);
+        assert_eq!(weather.groups.len(), 12);
         for group_id in [
             "Weather.Visualisation.Axe",
             "Weather.Visualisation.Echelles.Temperature",
@@ -2026,6 +2026,7 @@ mod tests {
             "Weather.Visualisation.Echelles.Precipitations",
             "Weather.Visualisation.CouleursTemperature",
             "Weather.Visualisation.CouleursVent",
+            "Weather.Visualisation.Rafales",
             "Weather.Visualisation.CouleursPrecipitations",
             "Weather.Visualisation.CouleursProfil",
             "Weather.Visualisation.Marqueurs",
@@ -2050,8 +2051,8 @@ mod tests {
             .collect();
         assert_eq!(
             weather_defs.len(),
-            36,
-            "36 paramètres `Weather.*` attendus : {:?}",
+            38,
+            "38 paramètres `Weather.*` attendus : {:?}",
             weather_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &weather_defs {
@@ -2125,5 +2126,19 @@ mod tests {
         assert_eq!(precipitation_opacity.default.as_f64(), Some(0.35));
         assert_eq!(precipitation_opacity.min, Some(0.0));
         assert_eq!(precipitation_opacity.max, Some(1.0));
+
+        let gust_opacity = defs
+            .iter()
+            .find(|d| d.path == "Weather.Visualisation.Rafales.opacite")
+            .expect("opacité des rafales déclarée");
+        assert_eq!(gust_opacity.setting_type, "float");
+        assert_eq!(gust_opacity.default.as_f64(), Some(1.0));
+
+        let gust_line = defs
+            .iter()
+            .find(|d| d.path == "Weather.Visualisation.Rafales.typeTrait")
+            .expect("type de trait des rafales déclaré");
+        assert_eq!(gust_line.setting_type, "list");
+        assert_eq!(gust_line.default.as_str(), Some("tirets"));
     }
 }

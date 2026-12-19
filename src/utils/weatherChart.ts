@@ -15,6 +15,13 @@ export type WeatherSeriesKey =
 
 export type WeatherAxisScaleMode = 'auto' | 'manuel'
 export type WeatherXAxisMode = 'distance' | 'temps' | 'distanceTemps'
+export const GUST_LINE_STYLES = ['continue', 'tirets', 'pointilles'] as const
+export type GustLineStyle = (typeof GUST_LINE_STYLES)[number]
+export const GUST_LINE_DASH: Record<GustLineStyle, string | undefined> = {
+  continue: undefined,
+  tirets: '6 4',
+  pointilles: '2 4',
+}
 
 export interface WeatherSeriesAxis {
   scale: WeatherAxisScaleMode
@@ -28,6 +35,8 @@ export interface WeatherChartSettings {
   axes: Record<WeatherSeriesKey, WeatherSeriesAxis>
   precipitationColor: string
   precipitationOpacity: number
+  gustOpacity: number
+  gustLineStyle: GustLineStyle
   temperatureColors: string[]
   windColors: string[]
   elevationColor: string

@@ -53,7 +53,8 @@
       :d="path.d"
       fill="none"
       :stroke="path.stroke"
-      :stroke-dasharray="path.dashed ? '5 4' : undefined"
+      :stroke-dasharray="path.dash"
+      :stroke-opacity="path.opacity"
       stroke-linecap="round"
       stroke-linejoin="round"
       stroke-width="2.2"
@@ -73,7 +74,9 @@ import {
   buildTemperatureGradientStops,
   computeBounds,
   gradientStops,
+  GUST_LINE_DASH,
   type ColorRun,
+  type GustLineStyle,
   type ThresholdColorSet,
   type WeatherSeriesKey,
 } from '../../utils/weatherChart'
@@ -86,6 +89,8 @@ const props = defineProps<{
   elevationColor: string
   precipitationColor: string
   precipitationOpacity: number
+  gustOpacity: number
+  gustLineStyle: GustLineStyle
   elevationScale: 'auto' | 'manuel'
   elevationMin: number
   elevationMax: number
@@ -271,7 +276,6 @@ const paths = computed(() => {
             id: 'temperature',
             d: temperature.value.path,
             stroke: `url(#weather-chart-${uid}-temperature)`,
-            dashed: false,
           },
         ]
       : []
@@ -281,14 +285,14 @@ const paths = computed(() => {
       id: string
       d: string
       stroke: string
-      dashed: boolean
+      dash?: string
+      opacity?: number
     }[] = []
     if (wind.value.windPath) {
       result.push({
         id: 'wind',
         d: wind.value.windPath,
         stroke: `url(#weather-chart-${uid}-wind)`,
-        dashed: false,
       })
     }
     if (wind.value.gustPath) {
@@ -296,7 +300,8 @@ const paths = computed(() => {
         id: 'gust',
         d: wind.value.gustPath,
         stroke: `url(#weather-chart-${uid}-gust)`,
-        dashed: true,
+        dash: GUST_LINE_DASH[props.gustLineStyle],
+        opacity: props.gustOpacity,
       })
     }
     return result
@@ -307,7 +312,6 @@ const paths = computed(() => {
           id: 'precipitation',
           d: precipitation.value.path,
           stroke: props.precipitationColor,
-          dashed: false,
         },
       ]
     : []

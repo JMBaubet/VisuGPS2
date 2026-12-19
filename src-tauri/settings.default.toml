@@ -103,6 +103,7 @@ groups = [
   "Weather.Visualisation.Echelles.Precipitations",
   "Weather.Visualisation.CouleursTemperature",
   "Weather.Visualisation.CouleursVent",
+  "Weather.Visualisation.Rafales",
   "Weather.Visualisation.CouleursPrecipitations",
   "Weather.Visualisation.CouleursProfil",
   "Weather.Visualisation.Marqueurs",
@@ -175,6 +176,10 @@ icon = "mdi-thermometer"
 [_meta.groups."Weather.Visualisation.CouleursVent"]
 label = "Météo — Couleurs du vent"
 icon = "mdi-weather-windy"
+
+[_meta.groups."Weather.Visualisation.Rafales"]
+label = "Météo — Rafales"
+icon = "mdi-weather-windy-variant"
 
 [_meta.groups."Weather.Visualisation.CouleursPrecipitations"]
 label = "Météo — Couleurs des précipitations"
@@ -2642,6 +2647,32 @@ documentation = "Couleur des courbes pour une vitesse égale ou supérieure à 8
 type = "rgba"
 default = "#AB47BCFF"
 icon = "mdi-circle-outline"
+
+[Weather.Visualisation.Rafales.opacite]
+description = "Opacité des rafales"
+documentation = """
+Opacité du tracé des rafales, entre 0 (invisible) et 1 (opaque). Elle s'applique
+aux courbes de la colonne de gauche et de la popup.
+"""
+type = "float"
+default = 1.0
+min = 0.0
+max = 1.0
+step = 0.05
+icon = "mdi-opacity"
+
+[Weather.Visualisation.Rafales.typeTrait]
+description = "Type de trait des rafales"
+documentation = """
+Style du trait des rafales :
+- `continue` : trait plein ;
+- `tirets` : trait en tirets ;
+- `pointilles` : trait en pointillés.
+"""
+type = "list"
+default = "tirets"
+choices = ["continue", "tirets", "pointilles"]
+icon = "mdi-lines-horizontal"
 
 [Weather.Visualisation.CouleursPrecipitations.couleur]
 description = "Couleur des précipitations"

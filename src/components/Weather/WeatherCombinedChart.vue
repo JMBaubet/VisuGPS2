@@ -151,7 +151,14 @@
       :d="series.path"
       fill="none"
       :stroke="series.stroke"
-      :stroke-dasharray="series.key === 'gust' ? '6 4' : undefined"
+      :stroke-dasharray="
+        series.key === 'gust'
+          ? GUST_LINE_DASH[settings.gustLineStyle]
+          : undefined
+      "
+      :stroke-opacity="
+        series.key === 'gust' ? settings.gustOpacity : undefined
+      "
       stroke-linecap="round"
       stroke-linejoin="round"
       stroke-width="2.3"
@@ -193,6 +200,7 @@ import {
   buildTemperatureGradientStops,
   colorForValue,
   computeBounds,
+  GUST_LINE_DASH,
   gradientStops,
   passageClock,
   temperatureAxisColor,

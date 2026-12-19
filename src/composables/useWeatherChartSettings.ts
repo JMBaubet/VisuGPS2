@@ -8,11 +8,13 @@
 import { computed } from 'vue'
 import { useSettingsStore } from '../stores/settings'
 import type {
+  GustLineStyle,
   WeatherAxisScaleMode,
   WeatherChartSettings,
   WeatherSeriesAxis,
   WeatherXAxisMode,
 } from '../utils/weatherChart'
+import { GUST_LINE_STYLES } from '../utils/weatherChart'
 
 const DEFAULT_KM_PER_PIXEL = 0.0625
 const MIN_KM_PER_PIXEL = 0.025
@@ -89,6 +91,15 @@ export function useWeatherChartSettings() {
       rawMode === 'temps' || rawMode === 'distanceTemps'
         ? rawMode
         : 'distance'
+    const rawGustLineStyle = stringValue(
+      'Weather.Visualisation.Rafales.typeTrait',
+      'tirets',
+    )
+    const gustLineStyle: GustLineStyle = (
+      GUST_LINE_STYLES as readonly string[]
+    ).includes(rawGustLineStyle)
+      ? (rawGustLineStyle as GustLineStyle)
+      : 'tirets'
     const rawKmPerPixel = numberValue(
       'Weather.Visualisation.Axe.kmParPixel',
       DEFAULT_KM_PER_PIXEL,
@@ -140,6 +151,14 @@ export function useWeatherChartSettings() {
           ),
         ),
       ),
+      gustOpacity: Math.min(
+        1,
+        Math.max(
+          0,
+          numberValue('Weather.Visualisation.Rafales.opacite', 1),
+        ),
+      ),
+      gustLineStyle,
       temperatureColors: colorList(
         [
           'Weather.Visualisation.CouleursTemperature.jusqua5',
