@@ -4,7 +4,12 @@
       <div class="weather-groups__heading">
         <v-icon icon="mdi-account-group" size="18" class="mr-2" />
         <span class="text-subtitle-2">Groupes</span>
-        <v-chip size="x-small" variant="tonal" class="ml-2">
+        <v-chip
+          size="x-small"
+          variant="tonal"
+          class="ml-2"
+          :color="groups.length === 0 ? '#FB8C00' : undefined"
+        >
           {{ groups.length }}
         </v-chip>
         <v-spacer />
@@ -18,7 +23,8 @@
         />
       </div>
       <div class="text-caption text-medium-emphasis">
-        Météo du {{ dateLabel }} · {{ sourceLabel }}
+        <span :style="{ color: weatherColor }">Météo du {{ dateLabel }}</span>
+        · {{ sourceLabel }}
       </div>
     </div>
 
@@ -63,7 +69,7 @@
         <v-btn
           size="small"
           variant="tonal"
-          color="primary"
+          color="#FB8C00"
           prepend-icon="mdi-plus"
           @click="emit('open-groups')"
         >
@@ -85,6 +91,7 @@ const props = defineProps<{
   activeSource: TraceVariant
   alternativeAvailable: boolean
   dateLabel: string
+  weatherColor: string
 }>()
 
 const emit = defineEmits<{

@@ -2,24 +2,20 @@
   <v-card class="weather-charts" elevation="8" rounded="lg">
     <div class="weather-charts__header">
       <v-icon icon="mdi-chart-areaspline" size="20" class="mr-2" />
-      <div class="weather-charts__heading">
-        <span class="text-subtitle-1 font-weight-bold">Courbes détaillées</span>
-        <span class="weather-charts__context text-caption text-medium-emphasis">
-          Météo du {{ dateLabel }} · {{ activeGroupLabel }} · touches 1 à 0
-        </span>
-      </div>
+      <span
+        class="weather-charts__date text-subtitle-1 font-weight-bold"
+        :style="{ color: weatherColor }"
+      >
+        Météo du {{ dateLabel }}
+      </span>
+      <span
+        class="weather-charts__group text-subtitle-2 font-weight-bold"
+        :style="{ color: traceColor }"
+      >
+        {{ activeGroupLabel }}
+      </span>
       <v-spacer />
-      <v-btn
-        icon="mdi-close"
-        variant="text"
-        density="comfortable"
-        title="Fermer les courbes détaillées"
-        @click="emit('close')"
-      />
-    </div>
-
-    <div class="weather-charts__controls">
-      <div class="weather-charts__control-group">
+      <div class="weather-charts__x-control">
         <span class="weather-charts__control-title">Échelle X</span>
         <v-slider
           class="weather-charts__x-scale"
@@ -32,10 +28,14 @@
           @update:model-value="onKmPerPixelInput"
           @end="applyKmPerPixel"
         />
-        <span class="text-caption text-medium-emphasis">
-          {{ formatKmPerPixel }} km/px
-        </span>
       </div>
+      <v-btn
+        icon="mdi-close"
+        variant="text"
+        density="comfortable"
+        title="Fermer les courbes détaillées"
+        @click="emit('close')"
+      />
     </div>
 
     <div class="weather-charts__body">
@@ -43,7 +43,7 @@
         v-if="!activeGroup"
         class="weather-charts__empty text-medium-emphasis"
       >
-        Sélectionnez un groupe dans la colonne de gauche ou avec les touches 1 à 0.
+        Sélectionnez un groupe dans la colonne de gauche.
       </div>
       <div
         v-else-if="!hasData"
@@ -158,6 +158,10 @@ import {
 import { formatWeatherDateLong } from '../../utils/weatherDates'
 import WeatherCombinedChart from './WeatherCombinedChart.vue'
 
+defineProps<{
+  weatherColor: string
+}>()
+
 const emit = defineEmits<{
   close: []
 }>()
@@ -180,6 +184,13 @@ const activeGroupLabel = computed(() =>
   activeGroup.value
     ? `G${activeGroup.value.id} · ${activeGroup.value.captain}`
     : 'aucun groupe',
+)
+const traceColor = computed(() =>
+  activeGroup.value?.variant === 'alternative'
+    ? '#BA68C8'
+    : activeGroup.value
+      ? '#4CAF50'
+      : 'rgba(var(--v-theme-on-surface), 0.6)',
 )
 const dateLabel = computed(() => formatWeatherDateLong(weatherStore.selectedDay))
 const profile = computed(() => weatherStore.selectedProfile)
@@ -246,10 +257,6 @@ const graphs = computed<
   }
   return result
 })
-
-const formatKmPerPixel = computed(() =>
-  String(Number(kmPerPixelDraft.value.toFixed(5))).replace('.', ','),
-)
 
 function ensureProfiles(): void {
   weatherStore.ensureAllProfiles()
@@ -343,43 +350,29 @@ onUnmounted(() => {
 .weather-charts__header {
   display: flex;
   align-items: center;
+  gap: 10px;
   flex: 0 0 auto;
   padding-bottom: 10px;
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
 }
 
-.weather-charts__heading {
-  display: flex;
-  align-items: baseline;
-  flex: 1 1 auto;
-  gap: 10px;
-  min-width: 0;
-}
-
-.weather-charts__heading > .text-subtitle-1 {
+.weather-charts__date {
   white-space: nowrap;
 }
 
-.weather-charts__context {
+.weather-charts__group {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.weather-charts__controls {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 8px 22px;
-  flex: 0 0 auto;
-  padding: 10px 0 6px;
-}
-
-.weather-charts__control-group {
+.weather-charts__x-control {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 2px 10px;
+  gap: 7px;
+  flex: 0 0 auto;
 }
 
 .weather-charts__x-scale {

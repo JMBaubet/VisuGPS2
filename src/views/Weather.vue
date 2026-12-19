@@ -7,7 +7,7 @@
         :alternative-available="alternativeAvailable"
         :ready="ready"
         :group-count="weatherStore.groupCount"
-        :selected-group-label="weatherStore.selectedGroupLabel"
+        :weather-date="selectedDateShort"
         :weather-color="weatherColor"
         :weather-title="weatherTitle"
         :fetching="weatherStore.fetching"
@@ -26,6 +26,7 @@
             :active-source="weatherStore.activeSource"
             :alternative-available="alternativeAvailable"
             :date-label="selectedDateLong"
+            :weather-color="weatherColor"
             @select="onSelectGroup"
             @open-groups="openGroupsDialog"
           />
@@ -43,6 +44,7 @@
       <v-main>
         <WeatherChartsDialog
           v-if="chartsOpen"
+          :weather-color="weatherColor"
           @close="chartsOpen = false"
         />
 

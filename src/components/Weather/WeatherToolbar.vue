@@ -33,20 +33,24 @@
       </v-btn-toggle>
 
       <v-btn
-        :icon="'mdi-sun-thermometer-outline'"
+        class="weather-toolbar__weather mr-2"
         :color="weatherColor"
         :title="weatherTitle"
         :disabled="!ready"
         :loading="fetching"
         variant="text"
         @click="emit('open-day')"
-      />
+      >
+        <v-icon icon="mdi-sun-thermometer-outline" size="20" class="mr-1" />
+        <span class="text-none">{{ weatherDate }}</span>
+      </v-btn>
 
       <v-btn
         variant="tonal"
         prepend-icon="mdi-account-group"
         :disabled="!ready"
         :title="groupWidgetTitle"
+        :color="groupCount === 0 ? '#FB8C00' : undefined"
         class="weather-toolbar__groups mr-2"
         @click="emit('open-groups')"
       >
@@ -81,7 +85,7 @@ const props = defineProps<{
   alternativeAvailable: boolean
   ready: boolean
   groupCount: number
-  selectedGroupLabel: string
+  weatherDate: string
   weatherColor: string
   weatherTitle: string
   fetching: boolean
@@ -98,11 +102,7 @@ const emit = defineEmits<{
 const appStore = useAppStore()
 
 const groupWidgetLabel = computed(() => {
-  if (props.groupCount === 0) return 'Aucun groupe'
-  const count = `${props.groupCount} groupe${props.groupCount > 1 ? 's' : ''}`
-  return props.selectedGroupLabel
-    ? `${count} · ${props.selectedGroupLabel}`
-    : count
+  return `${props.groupCount} groupe${props.groupCount > 1 ? 's' : ''}`
 })
 
 const groupWidgetTitle = computed(() =>
@@ -127,5 +127,9 @@ function onSourceChange(value: unknown): void {
 
 .weather-toolbar__groups {
   max-width: 280px;
+}
+
+.weather-toolbar__weather {
+  min-width: 0;
 }
 </style>
