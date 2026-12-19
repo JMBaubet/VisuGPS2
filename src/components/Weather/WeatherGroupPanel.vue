@@ -32,35 +32,20 @@
           class="weather-group"
           :class="{
             'weather-group--selected': group.id === selectedGroupId,
+            'weather-group--alternative': group.variant === 'alternative',
             'weather-group--disabled': isDisabled(group),
           }"
           :title="isDisabled(group) ? 'Trace alternative indisponible' : undefined"
           @click="onSelect(group)"
         >
-          <div class="weather-group__top">
+          <div class="weather-group__line">
             <span class="weather-group__number">G{{ group.id }}</span>
             <span class="weather-group__captain text-truncate">
               {{ group.captain || 'Sans prénom' }}
             </span>
-            <v-chip
-              size="x-small"
-              variant="tonal"
-              :color="group.variant === 'alternative' ? 'info' : undefined"
-            >
-              {{ group.variant === 'alternative' ? 'Alt.' : 'Princ.' }}
-            </v-chip>
-          </div>
-          <div class="weather-group__meta text-caption">
-            <span>{{ group.departure }}</span>
-            <span class="weather-group__dot">·</span>
-            <span>{{ formattedSpeed(group.speedKmh) }} km/h</span>
-            <v-spacer />
-            <v-icon
-              v-if="group.id === selectedGroupId"
-              icon="mdi-check-circle"
-              size="15"
-              color="primary"
-            />
+            <span class="weather-group__meta">
+              {{ group.departure }} · {{ formattedSpeed(group.speedKmh) }} km/h
+            </span>
           </div>
         </v-card>
       </template>
@@ -159,7 +144,7 @@ function onSelect(group: WeatherGroup): void {
 
 .weather-group {
   flex: 0 0 auto;
-  padding: 9px 10px;
+  padding: 7px 10px;
   cursor: pointer;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   transition: border-color 0.15s ease, background-color 0.15s ease;
@@ -170,8 +155,16 @@ function onSelect(group: WeatherGroup): void {
 }
 
 .weather-group--selected {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.08);
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.weather-group--selected:not(.weather-group--alternative) {
+  border-color: rgba(56, 189, 248, 0.6);
+}
+
+.weather-group--alternative {
+  border-color: #FBC02D;
+  border-width: 2px;
 }
 
 .weather-group--disabled {
@@ -179,11 +172,12 @@ function onSelect(group: WeatherGroup): void {
   opacity: 0.55;
 }
 
-.weather-group__top {
+.weather-group__line {
   display: flex;
-  align-items: center;
-  gap: 7px;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .weather-group__number {
@@ -195,20 +189,15 @@ function onSelect(group: WeatherGroup): void {
 
 .weather-group__captain {
   flex: 1 1 auto;
-  font-size: 0.86rem;
+  min-width: 0;
+  font-size: 0.84rem;
   font-weight: 600;
 }
 
 .weather-group__meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 4px;
+  flex: 0 0 auto;
+  font-size: 0.68rem;
   color: rgba(var(--v-theme-on-surface), 0.62);
-}
-
-.weather-group__dot {
-  opacity: 0.5;
 }
 
 .weather-groups__empty {

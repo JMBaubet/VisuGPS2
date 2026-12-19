@@ -1292,11 +1292,11 @@ watch(mapMarkerMode, () => {
   z-index: 5;
   width: 228px;
   padding: 9px 11px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.18);
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.9);
-  color: #FFFFFF;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
 }
 
 .weather-map__legend-title {
@@ -1356,7 +1356,7 @@ watch(mapMarkerMode, () => {
 .weather-map__marker-mode {
   margin-top: 8px;
   padding-top: 7px;
-  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.16);
 }
 
 .weather-map__marker-slider {

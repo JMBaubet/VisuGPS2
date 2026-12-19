@@ -3,18 +3,6 @@
     <div class="weather-curves__head">
       <v-icon icon="mdi-chart-line" size="18" class="mr-2" />
       <span class="text-subtitle-2">Courbes</span>
-      <v-spacer />
-      <v-btn
-        variant="text"
-        size="small"
-        density="comfortable"
-        prepend-icon="mdi-chart-areaspline"
-        :disabled="!profile"
-        title="Ouvrir les courbes détaillées"
-        @click="emit('open-charts')"
-      >
-        Détail
-      </v-btn>
     </div>
 
     <div class="weather-curves__body">
@@ -38,19 +26,21 @@
       </v-alert>
 
       <template v-else-if="profile">
-        <v-card class="weather-curve-card">
+        <v-card
+          class="weather-curve-card"
+          role="button"
+          tabindex="0"
+          @click="emit('open-charts')"
+          @keydown.enter="emit('open-charts')"
+          @keydown.space.prevent="emit('open-charts')"
+        >
           <div class="weather-curve-card__head">
             <v-icon icon="mdi-thermometer" size="16" class="mr-2" />
             <span class="weather-curve-card__title">Température</span>
-            <v-spacer />
-            <v-btn
-              icon="mdi-arrow-expand"
-              size="x-small"
-              variant="text"
-              density="comfortable"
-              title="Agrandir les courbes"
-              @click="emit('open-charts')"
-            />
+            <span class="weather-curve-card__metric">
+              min {{ formatMetric(temperatureRange?.min ?? null) }} ·
+              max {{ formatMetric(temperatureRange?.max ?? null) }} °C
+            </span>
           </div>
           <WeatherCurveChart
             :profile="profile"
@@ -67,34 +57,36 @@
             :elevation-max="settings.elevationMax"
           />
           <div class="weather-curve-card__foot">
-            <div class="weather-curve-card__swatches">
-              <span
-                v-for="(color, index) in settings.temperatureColors"
-                :key="`temperature-${index}`"
-                class="weather-curve-card__swatch"
-                :style="{ backgroundColor: color }"
-                :title="TEMPERATURE_BAND_LABELS[index]"
-              />
+            <div class="weather-curve-card__scale">
+              <span class="weather-curve-card__scale-label">&lt;5 °C</span>
+              <div class="weather-curve-card__swatches">
+                <span
+                  v-for="(color, index) in settings.temperatureColors"
+                  :key="`temperature-${index}`"
+                  class="weather-curve-card__swatch"
+                  :style="{ backgroundColor: color }"
+                  :title="TEMPERATURE_BAND_LABELS[index]"
+                />
+              </div>
+              <span class="weather-curve-card__scale-label">&gt;35 °C</span>
             </div>
-            <span class="text-caption text-medium-emphasis">
-              0 → {{ distanceKm }} km
-            </span>
           </div>
         </v-card>
 
-        <v-card class="weather-curve-card">
+        <v-card
+          class="weather-curve-card"
+          role="button"
+          tabindex="0"
+          @click="emit('open-charts')"
+          @keydown.enter="emit('open-charts')"
+          @keydown.space.prevent="emit('open-charts')"
+        >
           <div class="weather-curve-card__head">
             <v-icon icon="mdi-weather-windy" size="16" class="mr-2" />
             <span class="weather-curve-card__title">Vent et rafales</span>
-            <v-spacer />
-            <v-btn
-              icon="mdi-arrow-expand"
-              size="x-small"
-              variant="text"
-              density="comfortable"
-              title="Agrandir les courbes"
-              @click="emit('open-charts')"
-            />
+            <span class="weather-curve-card__metric">
+              vent max {{ formatMetric(windMax) }} km/h
+            </span>
           </div>
           <WeatherCurveChart
             :profile="profile"
@@ -111,34 +103,37 @@
             :elevation-max="settings.elevationMax"
           />
           <div class="weather-curve-card__foot">
-            <div class="weather-curve-card__swatches">
-              <span
-                v-for="(color, index) in settings.windColors"
-                :key="`wind-${index}`"
-                class="weather-curve-card__swatch"
-                :style="{ backgroundColor: color }"
-                :title="WIND_BAND_LABELS[index]"
-              />
+            <div class="weather-curve-card__scale">
+              <span class="weather-curve-card__scale-label">&lt;10 km/h</span>
+              <div class="weather-curve-card__swatches">
+                <span
+                  v-for="(color, index) in settings.windColors"
+                  :key="`wind-${index}`"
+                  class="weather-curve-card__swatch"
+                  :style="{ backgroundColor: color }"
+                  :title="WIND_BAND_LABELS[index]"
+                />
+              </div>
+              <span class="weather-curve-card__scale-label">&gt;80 km/h</span>
             </div>
-            <span class="text-caption text-medium-emphasis">
-              trait plein = vent · pointillé = rafales
-            </span>
           </div>
         </v-card>
 
-        <v-card v-if="hasPrecipitation" class="weather-curve-card">
+        <v-card
+          v-if="hasPrecipitation"
+          class="weather-curve-card"
+          role="button"
+          tabindex="0"
+          @click="emit('open-charts')"
+          @keydown.enter="emit('open-charts')"
+          @keydown.space.prevent="emit('open-charts')"
+        >
           <div class="weather-curve-card__head">
             <v-icon icon="mdi-weather-pouring" size="16" class="mr-2" />
             <span class="weather-curve-card__title">Précipitations</span>
-            <v-spacer />
-            <v-btn
-              icon="mdi-arrow-expand"
-              size="x-small"
-              variant="text"
-              density="comfortable"
-              title="Agrandir les courbes"
-              @click="emit('open-charts')"
-            />
+            <span class="weather-curve-card__metric">
+              pluie max {{ formatMetric(precipitationMax) }} mm/h
+            </span>
           </div>
           <WeatherCurveChart
             :profile="profile"
@@ -156,9 +151,6 @@
           />
           <div class="weather-curve-card__foot">
             <span class="weather-curve-card__precip-key">mm/h</span>
-            <span class="text-caption text-medium-emphasis">
-              0 → {{ distanceKm }} km
-            </span>
           </div>
         </v-card>
       </template>
@@ -207,11 +199,32 @@ const hasPrecipitation = computed(
     ) ?? false,
 )
 
-const distanceKm = computed(() =>
-  ((props.profile?.totalDistanceM ?? 0) / 1000).toLocaleString('fr-FR', {
-    maximumFractionDigits: 1,
-  }),
-)
+const temperatureRange = computed(() => {
+  const values = (props.profile?.points ?? [])
+    .map(point => point.temperatureC)
+    .filter((value): value is number => value !== null)
+  if (values.length === 0) return null
+  return { min: Math.min(...values), max: Math.max(...values) }
+})
+
+const windMax = computed(() => {
+  const values = (props.profile?.points ?? [])
+    .map(point => point.windKmh)
+    .filter((value): value is number => value !== null)
+  return values.length === 0 ? null : Math.max(...values)
+})
+
+const precipitationMax = computed(() => {
+  const values = (props.profile?.points ?? [])
+    .map(point => point.precipitationMm)
+    .filter((value): value is number => value !== null)
+  return values.length === 0 ? null : Math.max(...values)
+})
+
+function formatMetric(value: number | null): string {
+  if (value === null) return '—'
+  return value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
+}
 </script>
 
 <style scoped>
@@ -241,6 +254,12 @@ const distanceKm = computed(() =>
 .weather-curve-card {
   flex: 0 0 auto;
   padding: 7px 10px 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.weather-curve-card:hover {
+  background: rgba(var(--v-theme-primary), 0.04);
 }
 
 .weather-curve-card__head {
@@ -252,20 +271,43 @@ const distanceKm = computed(() =>
 .weather-curve-card__title {
   font-size: 0.8rem;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.weather-curve-card__metric {
+  margin-left: auto;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  white-space: nowrap;
 }
 
 .weather-curve-card__foot {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
+  gap: 6px;
   min-height: 18px;
+}
+
+.weather-curve-card__scale {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+
+.weather-curve-card__scale-label {
+  flex: 0 0 auto;
+  font-size: 0.6rem;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  white-space: nowrap;
 }
 
 .weather-curve-card__swatches {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
+  justify-content: center;
   gap: 2px;
 }
 
