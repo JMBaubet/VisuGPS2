@@ -285,6 +285,13 @@ watch(
 )
 
 watch(
+  () => weatherStore.fetching || weatherStore.saving,
+  busy => {
+    if (!busy) ensureProfiles()
+  },
+)
+
+watch(
   () => settings.value.kmPerPixel,
   value => {
     kmPerPixelDraft.value = value
