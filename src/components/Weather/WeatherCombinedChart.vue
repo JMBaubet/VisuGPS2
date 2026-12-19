@@ -199,6 +199,7 @@
       <path
         :d="tooltip.arrow"
         class="weather-combined__tooltip-box"
+        :class="`weather-combined__tooltip-box--${tooltip.kind}`"
       />
       <rect
         :x="tooltip.left"
@@ -207,6 +208,7 @@
         :height="tooltip.height"
         rx="4"
         class="weather-combined__tooltip-box"
+        :class="`weather-combined__tooltip-box--${tooltip.kind}`"
       />
       <text
         :x="tooltip.centerX"
@@ -728,6 +730,16 @@ const selectedPoint = computed<WeatherProfilePoint | null>(() => {
   return nearestProfilePoint(props.selectedDistanceM)
 })
 
+const selectedPointKind = computed<
+  'regular' | 'summit' | 'extrapolated'
+>(() => {
+  const point = selectedPoint.value
+  if (!point) return 'extrapolated'
+  if (point.summit) return 'summit'
+  if (point.marker) return 'regular'
+  return 'extrapolated'
+})
+
 function formatTooltipValue(value: number | null): string {
   if (value === null) return '—'
   return value.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
@@ -805,6 +817,7 @@ const tooltip = computed(() => {
     centerX: left + width / 2,
     header,
     rows: tooltipRows.value,
+    kind: selectedPointKind.value,
     arrow: `M${x.toFixed(2)} ${PLOT_BOTTOM} L${(x - 5).toFixed(
       2,
     )} ${top} L${(x + 5).toFixed(2)} ${top} Z`,
@@ -940,7 +953,19 @@ function tickAnchor(
 .weather-combined__tooltip-box {
   fill: rgb(var(--v-theme-surface));
   stroke: rgba(var(--v-theme-on-surface), 0.22);
-  stroke-width: 1;
+  stroke-width: 1.5;
+}
+
+.weather-combined__tooltip-box--regular {
+  stroke: rgb(var(--v-theme-on-surface));
+}
+
+.weather-combined__tooltip-box--summit {
+  stroke: #2196F3;
+}
+
+.weather-combined__tooltip-box--extrapolated {
+  stroke: rgba(var(--v-theme-on-surface), 0.55);
 }
 
 .weather-combined__tooltip-head {
