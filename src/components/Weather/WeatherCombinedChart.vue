@@ -190,6 +190,7 @@
       :width="RIGHT_AXIS_WIDTH"
       :height="CHART_HEIGHT"
       :viewBox="`0 0 ${RIGHT_AXIS_WIDTH} ${CHART_HEIGHT}`"
+      :style="{ left: `${rightAxisLeft}px` }"
       aria-hidden="true"
     >
       <g v-if="altitudeTicks.length">
@@ -537,6 +538,16 @@ const totalWidth = computed(
     ALTITUDE_AXIS_WIDTH,
 )
 
+const rightAxisLeft = computed(() => {
+  const plotRightInViewport =
+    plotLeft.value + plotWidth.value - scrollLeftValue.value
+  const pinned = scrollerWidth.value - RIGHT_AXIS_WIDTH
+  return Math.max(
+    plotLeft.value,
+    Math.min(pinned, plotRightInViewport),
+  )
+})
+
 const seriesData = computed<RenderedSeries[]>(() => {
   const result: RenderedSeries[] = []
   for (const series of preparedSeries.value) {
@@ -849,7 +860,7 @@ const tooltip = computed(() => {
     (Math.min(maxDistance, Math.max(0, selectedDistance)) / maxDistance) *
       plotWidth.value
   const viewportX = contentX - scrollLeftValue.value
-  const visibleWidth = scrollerWidth.value - RIGHT_AXIS_WIDTH
+  const visibleWidth = rightAxisLeft.value
   const available = Math.max(80, visibleWidth - plotLeft.value - 8)
   const width = Math.min(TOOLTIP_WIDTH, available)
   const left = Math.min(
@@ -894,14 +905,13 @@ function ensureDistanceVisible(distanceM: number): void {
       plotWidth.value
   const viewportX = contentX - element.scrollLeft
   const visibleWidth =
-    element.clientWidth - plotLeft.value - RIGHT_AXIS_WIDTH
+    rightAxisLeft.value - plotLeft.value
   const margin = Math.min(
     TOOLTIP_WIDTH / 2 + 12,
     Math.max(20, visibleWidth / 3),
   )
   const leftBound = plotLeft.value + margin
-  const rightBound =
-    element.clientWidth - RIGHT_AXIS_WIDTH - margin
+  const rightBound = rightAxisLeft.value - margin
   let delta = 0
   if (viewportX < leftBound) delta = viewportX - leftBound
   else if (viewportX > rightBound) delta = viewportX - rightBound
@@ -1054,6 +1064,12 @@ function tickAnchor(
   cursor: crosshair;
   touch-action: none;
   user-select: none;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.weather-combined__scroller::-webkit-scrollbar {
+  display: none;
 }
 
 .weather-combined__content {
@@ -1070,10 +1086,6 @@ function tickAnchor(
 
 .weather-combined__fixed-axis--left {
   left: 0;
-}
-
-.weather-combined__fixed-axis--right {
-  right: 0;
 }
 
 .weather-combined__plot {
