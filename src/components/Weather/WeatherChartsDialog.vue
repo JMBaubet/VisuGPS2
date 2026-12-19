@@ -1,20 +1,21 @@
 <template>
   <v-card class="weather-charts" elevation="8" rounded="lg">
     <div class="weather-charts__header">
-      <v-icon icon="mdi-chart-areaspline" size="20" class="mr-2" />
-      <span
-        class="weather-charts__date text-subtitle-1 font-weight-bold"
-        :style="{ color: weatherColor }"
-      >
-        Météo du {{ dateLabel }}
-      </span>
-      <span
-        class="weather-charts__group text-subtitle-2 font-weight-bold"
-        :style="{ color: traceColor }"
-      >
-        {{ activeGroupLabel }}
-      </span>
-      <v-spacer />
+      <div class="weather-charts__heading">
+        <v-icon icon="mdi-chart-areaspline" size="20" class="mr-2" />
+        <span
+          class="weather-charts__date text-subtitle-1 font-weight-bold"
+          :style="{ color: weatherColor }"
+        >
+          Météo du {{ dateLabel }}
+        </span>
+        <span
+          class="weather-charts__group text-subtitle-2 font-weight-bold"
+          :style="{ color: traceColor }"
+        >
+          {{ activeGroupLabel }}
+        </span>
+      </div>
       <div class="weather-charts__x-control">
         <span class="weather-charts__control-title">Échelle X</span>
         <v-slider
@@ -30,6 +31,7 @@
         />
       </div>
       <v-btn
+        class="weather-charts__close"
         icon="mdi-close"
         variant="text"
         density="comfortable"
@@ -345,12 +347,24 @@ onUnmounted(() => {
 }
 
 .weather-charts__header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 10px;
   flex: 0 0 auto;
   padding-bottom: 10px;
   border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+}
+
+.weather-charts__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.weather-charts__close {
+  justify-self: end;
 }
 
 .weather-charts__date {
@@ -370,6 +384,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 7px;
   flex: 0 0 auto;
+  justify-self: center;
 }
 
 .weather-charts__x-scale {
