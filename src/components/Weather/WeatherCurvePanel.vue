@@ -130,11 +130,11 @@
           <div class="weather-curve-card__head">
             <v-icon icon="mdi-weather-pouring" size="16" class="mr-2" />
             <span class="weather-curve-card__title">Précipitations</span>
-            <span
-              v-if="hasPrecipitation"
-              class="weather-curve-card__metric"
-            >
-              pluie max {{ formatMetric(precipitationMax) }} mm/h
+            <span class="weather-curve-card__metric">
+              <template v-if="hasPrecipitation">
+                pluie max {{ formatMetric(precipitationMax) }} mm/h
+              </template>
+              <template v-else>Aucune</template>
             </span>
           </div>
           <WeatherCurveChart
@@ -152,12 +152,6 @@
             :elevation-min="settings.elevationMin"
             :elevation-max="settings.elevationMax"
           />
-          <div
-            v-else
-            class="weather-curve-card__empty text-medium-emphasis"
-          >
-            Aucune
-          </div>
           <div
             v-if="hasPrecipitation"
             class="weather-curve-card__foot"
@@ -335,9 +329,4 @@ function formatMetric(value: number | null): string {
   color: #1e88e5;
 }
 
-.weather-curve-card__empty {
-  padding: 14px 0 10px;
-  font-size: 0.75rem;
-  text-align: center;
-}
 </style>
