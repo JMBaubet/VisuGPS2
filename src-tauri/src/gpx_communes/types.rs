@@ -71,26 +71,13 @@ pub fn coverage_is_partial(trace_length_km: f64, passages: &[CommunePassage]) ->
     (trace_length_km - covered_km) > trace_length_km * COVERAGE_TOLERANCE
 }
 
-/// Réglages de la détection (`Communes.Detection.*` de `settings.default.toml`).
-///
-/// Les valeurs reprennent celles du prototype validé (`features/communes/`) :
-/// chaque seuil y est justifié, et la `documentation` du paramètre correspondant
-/// décrit son effet ainsi que les faux positifs qu'il expose.
+/// Réglages du moteur hermes (`Communes.Detection.*` de
+/// `settings.default.toml`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommuneParams {
     /// Niveau administratif OSM visé (`"8"` = communes en France, Espagne,
     /// Italie, Suisse).
     pub admin_level: String,
-    /// Élargissement de la bbox de recherche Overpass (°, 0.01 ≈ 1 km).
-    pub bbox_buffer_deg: f64,
-    /// Tolérance de simplification de la trace (°, 0.00005 ≈ 5 m).
-    pub simplify_tolerance: f64,
-    /// Nombre cible d'échantillons le long de la trace.
-    pub target_samples: usize,
-    /// Pas minimal entre deux échantillons (km, 0.1 = 100 m).
-    pub min_sample_step_km: f64,
-    /// Facteur d'exclusion des polygones aberrants : surface > ratio × médiane.
-    pub max_area_ratio: f64,
     /// Longueur minimale d'un passage retenu (km, 0.015 = 15 m).
     pub min_segment_km: f64,
     /// Longueur en deçà de laquelle un passage est absorbé dans son voisin le
@@ -103,20 +90,8 @@ impl Default for CommuneParams {
     fn default() -> Self {
         Self {
             admin_level: "8".to_string(),
-            bbox_buffer_deg: 0.01,
-            simplify_tolerance: 0.00005,
-            target_samples: 2000,
-            min_sample_step_km: 0.1,
-            max_area_ratio: 10.0,
             min_segment_km: 0.015,
             min_keep_km: 0.5,
         }
     }
 }
-
-/// Nombre maximal d'échantillons consécutifs sans commune pouvant être comblés.
-///
-/// Constante interne (non exposée en paramètre) : le comblement ne s'applique
-/// qu'à un trou d'**un** échantillon flanqué de la même commune des deux côtés —
-/// un artefact de précision de frontière, jamais une vraie transition.
-pub const MAX_GAP_FILL_SAMPLES: usize = 1;

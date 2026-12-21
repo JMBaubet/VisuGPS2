@@ -245,8 +245,8 @@ pub struct TraceMetadata {
     pub altimetrie_dplus_m: Option<f64>,
     /// Statut de la détection des tunnels (module Tunnels) : `waiting_validate`
     /// (fichier présent, pas encore validé par l'opérateur), `success`
-    /// (validation opérateur, ou détection sans tunnel), `error`,
-    /// `not_configured` ou `missing_pbf`.
+    /// (validation opérateur, ou détection sans tunnel), `outside_coverage` ou
+    /// `error`.
     ///
     /// Absent des registres antérieurs → `None` : aucun état de tunnel n'est
     /// affiché, la trace conserve son icône altimétrique. `get_traces` fait un
@@ -1671,19 +1671,6 @@ fn coordinates_of(geometry: &serde_json::Value) -> Result<Vec<[f64; 2]>, String>
             Ok([lon, lat])
         })
         .collect()
-}
-
-/// Empreinte du GPX d'une trace telle que le registre la connaît (`None` si la
-/// trace n'y figure pas).
-///
-/// Sert de témoin aux détections hermes : une empreinte différente en fin
-/// d'analyse signifie qu'un audit a réécrit la trace et que le résultat décrit
-/// l'ancienne géométrie.
-pub(crate) fn trace_hash(mode_dir: &Path, trace_id: &str) -> Option<String> {
-    load_registry(&get_traces_path(mode_dir))
-        .into_iter()
-        .find(|t| t.id == trace_id)
-        .map(|t| t.hash)
 }
 
 /// Retourne la Feature LineString GeoJSON d'une trace par son identifiant.

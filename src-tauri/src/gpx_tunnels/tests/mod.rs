@@ -1,15 +1,11 @@
 //! Tests du module Tunnels.
 
 mod commands_test;
-mod download_test;
 mod elevation_test;
 mod file_test;
 mod geometry_test;
 mod hermes_test;
 mod params_test;
-mod pbf_test;
-mod pipeline_test;
-mod regions_test;
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +13,7 @@ use uuid::Uuid;
 
 use crate::import_gpx::{Point3D, TraceMetadata, TraceStats};
 
-use super::types::{PbfFileRef, Tunnel, TunnelFile, TunnelParams, FILE_VERSION};
+use super::types::{Tunnel, TunnelFile, TunnelParams, FILE_VERSION};
 
 /// Dossier de mode temporaire, propre à un test. Il est créé : le registre et
 /// les dossiers de trace sont écrits par les tests eux-mêmes.
@@ -94,24 +90,16 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
         trace_id: trace_id.to_string(),
         detected_at: Some("2026-10-22T10:00:00Z".to_string()),
         updated_at: "2026-10-22T10:05:00Z".to_string(),
-        pbf_files: vec![PbfFileRef {
-            name: "provence-alpes-cote-d-azur-latest.osm.pbf".to_string(),
-            modified_at: Some("2026-10-20T08:00:00Z".to_string()),
-        }],
         params: TunnelParams::default(),
         tunnels: vec![            Tunnel {
                 id: "t-001".to_string(),
                 way_id: Some("w123456".to_string()),
                 way_ids: vec!["w123456".to_string()],
                 name: Some("Tunnel de la Giraude".to_string()),
-                highway: Some("motorway".to_string()),
-                tunnel_type: Some("yes".to_string()),
                 start_km: 12.34,
                 end_km: 13.01,
                 length_m: 670.0,
                 detection_method: "osm".to_string(),
-                max_distance_m: Some(8.4),
-                max_angle_diff_deg: Some(6.0),
                 group_id: None,
                 valide: false,
                 origin_key: None,
@@ -121,14 +109,10 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
                 way_id: Some("w234567".to_string()),
                 way_ids: vec!["w234567".to_string()],
                 name: Some("Tunnel du Peyronnet".to_string()),
-                highway: Some("motorway".to_string()),
-                tunnel_type: Some("yes".to_string()),
                 start_km: 20.0,
                 end_km: 20.12,
                 length_m: 120.0,
                 detection_method: "osm".to_string(),
-                max_distance_m: Some(5.1),
-                max_angle_diff_deg: Some(4.0),
                 group_id: Some("g-1".to_string()),
                 valide: false,
                 origin_key: None,
@@ -138,14 +122,10 @@ pub fn sample_file(trace_id: &str) -> TunnelFile {
                 way_id: None,
                 way_ids: Vec::new(),
                 name: None,
-                highway: None,
-                tunnel_type: None,
                 start_km: 20.2,
                 end_km: 20.25,
                 length_m: 50.0,
                 detection_method: "manual".to_string(),
-                max_distance_m: None,
-                max_angle_diff_deg: None,
                 group_id: Some("g-1".to_string()),
                 valide: false,
                 origin_key: None,

@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::gpx_communes::commands::{
-    build_detection_request, commit_detection, commit_hermes_detection,
-    commit_hermes_detection_variant, default_communes_params, detect_impl, reset_impl,
-    reset_impl_variant,
+    build_detection_request, commit_detection_variant, commit_hermes_detection,
+    commit_hermes_detection_variant, default_communes_params, reset_impl, reset_impl_variant,
 };
 use crate::gpx_communes::file::{file_path, file_path_variant, load_file};
 use crate::hermes::types::HermesCommunesDetectResponse;
@@ -93,24 +92,6 @@ fn write_trace_geojson(mode: &Path, trace_id: &str) {
     .expect("écriture de la géométrie");
 }
 
-/// Réponse Overpass (tableau `elements`) : une commune couvrant toute la trace.
-fn commune_payload(name: &str) -> String {
-    let ring = json!([
-        { "lat": 44.98, "lon": 1.99 },
-        { "lat": 45.02, "lon": 1.99 },
-        { "lat": 45.02, "lon": 2.03 },
-        { "lat": 44.98, "lon": 2.03 },
-        { "lat": 44.98, "lon": 1.99 },
-    ]);
-    serde_json::to_string(&json!([{
-        "type": "relation",
-        "id": 1,
-        "tags": { "boundary": "administrative", "admin_level": "8", "name": name },
-        "members": [{ "type": "way", "ref": 1, "role": "outer", "geometry": ring }],
-    }]))
-    .expect("sérialisation du payload")
-}
-
 /// Mode temporaire avec une trace : géométrie persistée + entrée de registre.
 fn setup(name: &str, trace_id: &str) -> PathBuf {
     let mode = test_mode_dir(name);
@@ -118,35 +99,6 @@ fn setup(name: &str, trace_id: &str) -> PathBuf {
     write_trace_geojson(&mode, trace_id);
     save_registry(&get_traces_path(&mode), &[make_trace(trace_id)]).expect("écriture du registre");
     mode
-}
-
-// ─── Détection ────────────────────────────────────────────────────────
-
-/// La détection écrit la description **puis** pose le drapeau du registre.
-#[test]
-fn detect_writes_the_description_and_raises_the_flag() {
-    let trace_id = "t-detect";
-    let mode = setup("detect", trace_id);
-
-    let passages = detect_impl(
-        &mode,
-        trace_id,
-        &commune_payload("Test"),
-        &default_communes_params(),
-    )
-    .expect("la détection doit aboutir");
-
-    assert_eq!(passages.len(), 1);
-    assert_eq!(passages[0].commune, "Test");
-    assert_eq!(passages[0].km_entree, 0.0, "la trace démarre dans la commune");
-    assert!(file_path(&mode, trace_id).exists(), "la description doit être écrite");
-    assert_eq!(load_file(&mode, trace_id), Some(passages.clone()), "relisible telle quelle");
-    assert!(
-        load_registry(&get_traces_path(&mode))[0].communes_completed,
-        "le drapeau doit être posé"
-    );
-
-    let _ = fs::remove_dir_all(&mode);
 }
 
 /// Une trace sans description ne rend rien à consulter — sans erreur.
@@ -167,13 +119,9 @@ fn load_returns_nothing_without_a_description() {
 fn reset_removes_the_file_and_clears_the_flag() {
     let trace_id = "t-reset";
     let mode = setup("reset", trace_id);
-    detect_impl(
-        &mode,
-        trace_id,
-        &commune_payload("Test"),
-        &default_communes_params(),
-    )
-    .expect("détection préalable");
+    let empreinte = load_registry(&get_traces_path(&mode))[0].hash.clone();
+    commit_detection_variant(&mode, trace_id, &[], Some(&empreinte), false, None)
+        .expect("détection préalable");
     assert!(file_path(&mode, trace_id).exists());
 
     reset_impl(&mode, trace_id).expect("la réinitialisation doit aboutir");
@@ -213,7 +161,7 @@ fn detection_is_abandoned_when_the_trace_changed_during_the_analysis() {
     let mode = setup("abandon", trace_id);
 
     // Empreinte témoin différente de celle du registre : la trace a été réécrite.
-    let abandonne = commit_detection(&mode, trace_id, &[], Some("sha256:empreinte-precedente"), false)
+    let abandonne = commit_detection_variant(&mode, trace_id, &[], Some("sha256:empreinte-precedente"), false, None)
         .expect("l'appel doit aboutir");
 
     assert!(abandonne, "l'empreinte ne correspond plus : détection abandonnée");
@@ -228,7 +176,7 @@ fn detection_is_abandoned_when_the_trace_changed_during_the_analysis() {
 
     // Empreinte conforme : la description est écrite et le drapeau posé.
     let empreinte = load_registry(&get_traces_path(&mode))[0].hash.clone();
-    let abandonne = commit_detection(&mode, trace_id, &[], Some(&empreinte), false)
+    let abandonne = commit_detection_variant(&mode, trace_id, &[], Some(&empreinte), false, None)
         .expect("l'appel doit aboutir");
 
     assert!(!abandonne);

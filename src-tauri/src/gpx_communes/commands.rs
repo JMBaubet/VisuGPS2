@@ -1,14 +1,8 @@
 //! Commandes Tauri du module Communes.
 //!
-//! Une seule commande, `communes_detect` : elle reçoit la **réponse Overpass
-//! brute** et fait le reste côté backend — lecture de la trace nettoyée,
-//! algorithme, écriture du fichier de description, drapeau du registre. Le
-//! réseau reste donc côté front (WebView), comme la clé OpenRouteService et les
-//! tuiles Mapbox ; le backend se charge de la géométrie et du disque.
-//!
-//! L'adaptateur Tauri est **mince** : la logique réside dans `detect_impl`, qui
-//! ne dépend pas de Tauri et reste testable directement — même approche que
-//! `gpx_audit::commands` et `gpx_multiride::commands`.
+//! La détection passe par le serveur hermes (`communes_detect_hermes`). Le
+//! module conserve la lecture/écriture du fichier de description, la
+//! réinitialisation de diagnostic et les helpers de couverture partagés.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -23,16 +17,14 @@ use crate::hermes::types::{
     HermesDataset, HermesPolygon, HermesRegion, HermesServingStatus,
 };
 use crate::import_gpx::{
-    get_mode_dir, get_traces_path, load_trace_coordinates, load_trace_coordinates_variant,
-    trace_hash, update_registry, validate_variant, variant_gpx_hash,
+    get_mode_dir, get_traces_path, load_trace_coordinates_variant, update_registry,
+    validate_variant, variant_gpx_hash,
 };
 use crate::settings::{get_toml_value_by_path, SettingsState};
 
 use super::file;
 use super::geometry;
 use super::hermes::{coverage_rings, is_outside_coverage, passages_from_hermes, smooth_short_passages};
-use super::osm;
-use super::pipeline;
 use super::types::{CommuneDetection, CommuneParams, CommunePassage, coverage_is_partial};
 
 // ─── Lecture des paramètres ───────────────────────────────────────────
@@ -75,14 +67,6 @@ pub fn communes_params_from_settings(
             _ => def,
         }
     };
-    let u = |path: &str, def: usize| -> usize {
-        let value = get_toml_value_by_path(user_overrides, path)
-            .or_else(|| get_toml_value_by_path(default_toml, path));
-        match value {
-            Some(toml::Value::Integer(v)) if *v > 0 => *v as usize,
-            _ => def,
-        }
-    };
     let s = |path: &str, def: &str| -> String {
         let value = get_toml_value_by_path(user_overrides, path)
             .or_else(|| get_toml_value_by_path(default_toml, path));
@@ -94,17 +78,6 @@ pub fn communes_params_from_settings(
 
     CommuneParams {
         admin_level: s("Communes.Detection.adminLevel", &fallback.admin_level),
-        bbox_buffer_deg: f("Communes.Detection.bboxBufferDeg", fallback.bbox_buffer_deg),
-        simplify_tolerance: f(
-            "Communes.Detection.simplifyTolerance",
-            fallback.simplify_tolerance,
-        ),
-        target_samples: u("Communes.Detection.targetSamples", fallback.target_samples),
-        min_sample_step_km: f(
-            "Communes.Detection.minSampleStepKm",
-            fallback.min_sample_step_km,
-        ),
-        max_area_ratio: f("Communes.Detection.maxAreaRatio", fallback.max_area_ratio),
         min_segment_km: f("Communes.Detection.minSegmentKm", fallback.min_segment_km),
         min_keep_km: f("Communes.Detection.minKeepKm", fallback.min_keep_km),
     }
@@ -112,8 +85,8 @@ pub fn communes_params_from_settings(
 
 // ─── Détection ────────────────────────────────────────────────────────
 
-/// Message d'abandon commun aux deux moteurs : la trace a été réécrite (audit
-/// appliqué) pendant que la détection travaillait sur l'ancienne géométrie.
+/// Message d'abandon : la trace a été réécrite (audit appliqué) pendant que la
+/// détection travaillait sur l'ancienne géométrie.
 const ABANDONED: &str = "Trace réécrite pendant la détection (audit appliqué) : la détection a été abandonnée et sera rejouée.";
 
 /// Longueur 2D de la trace, en kilomètres : la même projection que les bornes
@@ -124,85 +97,6 @@ fn trace_length_km(line: &[[f64; 2]]) -> f64 {
         .copied()
         .unwrap_or(0.0)
         / 1000.0
-}
-
-/// Détecte les communes traversées par une trace et persiste le résultat.
-///
-/// `osm` porte la **réponse Overpass brute** (tableau des `elements`, sérialisé
-/// en JSON par le front) : le front ne transmet jamais la géométrie de la trace,
-/// le backend la relit depuis son propre stockage.
-///
-/// Écrit `traces/{trace_id}/communes.json`, puis pose `communes_completed` dans
-/// le registre. Retourne les passages écrits.
-#[tauri::command]
-pub async fn communes_detect(
-    app: tauri::AppHandle,
-    trace_id: String,
-    osm: String,
-) -> Result<Vec<CommunePassage>, String> {
-    let mode_dir = get_mode_dir(&app)?;
-    let params = read_communes_params(&app).await;
-    detect_impl(&mode_dir, &trace_id, &osm, &params)
-}
-
-/// Implémentation testable de `communes_detect`.
-///
-/// Le drapeau du registre est posé en **dernière** opération : un échec en amont
-/// (trace absente, réponse OSM illisible, écriture impossible) laisse la
-/// détection à faire pour cette trace — reprise au lancement suivant, ou au clic
-/// sur la carte du circuit. Une trace **réécrite pendant l'analyse** (audit
-/// appliqué) fait abandonner la détection : voir `commit_detection`.
-pub fn detect_impl(
-    mode_dir: &Path,
-    trace_id: &str,
-    osm_json: &str,
-    params: &CommuneParams,
-) -> Result<Vec<CommunePassage>, String> {
-    // 1. Trace nettoyée : sa géométrie persistée, régénérée depuis le GPX si elle
-    //    manque (trace importée avant ce cache), et l'empreinte qui servira de
-    //    témoin pour détecter une réécriture pendant l'analyse.
-    let trace = load_trace_coordinates(mode_dir, trace_id)?;
-    let reference_hash = trace_hash(mode_dir, trace_id);
-
-    // 2. Communes reçues d'Overpass.
-    let (communes, stats) = osm::parse_communes(osm_json, &params.admin_level)?;
-    println!(
-        "[communes] {} : {} élément(s) OSM, {} relation(s) retenue(s), {} anneau(x), {} refermé(s) de force, {} écarté(s).",
-        trace_id,
-        stats.elements,
-        stats.relations,
-        stats.rings,
-        stats.forced_closures,
-        stats.orphan_rings
-    );
-
-    // 3. Détection.
-    let passages = pipeline::detect_passages(&trace, &communes, params)?;
-    // 3 bis. Garde-fou de couverture : une part significative de la trace hors
-    //        de toute commune rend la détection **partielle** (icône jaune, pas
-    //        verte) — même règle que le moteur hermes.
-    let partial = coverage_is_partial(trace_length_km(&trace), &passages);
-
-    // 4. Description et état : l'ordre compte — une trace « détectée » sans
-    //    description serait un état mensonger, et une trace supprimée ou
-    //    réécrite pendant l'analyse ne doit rien recevoir.
-    if commit_detection(mode_dir, trace_id, &passages, reference_hash.as_deref(), partial)? {
-        return Err(ABANDONED.to_string());
-    }
-
-    let distinct = passages
-        .iter()
-        .map(|p| p.commune.as_str())
-        .collect::<std::collections::HashSet<_>>()
-        .len();
-    println!(
-        "[communes] {} : {} passage(s) dans {} commune(s).",
-        trace_id,
-        passages.len(),
-        distinct
-    );
-
-    Ok(passages)
 }
 
 /// Écrit la description des communes puis pose son **état**, sous le verrou du
@@ -222,25 +116,8 @@ pub fn detect_impl(
 /// La comparaison porte sur l'empreinte — et non sur `audit_status`, qui vaut
 /// `"clean"` **avant comme après** un audit appliqué, ou sur la date, qui ne dit
 /// rien de la géométrie.
-pub(crate) fn commit_detection(
-    mode_dir: &Path,
-    trace_id: &str,
-    passages: &[CommunePassage],
-    reference_hash: Option<&str>,
-    partial: bool,
-) -> Result<bool, String> {
-    commit_detection_variant(
-        mode_dir,
-        trace_id,
-        passages,
-        reference_hash,
-        partial,
-        None,
-    )
-}
-
-/// Variante du commit : la principale met à jour `communesStatus`/
-/// `communesCompleted`, l'alternative sa méta `AlternativeMeta`.
+/// Écrit la description et pose son état : la principale met à jour
+/// `communesStatus`/`communesCompleted`, l'alternative sa méta `AlternativeMeta`.
 pub(crate) fn commit_detection_variant(
     mode_dir: &Path,
     trace_id: &str,
@@ -299,8 +176,8 @@ pub(crate) fn commit_detection_variant(
 /// La trace n'est jamais transmise : la commande relit `trace.geojson` côté
 /// backend et n'envoie au serveur que les **points** de la trace, avec les deux
 /// réglages qui gardent un sens côté client (`adminLevel`, `minSegmentKm`).
-/// L'écriture et le drapeau du registre passent par `commit_detection`, comme le
-/// moteur Overpass : même garde d'empreinte, même fichier.
+/// L'écriture et le drapeau du registre passent par `commit_detection_variant` :
+/// même garde d'empreinte, même fichier.
 ///
 /// Le dataset vient de `GET /serving` — source de vérité unique de la sélection,
 /// persistée côté serveur — et non du frontend, qui ne peut donc pas désigner un
@@ -392,9 +269,8 @@ pub async fn communes_detect_hermes(
 /// Partie **locale** de `communes_detect_hermes`, testable sans réseau :
 /// conversion de la réponse, écriture de la description et drapeau du registre.
 ///
-/// L'ordre et la garde d'empreinte sont ceux du moteur Overpass : une trace
-/// réécrite pendant l'analyse (audit appliqué) fait abandonner la détection,
-/// rien n'est écrit, la trace sera reprise.
+/// Une trace réécrite pendant l'analyse (audit appliqué) fait abandonner la
+/// détection, rien n'est écrit, la trace sera reprise.
 pub fn commit_hermes_detection(
     mode_dir: &Path,
     trace_id: &str,
@@ -431,7 +307,7 @@ pub fn commit_hermes_detection_variant(
     let converted = passages_from_hermes(&response.passages);
     // Le serveur rend la segmentation brute : les oscillations de la trace sur
     // une frontière y figurent telles quelles. On leur applique la règle
-    // d'absorption du moteur historique, côté client, avant d'écrire.
+    // d'absorption, côté client, avant d'écrire.
     let passages = smooth_short_passages(&converted, min_keep_km);
     // Garde-fou : une part significative de la trace hors de toute commune rend
     // la détection partielle — elle ne sera pas marquée terminée.

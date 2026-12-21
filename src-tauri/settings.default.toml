@@ -46,7 +46,7 @@ action = "openModes"
 [_meta.views.accueil]
 label = "Accueil"
 icon = "mdi-home"
-groups = ["Accueil", "Carte.Favoris", "Carte.Traces", "Carte.Clusters", "Communes.Detection", "Communes.Overpass", "Osm.Fichiers", "Osm.Validite", "Tunnels.Detection", "Tunnels.Support", "Exemples"]
+groups = ["Accueil", "Carte.Favoris", "Carte.Traces", "Carte.Clusters", "Communes.Detection", "Tunnels.Detection", "Tunnels.Support", "Exemples"]
 
 [_meta.views.editionCamera]
 label = "Édition"
@@ -124,18 +124,6 @@ icon = "mdi-map-legend"
 [_meta.groups."Communes.Detection"]
 label = "Communes — détection"
 icon = "mdi-home-city-outline"
-
-[_meta.groups."Communes.Overpass"]
-label = "Communes — Overpass"
-icon = "mdi-cloud-search-outline"
-
-[_meta.groups."Osm.Fichiers"]
-label = "Données OSM — Fichiers"
-icon = "mdi-database"
-
-[_meta.groups."Osm.Validite"]
-label = "Données OSM — Validité"
-icon = "mdi-calendar-clock"
 
 [_meta.groups."Hermes.Connexion"]
 label = "Hermes — Connexion"
@@ -302,7 +290,7 @@ label = "Tunnels — Détection"
 icon = "mdi-tunnel"
 
 [_meta.groups."Tunnels.Support"]
-label = "Tunnels — Support"
+label = "Tunnels — Activation"
 icon = "mdi-toggle-switch"
 
 [Accueil.nbrCircuits.list]
@@ -1680,185 +1668,19 @@ unit = "m"
 icon = "mdi-arrow-up"
 
 # ---------------------------------------------------------------------------
-# Données OSM partagées (tunnels, communes).
-# `regions.json` et les `.osm.pbf` vivent sur le support externe configuré
-# ci-dessous, jamais dans le dossier d'une trace. La gestion globale (liste,
-# dates, renouvellement, suppression, téléchargement) est accessible depuis
-# l'icône OSM de la toolbar de l'Accueil.
-# ---------------------------------------------------------------------------
-
-[Osm.Fichiers.dossierPbf]
-description = "Dossier des données OSM"
-documentation = """
-Dossier du support externe (clé USB ou disque) qui contient `regions.json` et les
-fichiers régionaux `.osm.pbf`. Ces données sont partagées par les modules
-Tunnels et Communes.
-
-Les téléchargements Geofabrik sont silencieux : `regions.json` est produit si
-nécessaire, puis les PBF requis par une trace sont téléchargés avec affichage de
-la progression dans l'onglet Tunnels. La gestion globale des fichiers (état,
-renouvellement, suppression, téléchargement d'autres régions) est accessible
-depuis l'icône OSM de la toolbar de l'Accueil.
-
-Les fichiers ne sont **jamais** copiés dans le dossier de la trace : seul
-`tunnels.json` y est écrit.
-"""
-type = "directory"
-default = ""
-icon = "mdi-folder-open"
-
-[Osm.Fichiers.tailleMaxPbf]
-description = "Taille maximale d'un PBF téléchargé"
-documentation = """
-Plafond de téléchargement d'un fichier PBF, en Mo. **0** désactive le plafond.
-
-Une région requise dont le PBF manquant dépasse ce plafond n'est **pas**
-téléchargée silencieusement : elle apparaît dans le panneau « Données OSM » de
-l'onglet Tunnels avec sa taille, et un bouton « Télécharger quand même » permet
-de passer outre. La fenêtre de gestion OSM de l'Accueil applique le même
-plafond et propose la même dérogation.
-
-Les PBF courants (PACA ~85 Mo, Monaco ~2 Mo) restent sous le plafond et sont
-téléchargés automatiquement.
-"""
-type = "int"
-default = 500
-min = 0
-max = 10000
-step = 50
-unit = "Mo"
-icon = "mdi-download"
-
-[Osm.Validite.dureeMaxMois]
-description = "Durée maximale de validité des PBF"
-documentation = """
-Durée maximale, en mois, pendant laquelle un fichier PBF est considéré comme
-représentatif d'OpenStreetMap. Valeur par défaut : **12 mois** (bornes 6 à 36).
-
-L'icône `mdi-map-legend` de l'Accueil passe à l'**orange** dès qu'un fichier
-atteint **90 %** de cette durée (10,8 mois avec la valeur par défaut), y compris
-lorsque la durée est dépassée. Ce seuil est un indicateur de fraîcheur : il ne
-bloque pas la détection. Le renouvellement se déclenche depuis la fenêtre de
-gestion OSM.
-"""
-type = "int"
-default = 12
-min = 6
-max = 36
-step = 1
-unit = "mois"
-icon = "mdi-calendar-range"
-
-[Osm.Validite.renouvellementSemaines]
-description = "Durée de renouvellement souhaitée des PBF"
-documentation = """
-Âge, en semaines, à partir duquel un fichier PBF est considéré comme à
-renouveler. Valeur par défaut : **8 semaines** (bornes 4 à 52).
-
-L'icône `mdi-map-legend` passe au **jaune** dès qu'au moins un fichier atteint
-cet âge. La fenêtre de gestion OSM affiche, pour chaque fichier, le nombre de
-jours restants ou dépassés par rapport à cette échéance, calculée à partir de la
-date de création du fichier (ou de modification si la création n'est pas
-disponible).
-"""
-type = "int"
-default = 8
-min = 4
-max = 52
-step = 1
-unit = "semaines"
-icon = "mdi-calendar-refresh"
-
-# ---------------------------------------------------------------------------
 # Détection des tunnels (module Tunnels).
 # Moteur **nominal** : hermes (`POST /tunnels/detect`) sur le dataset servi ;
-# seul `minLength` est transmis, sous le nom `minLengthM`. Les autres seuils ne
-# pilotent que le **moteur local dormant** (lecture des ways `tunnel` +
-# `highway` des PBF de la clé USB) ; ils restent documentés dans `tunnels.json`.
+# seul `minLength` est transmis, sous le nom `minLengthM`.
 # Le résultat est écrit dans `traces/{trace_id}/tunnels.json` et l'état dans
 # `traces.json` (`tunnels_status`, `tunnels_count`).
 # ---------------------------------------------------------------------------
-
-[Tunnels.Detection.distanceTolerance]
-description = "Tolérance de distance trace / segment OSM"
-documentation = """
-Distance maximale, en mètres, entre un point de la trace et un segment OSM pour
-que le point soit considéré comme apparié. Valeur du prototype validé : **20 m**.
-"""
-type = "int"
-default = 20
-min = 5
-max = 50
-step = 1
-unit = "m"
-icon = "mdi-ruler"
-
-[Tunnels.Detection.angleTolerance]
-description = "Tolérance d'écart de cap"
-documentation = """
-Écart angulaire maximal, en degrés, entre le cap de la trace et celui du segment
-OSM. La comparaison est **bidirectionnelle** : un tunnel parcouru dans l'autre
-sens reste apparié. Valeur du prototype validé : **25°**.
-"""
-type = "int"
-default = 25
-min = 5
-max = 90
-step = 1
-unit = "°"
-icon = "mdi-compass-outline"
-
-[Tunnels.Detection.bboxMargin]
-description = "Marge de la bbox d'extraction OSM"
-documentation = """
-Marge, en mètres, ajoutée à la boîte englobante de la trace avant de sélectionner
-les régions Geofabrik et de filtrer les ways. Valeur du prototype validé :
-**500 m**.
-"""
-type = "int"
-default = 500
-min = 100
-max = 5000
-step = 100
-unit = "m"
-icon = "mdi-vector-square"
-
-[Tunnels.Detection.bearingWindow]
-description = "Fenêtre de calcul du cap"
-documentation = """
-Longueur, en mètres, de la fenêtre glissante utilisée pour calculer le cap de la
-trace autour de chaque point. Une fenêtre trop courte est sensible au bruit GPS ;
-trop longue, elle lisse les entrées de tunnel. Valeur du prototype : **30 m**.
-"""
-type = "int"
-default = 30
-min = 10
-max = 100
-step = 5
-unit = "m"
-icon = "mdi-arrow-expand-horizontal"
-
-[Tunnels.Detection.minRunLength]
-description = "Points consécutifs minimum par tunnel"
-documentation = """
-Nombre minimal de points consécutifs appariés à la même way OSM pour retenir un
-tunnel. Un point isolé est le plus souvent un faux positif. Valeur du prototype :
-**2 points**.
-"""
-type = "int"
-default = 2
-min = 1
-max = 5
-step = 1
-unit = "pts"
-icon = "mdi-counter"
 
 [Tunnels.Detection.minLength]
 description = "Longueur minimale d'un tunnel détecté"
 documentation = """
 Longueur minimale, en mètres, d'un tunnel retenu. Elle est transmise à hermes
-sous le nom **`minLengthM`** et s'applique aussi au moteur local dormant. Les
-runs dont l'emprise sur la trace est plus courte sont ignorés : ils proviennent
+sous le nom **`minLengthM`**. Les runs dont l'emprise sur la trace est plus
+courte sont ignorés : ils proviennent
 le plus souvent d'un portail effleuré ou d'un fragment de tunnel, pas d'une
 traversée réelle. Le seuil s'applique **uniquement à la détection** ; la
 création manuelle et la sauvegarde conservent leur minimum structurel de 10 m.
@@ -1892,9 +1714,8 @@ icon = "mdi-call-merge"
 description = "Activer la détection des tunnels"
 documentation = """
 Active la détection automatique des tunnels après nettoyage d'une trace. Quand
-elle est désactivée, aucune détection n'est lancée, ni via hermes ni via le
-moteur local ; les tunnels déjà présents restent consultables et éditables dans
-l'onglet Tunnels.
+elle est désactivée, aucune détection n'est lancée ; les tunnels déjà présents
+restent consultables et éditables dans l'onglet Tunnels.
 """
 type = "bool"
 default = true
@@ -1902,10 +1723,9 @@ icon = "mdi-toggle-switch"
 
 # ---------------------------------------------------------------------------
 # Détection des communes traversées (module Communes).
-# Une trace nettoyée est croisée avec les limites administratives communales
-# d'OpenStreetMap ; le résultat est écrit dans `traces/{trace_id}/communes.json`
-# et l'état de la fonctionnalité dans `traces.json` (`communes_completed`).
-# Les réglages reprennent ceux du prototype validé (`features/communes/`).
+# La détection est faite par hermes ; le résultat est écrit dans
+# `traces/{trace_id}/communes.json` et l'état de la fonctionnalité dans
+# `traces.json` (`communes_completed`).
 # ---------------------------------------------------------------------------
 
 [Communes.Detection.adminLevel]
@@ -1922,109 +1742,6 @@ niveau erroné donne une détection **vide**, silencieuse.
 type = "string"
 default = "8"
 icon = "mdi-sitemap-outline"
-
-[Communes.Detection.bboxBufferDeg]
-description = "Élargissement de la zone de recherche (°)"
-documentation = """
-Marge ajoutée autour de la boîte englobante de la trace avant d'interroger
-OpenStreetMap : **0.01°** ≈ 1 km.
-
-- **Trop petite** (< 0.002°) : une commune traversée en bordure de trace peut
-  manquer à l'appel, son polygone s'étendant au-delà de la zone interrogée.
-- **Trop grande** (> 0.05°) : la réponse d'OpenStreetMap grossit (agglomérations
-  denses), jusqu'au refus du serveur (HTTP 504).
-
-La marge n'a aucune influence sur les kilomètres calculés : elle ne sert qu'à
-la requête.
-"""
-type = "float"
-default = 0.01
-min = 0.001
-max = 0.1
-step = 0.001
-unit = "°"
-icon = "mdi-vector-square"
-
-[Communes.Detection.simplifyTolerance]
-description = "Tolérance de simplification de la trace (°)"
-documentation = """
-Tolérance du lissage Douglas-Peucker appliqué à la trace avant analyse :
-**0.00005°** ≈ 5 m.
-
-- **Plus fin** (< 0.00001°) : aucune précision gagnée, la frontière
-  communale OSM étant elle-même précise à quelques mètres.
-- **Plus grossier** (> 0.0002°) : la trace peut sortir d'une commune étroite
-  (rue limitrophe), et la commune est perdue.
-
-La simplification ne sert qu'aux calculs internes : les kilomètres sont
-ensuite raffinés par intersection avec les frontières réelles.
-"""
-type = "float"
-default = 0.00005
-min = 0.000001
-max = 0.001
-step = 0.000001
-unit = "°"
-icon = "mdi-vector-polyline"
-
-[Communes.Detection.targetSamples]
-description = "Nombre cible d'échantillons"
-documentation = """
-Nombre de points échantillonnés le long de la trace pour établir la commune
-traversée à chaque position : **2000** par défaut.
-
-Le pas effectif est `longueur / targetSamples`, jamais inférieur à
-`minSampleStepKm`. Sur les traces longues, c'est ce plafond qui évite que le
-nombre de tests d'appartenance explose.
-"""
-type = "int"
-default = 2000
-min = 100
-max = 20000
-step = 100
-icon = "mdi-dots-grid"
-
-[Communes.Detection.minSampleStepKm]
-description = "Pas minimal d'échantillonnage (km)"
-documentation = """
-Distance minimale entre deux échantillons : **0.1 km** (100 m).
-
-C'est le pas réel sur les traces courtes et moyennes. Un pas plus fin
-(< 0.05 km) n'améliore pas la précision des points d'entrée et de sortie —
-ceux-ci sont raffinés par intersection avec la frontière — mais multiplie les
-tests.
-"""
-type = "float"
-default = 0.1
-min = 0.01
-max = 2.0
-step = 0.01
-unit = "km"
-icon = "mdi-ruler"
-
-[Communes.Detection.maxAreaRatio]
-description = "Exclusion des polygones aberrants (× médiane)"
-documentation = """
-Un multipolygone OSM cassé a une surface démesurée qui englobe ses voisines et
-fausse la traversée : toute commune dont la surface dépasse ce facteur fois la
-**médiane** des candidates est écartée avant l'analyse fine.
-
-- **10** (défaut) : élimine les polygones manifestement cassés sans risquer
-  d'écarter une grande commune légitime (une agglomération est déjà ~10× sa
-  voisine rurale).
-- **Trop bas** (< 3) : une grande commune voisine de petites communes est
-  écartée à tort.
-
-Sécurité : si le filtre emportait **toutes** les candidates, il est annulé —
-mieux vaut une commune aberrante qu'une trace sans aucune commune.
-"""
-type = "float"
-default = 10.0
-min = 1.0
-max = 100.0
-step = 1.0
-unit = "×"
-icon = "mdi-arrow-expand-horizontal"
 
 [Communes.Detection.minSegmentKm]
 description = "Longueur minimale d'un passage (km)"
@@ -2073,46 +1790,6 @@ max = 5.0
 step = 0.1
 unit = "km"
 icon = "mdi-call-merge"
-
-[Communes.Overpass.delaiSec]
-description = "Délai d'attente par miroir Overpass (s)"
-documentation = """
-Délai accordé à **chaque** miroir Overpass avant de passer au suivant :
-**60 s**.
-
-Les miroirs sont essayés en cascade : ce délai est donc le temps d'attente
-maximal par miroir, et une détection peut coûter jusqu'à quatre fois ce délai
-avant d'échouer. Un échec n'est pas silencieux — la trace reste à détecter et
-est reprise au lancement suivant.
-
-- **Trop court** (< 40 s) : un serveur chargé est abandonné alors qu'il allait
-  répondre. L'API publique rend régulièrement sa réponse en 30 à 90 s sur une
-  zone dense.
-- **Trop long** (> 180 s) : la tâche de fond s'enlise sur un miroir mort.
-
-Le client patiente 5 s de plus que ce délai, pour que ce soit l'erreur du
-serveur (plus informative) qui clôt la tentative.
-"""
-type = "int"
-default = 60
-min = 30
-max = 300
-step = 10
-unit = "s"
-icon = "mdi-timer-sand"
-
-# ---------------------------------------------------------------------------
-# HERMES — Serveur d'enrichissement géographique et de routage.
-# ---------------------------------------------------------------------------
-#
-# L'application M1 est un client du serveur `hermes` (Tailscale, port 9000).
-# Les réglages ci-dessous sont utilisés par le module Rust `hermes` et la vue
-# `/hermes` ; ils ne concernent ni l'ORS public (routage de l'audit), ni les
-# seuils de détection des communes/tunnels, qui vivent côté serveur.
-#
-# Comme tous les paramètres, ils sont surchargés par mode d'exécution : un mode
-# EVAL peut pointer vers un serveur de test, un mode OPE vers la production.
-# ---------------------------------------------------------------------------
 
 [Hermes.Connexion.baseUrl]
 description = "URL de base de l'API hermes"

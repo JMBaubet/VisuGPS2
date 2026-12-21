@@ -11,7 +11,7 @@
 - **Types `Option<T>` Rust** : représentés par `null` côté TS (ex. `update_trace`).
 - Les types sont en miroir exact entre les structs Rust (`#[derive(Serialize)]`) et les interfaces TS (`TraceMetadata`, `TraceStats`, `Point3D`...).
 
-## Catalogue (135 commandes)
+## Catalogue (122 commandes)
 
 ### Application
 
@@ -664,11 +664,6 @@ pub struct MultirideBornesAvant {
 > géométrie de trace ne franchit l'IPC : le backend relit la trace depuis son
 > propre stockage, et le réseau vit en Rust comme pour le reste de hermes.
 >
-> Le **moteur Overpass** historique reste enregistré (`communes_detect`) mais
-> n'est plus appelé par l'interface : son composable front
-> (`src/composables/useCommunesOverpass.ts`) est dormant jusqu'au nettoyage
-> prévu à l'étape 4 du plan Hermes.
->
 > **Un seul fichier est produit** : `traces/{trace_id}/communes.json` — tableau
 > racine d'objets à sept clés, sans géométrie. L'état de la fonctionnalité vit
 > dans le registre (`communes_completed`), reposé à `false` par
@@ -680,8 +675,7 @@ pub struct MultirideBornesAvant {
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
-| `communes_detect_hermes` | `async (app, trace_id: String, variant: Option<String>) -> Result<CommuneDetection, String>` | **Moteur nominal.** Relit la géométrie de la source demandée (`trace.geojson`, régénéré depuis son GPX au besoin), résout le dataset servi par `GET /serving`, envoie les points et les réglages retenus (`adminLevel`, `minSegmentKm`) à `POST /communes/detect`, convertit la réponse au format du fichier (arrondi au mètre, `longueur = sortie − entrée`), **lisse les passages courts** (`Communes.Detection.minKeepKm`, absorption dans le voisin le plus long, sans jamais combler un trou de couverture ni toucher un passage `ambiguous`), écrit `communes.json` et pose le **statut** (`communes_status` : `"complete"`, ou `"partial"` quand plus de 5 % de la trace n'est dans aucune commune — `communes_completed` ne vaut `true` que pour `"complete"`). Un `404` du serveur (dataset inconnu, `communes.geojson` absent) devient `HERMES_NOT_PREPARED` ; aucun dataset servi, `HERMES_NO_DATASET`. Quand la réponse est vide, compare la trace à la **couverture** du dataset (secteurs, ou contours de régions) et renvoie `outsideCoverage`. Même garde d'empreinte que le moteur Overpass : une trace réécrite pendant l'analyse fait abandonner la détection ; un recalcul hors couverture conserve la description existante. |
-| `communes_detect` | `async (app, trace_id: String, osm: String) -> Result<Vec<CommunePassage>, String>` | **Moteur Overpass historique, dormant** (plus appelé par l'interface). Lit la trace nettoyée, assemble les polygones de la réponse Overpass transmise par le front, exécute la détection (simplification, échantillonnage au pas fixe, arbitrage par centroïde, raffinement des transitions), écrit `communes.json` (écriture atomique) et pose le statut (`communes_status`, même règle de couverture que hermes). Retourne les passages écrits. Si l'empreinte du GPX a changé pendant l'analyse — un audit a réécrit la trace — la détection est **abandonnée** (rien n'est écrit, la trace sera rejouée). |
+| `communes_detect_hermes` | `async (app, trace_id: String, variant: Option<String>) -> Result<CommuneDetection, String>` | **Moteur nominal.** Relit la géométrie de la source demandée (`trace.geojson`, régénéré depuis son GPX au besoin), résout le dataset servi par `GET /serving`, envoie les points et les réglages retenus (`adminLevel`, `minSegmentKm`) à `POST /communes/detect`, convertit la réponse au format du fichier (arrondi au mètre, `longueur = sortie − entrée`), **lisse les passages courts** (`Communes.Detection.minKeepKm`, absorption dans le voisin le plus long, sans jamais combler un trou de couverture ni toucher un passage `ambiguous`), écrit `communes.json` et pose le **statut** (`communes_status` : `"complete"`, ou `"partial"` quand plus de 5 % de la trace n'est dans aucune commune — `communes_completed` ne vaut `true` que pour `"complete"`). Un `404` du serveur (dataset inconnu, `communes.geojson` absent) devient `HERMES_NOT_PREPARED` ; aucun dataset servi, `HERMES_NO_DATASET`. Quand la réponse est vide, compare la trace à la **couverture** du dataset (secteurs, ou contours de régions) et renvoie `outsideCoverage`. Une trace réécrite pendant l'analyse fait abandonner la détection ; un recalcul hors couverture conserve la description existante. |
 | `communes_load` | `async (app, trace_id: String, variant: Option<String>) -> Result<Option<Vec<CommunePassage>>, String>` | Relit la description de la source demandée, pour la **consultation** ouverte depuis la carte du circuit ou la fenêtre des communes. `null` si le fichier est absent ou illisible — ce n'est pas une erreur. Un tableau vide signifie « aucune commune traversée ». |
 | `communes_reset` | `async (app, trace_id: String, variant: Option<String>) -> Result<(), String>` | **Diagnostic** : supprime `communes.json` de la source demandée et repose son statut (`communes_status = "none"`, `communes_completed = false` pour la principale) — la trace redevient « à détecter ». Refusé pour une trace inconnue du registre, sans rien modifier. |
 
@@ -718,11 +712,9 @@ pub struct CommuneDetection {
 > **Paramètres** : `Communes.Detection.adminLevel` et
 > `Communes.Detection.minSegmentKm` sont **transmis à hermes** ;
 > `Communes.Detection.minKeepKm` s'applique **après la réponse**, comme lissage
-> client (voir `smooth_short_passages`). Les cinq autres seuils de
-> `Communes.Detection.*` et `Communes.Overpass.delaiSec` ne servent qu'au moteur
-> Overpass historique, sans effet sur la détection hermes. Les deux groupes sont
-> rattachés à la vue `accueil` : la détection se déclenche depuis la carte d'un
-> circuit, elle n'a pas de vue dédiée.
+> client (voir `smooth_short_passages`). Le groupe est rattaché à la vue
+> `accueil` : la détection se déclenche depuis la carte d'un circuit, elle n'a
+> pas de vue dédiée.
 
 ### Altimétrie (`gpx_altimetrie/commands.rs`)
 
@@ -849,22 +841,15 @@ pub struct AltimetrieClimbEdit {
 
 **Principe** : la détection **nominale** passe par le serveur hermes
 (`POST /tunnels/detect`, commande `tunnels_detect_hermes`) sur le dataset servi.
-Le moteur local historique — lecture des ways `tunnel` + `highway` des PBF
-régionaux de la clé USB — reste en place mais **dormant** : `tunnels_prepare`,
-`tunnels_detect`, `tunnels_requirements` et `tunnels_support_status` ne sont plus
-appelés par l'IHM. Le seul fichier écrit dans le dossier de la trace est
+Le seul fichier écrit dans le dossier de la trace est
 `traces/{trace_id}/tunnels.json`.
 
 | Commande | Signature Rust | Retour |
 |---|---|---|
 | `tunnels_load` | `async (app, trace_id: String, variant: Option<String>) -> Result<Option<TunnelFile>, String>` | Relit `tunnels.json` de la source demandée (principale ou `"alternative"`). `null` si le fichier est absent, illisible, d'une version inconnue ou rattaché à une autre trace. |
-| `tunnels_requirements` | `async (app, trace_id: String) -> Result<TunnelRequirements, String>` | Décrit les ressources OSM nécessaires à la trace : état (`disabled`, `not_configured`, `needs_regions`, `no_region`, `missing_pbf`, `ready`), dossier, régions Geofabrik requises et présence de chaque PBF. Ne télécharge rien. |
-| `tunnels_prepare` | `async (app, trace_id: String, ignore_size_limit: Option<bool>) -> Result<TunnelPrepareResult, String>` | Rétablit d'abord un éventuel lissage d'altitude, puis produit `regions.json` si absent, télécharge silencieusement les PBF manquants requis (progression), lit les PBF en Rust pur, apparie la trace, écrit `tunnels.json` et pose le statut du registre. Une seule préparation à la fois. Garde de hash : si le GPX a changé pendant les téléchargements, rien n'est écrit. |
-| `tunnels_detect` | `async (app, trace_id: String) -> Result<TunnelPrepareResult, String>` | Même détection locale **sans téléchargement**, lissage d'altitude préalablement rétabli ; refuse si `regions.json` ou un PBF requis manque. Moteur local dormant, plus appelé par l'IHM. |
 | `tunnels_detect_hermes` | `async (app, trace_id: String, variant: Option<String>) -> Result<TunnelDetection, String>` | Détection **via hermes** de la source demandée : rétablit d'abord un éventuel lissage d'altitude (le GPX de la source revient à ses valeurs d'origine, l'analyse altimétrique correspondante est régénérée), relit son `trace.geojson`, résout le dataset servi (`GET /serving`), envoie les points à `POST /tunnels/detect` (timeout 150 s), contrôle la couverture si le résultat est vide, écrit `tunnels.json` et pose `waiting_validate`, `success` ou `outside_coverage`. Un résultat vide hors couverture n'écrase jamais un fichier existant. |
 | `tunnels_save` | `async (app, trace_id: String, tunnels: Vec<Tunnel>, variant: Option<String>) -> Result<TunnelFile, String>` | Valide et normalise les tunnels édités (bornes, longueur minimale 10 m, chevauchements, groupes ≥ 2, identifiants uniques), recalcule les longueurs, écrit atomiquement et pose le statut `success` : **la sauvegarde vaut validation opérateur**. Applique aussi le **lissage d'altitude** : rétablit les relevés précédents, puis remplace les `<ele>` des points de l'enveloppe de chaque groupe validé par une rampe entre l'altitude d'entrée et celle de sortie. Quand le GPX change, ses dérivés altitude sont recalculés (`stats`/`hash` du registre pour la principale, `gpxHash`/distance de la méta pour l'alternative) et l'analyse altimétrique correspondante est régénérée. |
-| `tunnels_support_status` | `async (app) -> Result<TunnelSupportStatus, String>` | État global du support OSM : activation, dossier configuré/lisible, présence et version de `regions.json`, nombre de PBF. Lu par la carte du circuit. |
-| `pick_directory` | `async (app) -> Result<Option<String>, String>` | Sélecteur natif de dossier, utilisé par le paramètre `Osm.Fichiers.dossierPbf`. |
+| `pick_directory` | `async (app) -> Result<Option<String>, String>` | Sélecteur natif de dossier pour les paramètres de type `directory`. |
 
 > **Variante alternative** : `tunnels_load`, `tunnels_detect_hermes` et
 > `tunnels_save` acceptent `variant: "alternative"`. Ils lisent et écrivent
@@ -881,7 +866,6 @@ pub struct TunnelFile {
     pub trace_id: String,
     pub detected_at: Option<String>,     // None pour un fichier créé manuellement
     pub updated_at: String,              // ISO 8601
-    pub pbf_files: Vec<PbfFileRef>,      // { name, modifiedAt? }
     pub params: TunnelParams,            // minLengthM transmis à hermes
     pub tunnels: Vec<Tunnel>,
     pub elevation_backups: Vec<TunnelElevationBackup>, // lissages d'altitude appliqués
@@ -892,14 +876,10 @@ pub struct Tunnel {
     pub way_id: Option<String>,          // première way (compatibilité)
     pub way_ids: Vec<String>,            // ways OSM du tunnel logique (hermes)
     pub name: Option<String>,            // name renvoyé par le serveur
-    pub highway: Option<String>,         // moteur local uniquement
-    pub tunnel_type: Option<String>,     // moteur local uniquement
     pub start_km: f64,
     pub end_km: f64,
     pub length_m: f64,                   // recalculée sur les bornes
     pub detection_method: String,        // "osm" | "manual"
-    pub max_distance_m: Option<f64>,
-    pub max_angle_diff_deg: Option<f64>,
     pub group_id: Option<String>,        // fusion logique manuelle, jamais celle de hermes
     pub valide: bool,                    // marqueur d'examen du groupe (tous ses tronçons)
 }
@@ -952,8 +932,7 @@ pub struct TunnelDetection {             // retour de tunnels_detect_hermes
 - `tunnels_status` : `waiting_validate` (fichier avec tunnels, pas encore validé),
   `success` (validé, ou détection sans tunnel **dans la couverture**),
   `outside_coverage` (trace hors du dataset servi, résultat vide non concluant),
-  `error`, `not_configured`, `missing_pbf` ; absent (`None`) sur un registre
-  antérieur. Les deux derniers statuts sont hérités du moteur local.
+  `error` ; absent (`None`) sur un registre antérieur.
 - `tunnels_count` : nombre de tunnels **logiques** (un groupe fusionné compte une
   fois). `get_traces` fait un rattrapage pour les fichiers existants sans statut.
 - `tunnels_validated_count` : groupes dont **tous** les tronçons portent le
@@ -963,13 +942,9 @@ pub struct TunnelDetection {             // retour de tunnels_detect_hermes
   jour ; `backfill_state` le relit pour les registres antérieurs.
 
 **Réglages** : `Tunnels.Detection.minLength` est transmis à hermes
-(`minLengthM`). Les autres seuils (`distanceTolerance`, `angleTolerance`,
-`bboxMargin`, `bearingWindow`, `minRunLength`) et `Tunnels.Detection.mergeGap`
-(interface de fusion) ne pilotent que le moteur local dormant.
-`Tunnels.Support.actif` reste le commutateur du module. Le dossier OSM et le
-plafond PBF sont partagés : `Osm.Fichiers.dossierPbf` /
-`Osm.Fichiers.tailleMaxPbf`. Le type `directory` est accepté par
-`update_setting` comme une chaîne libre.
+(`minLengthM`). `Tunnels.Detection.mergeGap` pilote l'interface de fusion et
+`Tunnels.Support.actif` reste le commutateur du module. Le type `directory` est
+accepté par `update_setting` comme une chaîne libre.
 
 ### Paramètres / Settings (`settings.rs`)
 
@@ -1026,105 +1001,6 @@ pub struct TraceMetadata {
 > `communes_completed` vaut `false` tant que la détection des communes n'a pas abouti : l'information **absente** vaut « non réalisée », ce qui permet la reprise des traces déjà nettoyées avant l'introduction du module.
 >
 > **Registres pré-audit (D1)** : `load_registry` détecte la présence de la clé `"cleaning_status"` (format des versions antérieures au module Audit) et retourne alors une liste **vide**, sans jamais réécrire le fichier. Les traces concernées disparaissent de l'interface, mais leurs fichiers GPX restent intacts sur disque — voir [DATA_STORAGE.md](./DATA_STORAGE.md). Le registre est réécrit au prochain import, au nouveau format.
-
-### Données OSM (`osm/commands.rs`)
-
-Gestion globale des fichiers `.osm.pbf`, de `regions.json` et de
-`regions-geometry.json`, partagée par les modules Tunnels et Communes. Les
-opérations manuelles sont sérialisées par `OSM_LOCK` ; les téléchargements
-partagent le verrou `DOWNLOAD_LOCK` du module Tunnels. La progression est émise
-par l'événement `osm-progress`
-(`{ stage, regionId?, regionName?, filename?, bytesDone, bytesTotal, percent }`).
-
-- **Fichiers visibles** : seuls les noms `.pbf` ne commençant pas par `.` sont
-  listés (les AppleDouble `._*.osm.pbf` sont ignorés).
-- **Dates** : `osm_support_overview` lit `osmosis_replication_timestamp` dans
-  l'en-tête PBF (`pbf`), avec repli sur la création (`created`), la modification
-  (`modified`) ou `unknown`. L'âge, les jours restants et l'état
-  `green`/`yellow`/`orange` en découlent.
-- **Catalogue** : `regions.json` (554 régions) et `regions-geometry.json`
-  (géométries GeoJSON de l'index, ~2,8 Mo) sont écrits ensemble par
-  `osm_catalog_refresh` ; l'index Geofabrik fait ~3,6 Mo.
-- **Téléchargement** : la taille distante (HEAD) est obligatoire pour un
-  téléchargement manuel ; le plafond `Osm.Fichiers.tailleMaxPbf` (0 = illimité)
-  peut être franchi avec `ignoreSizeLimit` ; l'espace libre de la clé est
-  toujours vérifié et bloquant. L'écriture est atomique (`.part` → cible) et une
-  réponse tronquée est rejetée.
-- **Paramètres** : `Osm.Fichiers.dossierPbf`, `Osm.Fichiers.tailleMaxPbf`,
-  `Osm.Validite.dureeMaxMois` (6–36, défaut 12),
-  `Osm.Validite.renouvellementSemaines` (4–52, défaut 8). Le dossier et le
-  plafond sont lus aussi par les tunnels ; les surcharges historiques
-  `Tunnels.Support.dossierPbf` / `tailleMaxPbf` sont migrées vers
-  `Osm.Fichiers.*` au démarrage et restent lues en repli.
-
-| Commande | Signature Rust | Retour |
-|---|---|---|
-| `osm_support_overview` | `async (app) -> Result<OsmSupportOverview, String>` | État global du support : configuration, lisibilité, `regions.json`, espace libre/total, liste des PBF avec âge, échéance de renouvellement, fin de vie et état `green`/`yellow`/`orange`. |
-| `osm_region_catalog` | `async (app) -> Result<OsmRegionCatalog, String>` | Catalogue `regions.json` avec pays (code ISO et libellé), continent, filename, présence locale, taille et date. `present = false` si le catalogue ou le dossier manque. |
-| `osm_region_size` | `async (app, region_id: String) -> Result<OsmRegionProbe, String>` | Taille distante via HEAD `Content-Length` (peut être `null`) et espace disponible. |
-| `osm_region_geometry` | `async (app, region_id: String) -> Result<Option<OsmRegionGeometry>, String>` | Géométrie GeoJSON de la région (géométrie complète de l'index, ou polygone de sa bbox si `regions-geometry.json` est absent), avec sa bbox pour le cadrage et `approximate`. |
-| `osm_present_region_geometries` | `async (app) -> Result<Vec<OsmPresentRegionGeometry>, String>` | Géométries des régions dont le PBF est présent, avec leur état `green`/`yellow`/`orange` pour l'aperçu cartographique. |
-| `osm_download` | `async (app, region_id: String, renew: Option<bool>, ignore_size_limit: Option<bool>) -> Result<OsmDownloadResult, String>` | Télécharge ou renouvelle un PBF. Refuse si la taille distante est inconnue, si le plafond `Osm.Fichiers.tailleMaxPbf` est dépassé (sauf `ignoreSizeLimit`) ou si l'espace libre est insuffisant. |
-| `osm_delete` | `async (app, filename: String) -> Result<(), String>` | Supprime un PBF après validation stricte du nom (pas de chemin, extension `pbf`, aucun `regions.json`). |
-| `osm_catalog_refresh` | `async (app) -> Result<OsmRegionCatalog, String>` | Retélécharge l'index Geofabrik et réécrit `regions.json` **et** `regions-geometry.json` atomiquement, avec progression. |
-
-**Types principaux** :
-
-```rust
-pub struct OsmSupportOverview {
-    pub configured: bool, pub readable: bool, pub usb_missing: bool,
-    pub folder: Option<String>, pub regions_present: bool,
-    pub regions_version: Option<String>, pub free_bytes: Option<u64>,
-    pub total_bytes: Option<u64>, pub max_pbf_mb: u64,
-    pub max_validity_months: u32, pub renewal_weeks: u32,
-    pub state: String,              // not_configured, usb_missing, empty, green, yellow, orange
-    pub files: Vec<OsmFileStatus>, pub total_size_bytes: u64,
-    pub message: Option<String>,
-}
-
-pub struct OsmFileStatus {
-    pub filename: String, pub region_id: Option<String>,
-    pub region_name: Option<String>, pub country_code: Option<String>,
-    pub country_name: Option<String>, pub continent: Option<String>,
-    pub continent_name: Option<String>, pub size_bytes: u64,
-    pub created_at: Option<String>,
-    pub date_source: String,        // pbf, created, modified, unknown
-    pub age_days: i64, pub renewal_days: i64, pub days_remaining: i64,
-    pub validity_days_remaining: Option<i64>, pub state: String, // green, yellow, orange
-}
-
-pub struct OsmRegionOption {
-    pub id: String, pub name: String,
-    pub country_code: Option<String>, pub country_name: Option<String>,
-    pub continent: Option<String>, pub continent_name: Option<String>,
-    pub pbf_filename: String, pub size_mb: Option<f64>,
-    pub present: bool, pub local_size_bytes: Option<u64>,
-    pub local_created_at: Option<String>,
-}
-
-pub struct OsmRegionGeometry {
-    pub region_id: String, pub bbox: [f64; 4],
-    pub geometry: serde_json::Value,     // GeoJSON Polygon/MultiPolygon
-    pub approximate: bool,               // true si repli bbox
-}
-
-pub struct OsmPresentRegionGeometry {
-    pub region_id: String, pub state: String,
-    pub bbox: [f64; 4], pub geometry: serde_json::Value,
-    pub approximate: bool,
-}
-
-pub struct OsmRegionProbe { pub bytes: Option<u64>, pub available_bytes: Option<u64> }
-pub struct OsmDownloadResult { pub filename: String, pub size_bytes: u64 }
-pub struct OsmProgress {
-    pub stage: String,                    // catalog, download
-    pub region_id: Option<String>, pub region_name: Option<String>,
-    pub filename: Option<String>, pub bytes_done: u64,
-    pub bytes_total: u64, pub percent: f64,
-}
-```
-
-**Événement** : `osm-progress` (`{ stage, regionId, regionName, filename, bytesDone, bytesTotal, percent }`).
 
 ## Exemples d'appel côté frontend
 

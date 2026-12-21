@@ -229,7 +229,6 @@ fn commit_writes_the_file_and_waits_for_validation() {
     assert!(!result.outside_coverage);
     assert_eq!(result.dataset_id, "ds-test");
     assert_eq!(result.file.tunnels.len(), 2);
-    assert!(result.file.pbf_files.is_empty());
     assert!(result
         .file
         .tunnels

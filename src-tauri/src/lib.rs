@@ -15,7 +15,6 @@ mod gpx_tunnels;
 mod hermes;
 mod weather;
 mod tailscale;
-mod osm;
 mod trace_info;
 mod remote;
 
@@ -126,7 +125,6 @@ pub fn run() {
             gpx_multiride::commands::multiride_set_passage_bounds,
             gpx_multiride::commands::multiride_undo_segment,
             gpx_multiride::commands::multiride_reset,
-            gpx_communes::commands::communes_detect,
             gpx_communes::commands::communes_detect_hermes,
             gpx_communes::commands::communes_load,
             gpx_communes::commands::communes_reset,
@@ -136,12 +134,8 @@ pub fn run() {
             gpx_altimetrie::commands::altimetrie_save,
             gpx_altimetrie::commands::altimetrie_save_examination,
             gpx_tunnels::commands::tunnels_load,
-            gpx_tunnels::commands::tunnels_requirements,
-            gpx_tunnels::commands::tunnels_prepare,
-            gpx_tunnels::commands::tunnels_detect,
             gpx_tunnels::commands::tunnels_detect_hermes,
             gpx_tunnels::commands::tunnels_save,
-            gpx_tunnels::commands::tunnels_support_status,
             gpx_tunnels::commands::pick_directory,
             hermes::commands::hermes_ping,
             hermes::commands::hermes_system_ping,
@@ -181,14 +175,6 @@ pub fn run() {
             remote::remote_remove_ip,
             remote::remote_kick_device,
             remote::remote_push_event,
-            osm::commands::osm_support_overview,
-            osm::commands::osm_region_catalog,
-            osm::commands::osm_region_size,
-            osm::commands::osm_region_geometry,
-            osm::commands::osm_present_region_geometries,
-            osm::commands::osm_download,
-            osm::commands::osm_delete,
-            osm::commands::osm_catalog_refresh,
             trace_info::get_trace_info,
             weather::commands::weather_load,
             weather::commands::weather_save_groups,

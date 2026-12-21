@@ -28,11 +28,10 @@ use crate::gpx_multiride::identity as multiride_identity;
 use crate::gpx_multiride::types::{
     segments_all_treated, MultirideArchive, MultiridePassage, MultiridePoint,
 };
-use crate::gpx_tunnels::commands::normalize_tunnels;
+use crate::gpx_tunnels::commands::{load_trace_points, normalize_tunnels};
 use crate::gpx_tunnels::elevation::{self, TraceAxis};
 use crate::gpx_tunnels::file as tunnels_file;
 use crate::gpx_tunnels::identity as tunnels_identity;
-use crate::gpx_tunnels::pipeline as tunnels_pipeline;
 use crate::gpx_tunnels::types::{Tunnel, TunnelFile};
 use crate::import_gpx::{get_traces_path, update_registry, variant_gpx_path};
 
@@ -738,8 +737,8 @@ pub(crate) fn push_tunnels(
     if !main_gpx.exists() || !alt_gpx.exists() {
         return Ok(TunnelSyncStats::default());
     }
-    let main_points = tunnels_pipeline::load_points(&main_gpx)?;
-    let alt_points = tunnels_pipeline::load_points(&alt_gpx)?;
+    let main_points = load_trace_points(&main_gpx)?;
+    let alt_points = load_trace_points(&alt_gpx)?;
 
     let mut main_file = main_file;
     let mut alt_file = alt_file;
@@ -781,7 +780,6 @@ pub(crate) fn push_tunnels(
         trace_id: trace_id.to_string(),
         detected_at: alt_file.detected_at.clone(),
         updated_at: iso_now(),
-        pbf_files: alt_file.pbf_files.clone(),
         params: alt_file.params.clone(),
         tunnels,
         elevation_backups: outcome.backups,
@@ -1568,14 +1566,10 @@ mod tunnel_tests {
             way_id: None,
             way_ids: Vec::new(),
             name: None,
-            highway: None,
-            tunnel_type: None,
             start_km,
             end_km,
             length_m: (end_km - start_km) * 1000.0,
             detection_method: "manual".to_string(),
-            max_distance_m: None,
-            max_angle_diff_deg: None,
             group_id: group.map(str::to_string),
             valide,
             origin_key: key.map(str::to_string),
@@ -1588,7 +1582,6 @@ mod tunnel_tests {
             trace_id: "trace-test".to_string(),
             detected_at: None,
             updated_at: "2026-01-01T00:00:00Z".to_string(),
-            pbf_files: Vec::new(),
             params: TunnelParams::default(),
             tunnels,
             elevation_backups: Vec::new(),

@@ -12,20 +12,15 @@
 //! - `file` — lecture/écriture atomique et tolérante ;
 //! - `hermes` — conversion et commit de la détection par le serveur (moteur
 //!   nominal) ;
-//! - `pbf`, `regions`, `download`, `pipeline`, `commands` — acquisition OSM et
-//!   matching **locaux** (moteur dormant depuis l'intégration de hermes).
+//! - `commands` — commandes Tauri du module.
 
 pub mod commands;
-pub mod download;
 pub mod elevation;
 pub mod file;
 pub mod geometry;
 pub mod hermes;
 pub(crate) mod identity;
 pub mod params;
-pub mod pbf;
-pub mod pipeline;
-pub mod regions;
 pub mod types;
 
 #[cfg(test)]

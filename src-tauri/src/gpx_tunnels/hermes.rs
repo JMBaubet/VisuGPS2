@@ -1,9 +1,9 @@
 //! Moteur **hermes** de la détection des tunnels.
 //!
-//! Depuis l'intégration du serveur, la recherche ne lit plus les PBF de la clé
-//! USB : les points de la trace partent vers `POST /tunnels/detect`, qui renvoie
-//! les tunnels déjà appariés par `map_matching_2`. Ce module porte les deux
-//! traitements locaux qui entourent cet appel :
+//! La recherche ne lit plus de PBF local : les points de la trace partent vers
+//! `POST /tunnels/detect`, qui renvoie les tunnels déjà appariés par
+//! `map_matching_2`. Ce module porte les deux traitements locaux qui entourent
+//! cet appel :
 //!
 //! - la **conversion** de la réponse `camelCase` du serveur vers le contrat de
 //!   `tunnels.json` (bornes arrondies au mètre, longueur recalculée,
@@ -36,10 +36,8 @@ use super::types::{
 const ALTIMETRIC_CHECK: bool = false;
 const ALTIMETRIC_TOLERANCE_M: f64 = 30.0;
 
-/// Construit la requête de détection : identifiants, points 2D et réglages qui
-/// gardent un sens côté client. Seule `minLengthM` provient des paramètres ;
-/// `distanceTolerance`, `angleTolerance`, etc. ne pilotent que le moteur local
-/// dormant.
+/// Construit la requête de détection : identifiants, points 2D et longueur
+/// minimale transmise au serveur.
 pub fn build_detection_request(
     trace_id: &str,
     dataset_id: &str,
@@ -143,16 +141,10 @@ pub fn tunnels_from_hermes(source: &[HermesTunnel]) -> Vec<Tunnel> {
                     .name
                     .clone()
                     .filter(|name| !name.trim().is_empty()),
-                // Le serveur ne publie ni `highway` ni `tunnelType` : ces tags
-                // restaient informatifs dans le fichier du moteur local.
-                highway: None,
-                tunnel_type: None,
                 start_km,
                 end_km,
                 length_m: round_dec((end_km - start_km) * 1000.0, 1),
                 detection_method: "osm".to_string(),
-                max_distance_m: None,
-                max_angle_diff_deg: None,
                 // Le `groupId` serveur est une identité **physique** répétée à
                 // chaque passage : il ne doit jamais devenir une fusion locale.
                 group_id: None,
@@ -280,8 +272,6 @@ pub fn commit_hermes_detection_variant_with_points(
         trace_id: trace_id.to_string(),
         detected_at: Some(detected_at),
         updated_at: now,
-        // Aucun PBF local n'a participé : le dataset servi est la seule source.
-        pbf_files: Vec::new(),
         params: params.clone(),
         tunnels,
         // Une détection remplace le fichier : les lissages précédents ont été

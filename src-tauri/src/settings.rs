@@ -444,36 +444,6 @@ fn remove_toml_value_by_path(table: &mut toml::Table, path: &str) -> bool {
     false
 }
 
-/// Migre les surcharges historiques du support OSM (`Tunnels.Support.*`) vers
-/// le namespace partagé `Osm.Fichiers.*`.
-///
-/// - clé historique seule : la valeur est copiée vers la nouvelle clé ;
-/// - nouvelle clé déjà présente : l'ancienne surcharge, devenue morte, est
-///   supprimée (la nouvelle clé est prioritaire, comme dans le lecteur) ;
-/// - aucune clé : aucun changement.
-///
-/// Retourne `true` si la table a été modifiée.
-fn migrate_legacy_osm_overrides(overrides: &mut toml::Table) -> bool {
-    let mut changed = false;
-    for (old_path, new_path) in [
-        ("Tunnels.Support.dossierPbf", "Osm.Fichiers.dossierPbf"),
-        ("Tunnels.Support.tailleMaxPbf", "Osm.Fichiers.tailleMaxPbf"),
-    ] {
-        let Some(old_value) = get_toml_value_by_path(overrides, old_path).cloned() else {
-            continue;
-        };
-        if get_toml_value_by_path(overrides, new_path).is_none() {
-            set_toml_value_by_path(overrides, new_path, old_value);
-        }
-        remove_toml_value_by_path(overrides, old_path);
-        changed = true;
-    }
-    if changed {
-        prune_empty_tables(overrides);
-    }
-    changed
-}
-
 /// Migre les anciennes échelles météo vers leurs sous-ensembles par paramètre.
 ///
 /// Le vent et les rafales partagent désormais l'échelle `Vent` : les anciennes
@@ -737,16 +707,10 @@ pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<Settings
         toml::Table::new()
     };
 
-    // Le dossier et le plafond du support OSM sont passés de
-    // `Tunnels.Support.*` à `Osm.Fichiers.*`. La migration est faite au
-    // démarrage pour que le drawer affiche les valeurs réellement utilisées ;
-    // un échec d'écriture n'empêche pas l'application de démarrer, la table en
-    // mémoire étant déjà migrée.
-    let migrated_osm = migrate_legacy_osm_overrides(&mut user_overrides);
     let migrated_weather = migrate_legacy_weather_overrides(&mut user_overrides);
     let migrated_captains =
         seed_captains_from_legacy_storage(&mode_dir, &mut user_overrides);
-    if migrated_osm || migrated_weather || migrated_captains {
+    if migrated_weather || migrated_captains {
         match toml::to_string(&user_overrides) {
             Ok(toml_str) => {
                 if let Err(error) = std::fs::write(&config_path, toml_str) {
@@ -757,8 +721,7 @@ pub fn init_settings_state(app_handle: &AppHandle) -> Result<Arc<RwLock<Settings
                     );
                 } else {
                     println!(
-                        "[settings] surcharges migrées (OSM={}, météo={}, capitaines={}) dans {}",
-                        migrated_osm,
+                        "[settings] surcharges migrées (météo={}, capitaines={}) dans {}",
                         migrated_weather,
                         migrated_captains,
                         config_path.display()
@@ -1339,10 +1302,8 @@ mod tests {
 
     /// Le namespace `Tunnels.*` est déclaré et cohérent avec `_meta`.
     ///
-    /// Les réglages sont accessibles depuis la vue Altimétrie **et** depuis
-    /// l'Accueil (l'icône grise de la carte ouvre le drawer Paramètres). Chaque
-    /// paramètre doit être rattaché à l'un des deux groupes, sans quoi il serait
-    /// invisible.
+    /// Trois réglages : la longueur minimale transmise à hermes, l'écart de
+    /// fusion de l'IHM et l'activation du module.
     #[test]
     fn tunnels_namespace_is_declared_and_consistent() {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -1382,15 +1343,15 @@ mod tests {
             }
         }
 
-        // 2. Huit paramètres, tous rattachés aux deux vues.
+        // 2. Trois paramètres, tous rattachés aux deux vues.
         let tunnel_defs: Vec<_> = defs
             .iter()
             .filter(|definition| definition.path.starts_with("Tunnels."))
             .collect();
         assert_eq!(
             tunnel_defs.len(),
-            8,
-            "8 paramètres `Tunnels.*` attendus : {:?}",
+            3,
+            "3 paramètres `Tunnels.*` attendus : {:?}",
             tunnel_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for definition in &tunnel_defs {
@@ -1413,16 +1374,6 @@ mod tests {
         }
 
         // 3. Types, bornes et défauts structurants.
-        let distance = tunnel_defs
-            .iter()
-            .find(|definition| definition.path == "Tunnels.Detection.distanceTolerance")
-            .expect("paramètre `distanceTolerance` déclaré");
-        assert_eq!(distance.setting_type, "int");
-        assert_eq!(distance.default.as_i64(), Some(20));
-        assert_eq!(distance.min, Some(5.0));
-        assert_eq!(distance.max, Some(50.0));
-        assert_eq!(distance.unit.as_deref(), Some("m"));
-
         let min_length = tunnel_defs
             .iter()
             .find(|definition| definition.path == "Tunnels.Detection.minLength")
@@ -1450,254 +1401,11 @@ mod tests {
         assert_eq!(active.default.as_bool(), Some(true));
     }
 
-    /// Le namespace `Osm.*` est déclaré et cohérent avec `_meta`.
-    ///
-    /// Les fichiers OSM sont partagés par les modules Tunnels et Communes : leur
-    /// gestion vit dans les paramètres de la vue `accueil`, où se trouve
-    /// l'icône d'état de la toolbar. Le dossier et le plafond ont migré depuis
-    /// `Tunnels.Support.*` ; les anciennes surcharges restent lues par
-    /// `gpx_tunnels::params::support_from_settings`.
-    #[test]
-    fn osm_namespace_is_declared_and_consistent() {
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let toml_str = std::fs::read_to_string(format!("{}/settings.default.toml", manifest_dir))
-            .expect("settings.default.toml doit être lisible");
-        let table: toml::Table = toml::from_str(&toml_str)
-            .expect("settings.default.toml doit être du TOML valide");
-
-        let mut defs = Vec::new();
-        flatten_settings(&table, "", &mut defs);
-        let meta = extract_meta(&table);
-
-        // 1. Les deux groupes sont rattachés à l'accueil, avec leur métadonnée.
-        let view = meta
-            .views
-            .get("accueil")
-            .expect("vue `accueil` déclarée");
-        for group in ["Osm.Fichiers", "Osm.Validite"] {
-            assert!(
-                view.groups.iter().any(|candidate| candidate.as_str() == group),
-                "vue `accueil` sans groupe `{}`",
-                group
-            );
-            let metadata = meta
-                .groups
-                .get(group)
-                .unwrap_or_else(|| panic!("groupe `{}` sans métadonnée", group));
-            assert!(metadata.label.is_some(), "groupe `{}` sans libellé", group);
-            assert!(metadata.icon.is_some(), "groupe `{}` sans icône", group);
-        }
-
-        // 2. Les réglages OSM ne sont pas exposés dans l'Altimétrie : ils sont
-        //    gérés depuis l'Accueil, aux côtés de l'icône d'état.
-        let altimetrie = meta
-            .views
-            .get("altimetrie")
-            .expect("vue `altimetrie` déclarée");
-        assert!(
-            !altimetrie
-                .groups
-                .iter()
-                .any(|group| group.starts_with("Osm.")),
-            "les groupes `Osm.*` ne doivent pas apparaître dans l'Altimétrie"
-        );
-
-        // 3. Quatre paramètres, tous rattachés à l'accueil.
-        let osm_defs: Vec<_> = defs
-            .iter()
-            .filter(|definition| definition.path.starts_with("Osm."))
-            .collect();
-        assert_eq!(
-            osm_defs.len(),
-            4,
-            "4 paramètres `Osm.*` attendus : {:?}",
-            osm_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
-        );
-        for definition in &osm_defs {
-            let group = definition
-                .path
-                .split('.')
-                .take(2)
-                .collect::<Vec<_>>()
-                .join(".");
-            assert!(
-                view.groups.contains(&group),
-                "paramètre `{}` absent de la vue accueil",
-                definition.path
-            );
-        }
-
-        // 4. Types, bornes, unités et défauts structurants.
-        let folder = osm_defs
-            .iter()
-            .find(|definition| definition.path == "Osm.Fichiers.dossierPbf")
-            .expect("paramètre `dossierPbf` déclaré");
-        assert_eq!(folder.setting_type, "directory");
-        assert_eq!(folder.default.as_str(), Some(""));
-
-        let max_size = osm_defs
-            .iter()
-            .find(|definition| definition.path == "Osm.Fichiers.tailleMaxPbf")
-            .expect("paramètre `tailleMaxPbf` déclaré");
-        assert_eq!(max_size.setting_type, "int");
-        assert_eq!(max_size.default.as_i64(), Some(500));
-        assert_eq!(max_size.min, Some(0.0));
-        assert_eq!(max_size.max, Some(10000.0));
-        assert_eq!(max_size.unit.as_deref(), Some("Mo"));
-
-        let max_validity = osm_defs
-            .iter()
-            .find(|definition| definition.path == "Osm.Validite.dureeMaxMois")
-            .expect("paramètre `dureeMaxMois` déclaré");
-        assert_eq!(max_validity.setting_type, "int");
-        assert_eq!(max_validity.default.as_i64(), Some(12));
-        assert_eq!(max_validity.min, Some(6.0));
-        assert_eq!(max_validity.max, Some(36.0));
-        assert_eq!(max_validity.unit.as_deref(), Some("mois"));
-
-        let renewal = osm_defs
-            .iter()
-            .find(|definition| {
-                definition.path == "Osm.Validite.renouvellementSemaines"
-            })
-            .expect("paramètre `renouvellementSemaines` déclaré");
-        assert_eq!(renewal.setting_type, "int");
-        assert_eq!(renewal.default.as_i64(), Some(8));
-        assert_eq!(renewal.min, Some(4.0));
-        assert_eq!(renewal.max, Some(52.0));
-        assert_eq!(renewal.unit.as_deref(), Some("semaines"));
-    }
-
-    #[test]
-    fn legacy_osm_overrides_are_migrated_to_the_shared_namespace() {
-        let mut overrides: toml::Table = toml::from_str(
-            r#"
-            [Tunnels.Support]
-            dossierPbf = "/Volumes/USB/osm-data"
-            tailleMaxPbf = 1200
-            actif = false
-            "#,
-        )
-        .expect("TOML historique");
-
-        assert!(migrate_legacy_osm_overrides(&mut overrides));
-        assert_eq!(
-            get_toml_value_by_path(&overrides, "Osm.Fichiers.dossierPbf")
-                .and_then(|value| value.as_str()),
-            Some("/Volumes/USB/osm-data")
-        );
-        assert_eq!(
-            get_toml_value_by_path(&overrides, "Osm.Fichiers.tailleMaxPbf")
-                .and_then(|value| value.as_integer()),
-            Some(1200)
-        );
-        assert!(
-            get_toml_value_by_path(&overrides, "Tunnels.Support.dossierPbf").is_none()
-        );
-        assert!(
-            get_toml_value_by_path(&overrides, "Tunnels.Support.tailleMaxPbf").is_none()
-        );
-        assert_eq!(
-            get_toml_value_by_path(&overrides, "Tunnels.Support.actif")
-                .and_then(|value| value.as_bool()),
-            Some(false)
-        );
-        assert!(!migrate_legacy_osm_overrides(&mut overrides));
-    }
-
-    #[test]
-    fn new_osm_overrides_supersede_legacy_values() {
-        let mut overrides: toml::Table = toml::from_str(
-            r#"
-            [Osm.Fichiers]
-            dossierPbf = "/Volumes/NEW/osm-data"
-            tailleMaxPbf = 300
-
-            [Tunnels.Support]
-            dossierPbf = "/Volumes/OLD/osm-data"
-            tailleMaxPbf = 1200
-            "#,
-        )
-        .expect("TOML mixte");
-
-        assert!(migrate_legacy_osm_overrides(&mut overrides));
-        assert_eq!(
-            get_toml_value_by_path(&overrides, "Osm.Fichiers.dossierPbf")
-                .and_then(|value| value.as_str()),
-            Some("/Volumes/NEW/osm-data")
-        );
-        assert_eq!(
-            get_toml_value_by_path(&overrides, "Osm.Fichiers.tailleMaxPbf")
-                .and_then(|value| value.as_integer()),
-            Some(300)
-        );
-        assert!(
-            get_toml_value_by_path(&overrides, "Tunnels.Support.dossierPbf").is_none()
-        );
-        assert!(
-            overrides.get("Tunnels").is_none(),
-            "la table `Tunnels` devenue vide doit être supprimée"
-        );
-    }
-
-    #[test]
-    fn legacy_weather_overrides_are_migrated_to_parameter_subgroups() {
-        let mut overrides: toml::Table = toml::from_str(
-            r#"
-            [Weather.Visualisation.Echelles]
-            temperatureMin = 2.0
-            windMax = 100.0
-            precipEchelle = "manuel"
-            gustMax = 120.0
-            "#,
-        )
-        .unwrap();
-
-        assert!(migrate_legacy_weather_overrides(&mut overrides));
-        assert_eq!(
-            get_toml_value_by_path(
-                &overrides,
-                "Weather.Visualisation.Echelles.Temperature.min"
-            )
-            .and_then(|value| value.as_float()),
-            Some(2.0)
-        );
-        assert_eq!(
-            get_toml_value_by_path(
-                &overrides,
-                "Weather.Visualisation.Echelles.Vent.max"
-            )
-            .and_then(|value| value.as_float()),
-            Some(100.0)
-        );
-        assert_eq!(
-            get_toml_value_by_path(
-                &overrides,
-                "Weather.Visualisation.Echelles.Precipitations.echelle"
-            )
-            .and_then(|value| value.as_str()),
-            Some("manuel")
-        );
-        for old_path in [
-            "Weather.Visualisation.Echelles.temperatureMin",
-            "Weather.Visualisation.Echelles.windMax",
-            "Weather.Visualisation.Echelles.precipEchelle",
-            "Weather.Visualisation.Echelles.gustMax",
-        ] {
-            assert!(
-                get_toml_value_by_path(&overrides, old_path).is_none(),
-                "ancienne clé `{old_path}` encore présente"
-            );
-        }
-        assert!(!migrate_legacy_weather_overrides(&mut overrides));
-    }
-
     /// Le namespace `Communes.*` est déclaré et cohérent avec `_meta`.
     ///
-    /// La détection des communes n'a **pas de vue dédiée** : elle se déclenche
-    /// depuis la carte d'un circuit, sur l'accueil — c'est donc le groupe de la
-    /// vue `accueil` qui porte ses réglages. Chaque paramètre doit y être
-    /// rattaché, sans quoi il serait invisible dans le drawer.
+    /// La détection passe par hermes : seuls le niveau administratif, la
+    /// longueur minimale d'un passage et le seuil d'absorption des passages
+    /// courts restent côté client.
     #[test]
     fn communes_namespace_is_declared_and_consistent() {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -1710,33 +1418,27 @@ mod tests {
         flatten_settings(&table, "", &mut defs);
         let meta = extract_meta(&table);
 
-        // 1. Les deux groupes du module sont rattachés à la vue `accueil` — la
-        //    détection se déclenche depuis la carte d'un circuit, elle n'a pas
-        //    de vue dédiée — et chacun a sa métadonnée d'affichage.
         let accueil = meta.views.get("accueil").expect("vue `accueil` déclarée");
-        for group_id in ["Communes.Detection", "Communes.Overpass"] {
-            assert!(
-                accueil.groups.contains(&group_id.to_string()),
-                "groupe `{group_id}` absent de la vue accueil : {:?}",
-                accueil.groups
-            );
-            let group = meta
-                .groups
-                .get(group_id)
-                .unwrap_or_else(|| panic!("groupe `{group_id}` affiché sans métadonnée"));
-            assert!(group.label.is_some(), "groupe `{group_id}` sans libellé");
-        }
+        let group_id = "Communes.Detection";
+        assert!(
+            accueil.groups.contains(&group_id.to_string()),
+            "groupe `{group_id}` absent de la vue accueil : {:?}",
+            accueil.groups
+        );
+        let group = meta
+            .groups
+            .get(group_id)
+            .unwrap_or_else(|| panic!("groupe `{group_id}` affiché sans métadonnée"));
+        assert!(group.label.is_some(), "groupe `{group_id}` sans libellé");
 
-        // 2. Les neuf réglages du module : huit seuils de détection, un délai
-        //    réseau — chacun rattaché à un groupe affiché par la vue.
         let communes_defs: Vec<_> = defs
             .iter()
             .filter(|d| d.path.starts_with("Communes."))
             .collect();
         assert_eq!(
             communes_defs.len(),
-            9,
-            "9 paramètres `Communes.*` attendus : {:?}",
+            3,
+            "3 paramètres `Communes.*` attendus : {:?}",
             communes_defs.iter().map(|d| &d.path).collect::<Vec<_>>()
         );
         for def in &communes_defs {
@@ -1749,35 +1451,13 @@ mod tests {
             );
         }
 
-        // 3. Types : le niveau administratif est un tag OSM (chaîne), les sept
-        //    autres réglages sont numériques.
         let admin = communes_defs
             .iter()
             .find(|d| d.path == "Communes.Detection.adminLevel")
             .expect("paramètre `Communes.Detection.adminLevel` déclaré");
         assert_eq!(admin.setting_type, "string");
         assert_eq!(admin.default.as_str(), Some("8"));
-        for name in [
-            "bboxBufferDeg",
-            "simplifyTolerance",
-            "targetSamples",
-            "minSampleStepKm",
-            "maxAreaRatio",
-            "minSegmentKm",
-            "minKeepKm",
-        ] {
-            let def = communes_defs
-                .iter()
-                .find(|d| d.path.ends_with(name))
-                .unwrap_or_else(|| panic!("paramètre `Communes.Detection.{name}` absent"));
-            assert!(
-                matches!(def.setting_type.as_str(), "float" | "int"),
-                "`{name}` doit être numérique, vu `{}`",
-                def.setting_type
-            );
-        }
 
-        // 4. Valeurs par défaut du prototype validé.
         let default_of = |name: &str| -> f64 {
             let def = communes_defs
                 .iter()
@@ -1788,11 +1468,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("`{name}` n'a pas de défaut numérique"))
         };
         for (name, expected) in [
-            ("bboxBufferDeg", 0.01),
-            ("simplifyTolerance", 0.00005),
-            ("targetSamples", 2000.0),
-            ("minSampleStepKm", 0.1),
-            ("maxAreaRatio", 10.0),
             ("minSegmentKm", 0.015),
             ("minKeepKm", 0.5),
         ] {
@@ -1802,18 +1477,6 @@ mod tests {
                 "défaut de `{name}` : {value} au lieu de {expected}"
             );
         }
-
-        // 5. Le délai réseau : bornes de la spécification (30 à 300 s, 60 s par
-        //    défaut). Ce n'est pas un seuil de détection, il vit donc dans son
-        //    propre groupe.
-        let delai = communes_defs
-            .iter()
-            .find(|d| d.path == "Communes.Overpass.delaiSec")
-            .expect("paramètre `Communes.Overpass.delaiSec` déclaré");
-        assert_eq!(delai.setting_type, "int");
-        assert_eq!(delai.default.as_i64(), Some(60), "délai par défaut");
-        assert_eq!(delai.min, Some(30.0), "borne basse du délai");
-        assert_eq!(delai.max, Some(300.0), "borne haute du délai");
     }
 
     /// Le namespace `Hermes.*` est déclaré et cohérent avec la vue `_meta`.

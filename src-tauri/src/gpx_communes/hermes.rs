@@ -1,7 +1,7 @@
 //! Moteur **hermes** de la détection des communes.
 //!
-//! Depuis l'intégration du serveur, la détection ne croise plus la trace avec
-//! une réponse Overpass : la géométrie part vers `POST /communes/detect`, qui
+//! La détection ne croise plus la trace avec une réponse Overpass : la
+//! géométrie part vers `POST /communes/detect`, qui
 //! renvoie les passages déjà calculés. Ce module porte les deux traitements
 //! locaux qui entourent cet appel :
 //!
@@ -31,7 +31,7 @@ use super::types::CommunePassage;
 ///
 /// Le serveur calcule ses bornes sur la ligne complète ; on les arrondit au
 /// mètre et on **recalcule** `longueur_km` à partir des bornes arrondies, pour
-/// que l'invariant du fichier — déjà tenu par le moteur Overpass — reste exact
+/// que l'invariant du fichier reste exact
 /// au millimètre près.
 pub fn passages_from_hermes(source: &[HermesCommunePassage]) -> Vec<CommunePassage> {
     source
@@ -52,7 +52,7 @@ pub fn passages_from_hermes(source: &[HermesCommunePassage]) -> Vec<CommunePassa
         .collect()
 }
 
-/// Arrondi au mètre : c'est la précision du fichier historique, et elle absorbe
+/// Arrondi au mètre : c'est la précision du fichier, et elle absorbe
 /// les artefacts binaires du calcul serveur.
 fn round_metre(value: f64) -> f64 {
     (value * 1000.0).round() / 1000.0
@@ -88,8 +88,7 @@ impl Span {
 /// Absorbe les passages plus courts que `min_keep_km` dans leur **voisin le plus
 /// long**, puis recolle les passages adjacents de même commune.
 ///
-/// C'est la règle du moteur historique (`pipeline::merge_short_segments`) : le
-/// serveur hermes rend la segmentation **brute**, où chaque oscillation de la
+/// Le serveur hermes rend la segmentation **brute**, où chaque oscillation de la
 /// trace sur une frontière (quatre allers-retours Nice ↔ Villefranche en 285 m,
 /// par exemple) produit un passage de quelques dizaines de mètres. Les mètres
 /// absorbés sont réattribués au voisin : la couverture de la trace reste
@@ -159,8 +158,7 @@ pub fn smooth_short_passages(passages: &[CommunePassage], min_keep_km: f64) -> V
 
 /// Voisin dans lequel absorber le passage `index`, s'il est absorbable : plus
 /// court que le seuil, non ambigu, et accolé à au moins un voisin non ambigu.
-/// À égalité de longueur, le **précédent** l'emporte, comme dans le moteur
-/// historique.
+/// À égalité de longueur, le **précédent** l'emporte.
 fn absorption_target(spans: &[Span], index: usize, min_keep_km: f64) -> Option<usize> {
     let span = &spans[index];
     if span.ambiguous || span.length() >= min_keep_km {
