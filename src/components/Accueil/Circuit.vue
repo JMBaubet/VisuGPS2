@@ -1101,8 +1101,7 @@ const altitudeStatus = computed<CircuitAltitudeStatus>(() => ({
  * État des tunnels pour cette carte. La file de détection du store Tunnels
  * prime sur le registre : une trace en cours d'analyse via hermes est
  * « pending », même si son ancien fichier portait un autre statut. Le registre
- * porte ensuite `waiting_validate`, `success`, `error`, `outside_coverage` ou
- * les statuts hérités du moteur local (`not_configured`, `missing_pbf`).
+ * porte ensuite `waiting_validate`, `success`, `error` ou `outside_coverage`.
  *
  * `validatedCount` est la somme des groupes entièrement validés : c'est elle,
  * comparée à `count`, qui fait avancer l'icône — pas la validation globale.
@@ -1131,8 +1130,6 @@ const tunnelStatus = computed<CircuitTunnelStatus>(() => {
     status === 'waiting_validate' ||
     status === 'success' ||
     status === 'error' ||
-    status === 'not_configured' ||
-    status === 'missing_pbf' ||
     status === 'outside_coverage'
   ) {
     return {
@@ -1161,8 +1158,6 @@ const alternativeStatus = computed<CircuitAlternativeStatus | null>(() => {
     altTunnelStatus === 'waiting_validate' ||
     altTunnelStatus === 'success' ||
     altTunnelStatus === 'error' ||
-    altTunnelStatus === 'not_configured' ||
-    altTunnelStatus === 'missing_pbf' ||
     altTunnelStatus === 'outside_coverage'
       ? {
           state: altTunnelStatus as TunnelStatusState,

@@ -6,7 +6,6 @@ import { useAppStore } from '../../stores/app'
 import { useTailscaleStore } from '../../stores/tailscale'
 import ModeExecutionBtnToggle from '../ModeExecutionBtnToggle.vue'
 import HermesStatusChip from './HermesStatusChip.vue'
-import OsmStatusButton from './OsmStatusButton.vue'
 import RemoteStatusButton from './RemoteStatusButton.vue'
 
 const appStore = useAppStore()
@@ -73,8 +72,6 @@ onUnmounted(() => {
 
     <RemoteStatusButton />
 
-    <OsmStatusButton />
-
     <v-btn
       :icon="props.theme === 'light' ? 'mdi-weather-sunny' : 'mdi-weather-night'"
       slim
@@ -116,4 +113,3 @@ onUnmounted(() => {
     </v-dialog>
   </v-app-bar>
 </template>
-

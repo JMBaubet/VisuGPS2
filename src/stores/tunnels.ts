@@ -14,15 +14,12 @@
  * bilan est regroupé en une notification par catégorie (succès, hors couverture,
  * échecs) et l'état final vit dans le registre (`tunnels_status`).
  *
- * Le moteur local (PBF de la clé USB) reste exposé — `support`,
- * `requirements`, `progress`, `refreshSupport`, `refreshRequirements`,
- * `bindProgress` — mais n'est plus appelé par le flux nominal.
+ * La détection passe uniquement par le serveur hermes.
  */
 
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
 
 import { parseHermesError } from '../utils/hermes'
 import {
@@ -34,6 +31,7 @@ import {
 } from '../utils/altimetrieTunnels'
 import { useAltimetrieStore } from './altimetrie'
 import { useHermesStore } from './hermes'
+import { useSettingsStore } from './settings'
 import { useTracesStore } from './traces'
 import type { TraceVariant } from './traces'
 import { useUiStore } from './ui'
@@ -41,18 +39,8 @@ import { useUiStore } from './ui'
 // ─── Types (miroir des structs Rust, camelCase) ───────────────────────
 
 export interface TunnelParams {
-  distanceToleranceM: number
-  angleToleranceDeg: number
-  bboxMarginM: number
-  bearingWindowM: number
-  minRunLength: number
   /** Longueur minimale d'un tunnel détecté (m). */
   minLengthM: number
-}
-
-export interface PbfFileRef {
-  name: string
-  modifiedAt?: string | null
 }
 
 export interface Tunnel {
@@ -61,14 +49,10 @@ export interface Tunnel {
   /** Ways OSM couvertes par le tunnel logique (détection hermes). */
   wayIds?: string[] | null
   name?: string | null
-  highway?: string | null
-  tunnelType?: string | null
   startKm: number
   endKm: number
   lengthM: number
   detectionMethod: 'osm' | 'manual' | string
-  maxDistanceM?: number | null
-  maxAngleDiffDeg?: number | null
   groupId?: string | null
   /** L'élément a été examiné et accepté (marqueur d'avancement, et gel des bornes). */
   valide: boolean
@@ -81,7 +65,6 @@ export interface TunnelFile {
   traceId: string
   detectedAt?: string | null
   updatedAt: string
-  pbfFiles: PbfFileRef[]
   params: TunnelParams
   tunnels: Tunnel[]
   /** Altitudes d'origine des points lissés sous les tunnels validés. */
@@ -127,49 +110,6 @@ export interface TunnelBoundsDraft {
   endKm: number
 }
 
-export interface TunnelRequirementRegion {
-  id: string
-  name: string
-  pbfFilename: string
-  sizeMb?: number | null
-  present: boolean
-  /** PBF manquant au-dessus du plafond configuré. */
-  tooLarge: boolean
-}
-
-export interface TunnelRequirements {
-  readiness: string
-  folder: string | null
-  regions: TunnelRequirementRegion[]
-  missingCount: number
-  message?: string | null
-}
-
-export interface TunnelSupportStatus {
-  active: boolean
-  configured: boolean
-  folder: string | null
-  readable: boolean
-  regionsPresent: boolean
-  regionsVersion: string | null
-  pbfCount: number
-}
-
-export interface TunnelProgress {
-  traceId: string
-  stage: 'regions' | 'pbf' | 'detect' | string
-  region?: string | null
-  filename?: string | null
-  bytesDone: number
-  bytesTotal: number
-  percent: number
-}
-
-export interface TunnelPrepareResult {
-  file: TunnelFile
-  status: string
-}
-
 /**
  * Retour de `tunnels_detect_hermes` : le fichier écrit, le statut posé au
  * registre, le dataset servi et le verdict de couverture.
@@ -199,22 +139,7 @@ function jobKey(traceId: string, variant: TraceVariant): string {
 // ─── Constantes ───────────────────────────────────────────────────────
 
 const DEFAULT_TUNNEL_PARAMS: TunnelParams = {
-  distanceToleranceM: 20,
-  angleToleranceDeg: 25,
-  bboxMarginM: 500,
-  bearingWindowM: 30,
-  minRunLength: 2,
   minLengthM: 25,
-}
-
-const DEFAULT_SUPPORT: TunnelSupportStatus = {
-  active: true,
-  configured: false,
-  folder: null,
-  readable: false,
-  regionsPresent: false,
-  regionsVersion: null,
-  pbfCount: 0,
 }
 
 let tunnelIdCounter = 0
@@ -244,7 +169,6 @@ function emptyFile(traceId: string): TunnelFile {
     traceId,
     detectedAt: null,
     updatedAt: '',
-    pbfFiles: [],
     params: { ...DEFAULT_TUNNEL_PARAMS },
     tunnels: [],
   }
@@ -262,6 +186,7 @@ function isTerminalStatus(status: string | null | undefined): boolean {
 export const useTunnelsStore = defineStore('tunnels', () => {
   const ui = useUiStore()
   const hermes = useHermesStore()
+  const settings = useSettingsStore()
 
   // ─── État de vue ───────────────────────────────────────────────────
   const file = ref<TunnelFile | null>(null)
@@ -275,18 +200,14 @@ export const useTunnelsStore = defineStore('tunnels', () => {
   const viewTraceId = ref<string | null>(null)
   /** Source de la vue : fichiers et GPX principaux ou alternatifs. */
   const viewVariant = ref<TraceVariant>('main')
-  const requirements = ref<TunnelRequirements | null>(null)
   const loadError = ref<string | null>(null)
 
-  // ─── File d'attente et support ─────────────────────────────────────
+  // ─── File d'attente ────────────────────────────────────────────────
   const queue = ref<QueueItem[]>([])
   const currentTraceId = ref<string | null>(null)
   /** Source en cours de détection (principale ou alternative). */
   const currentVariant = ref<TraceVariant>('main')
   const isRunning = ref(false)
-  const progress = ref<TunnelProgress | null>(null)
-  const support = ref<TunnelSupportStatus>({ ...DEFAULT_SUPPORT })
-  const supportLoaded = ref(false)
   const lastError = ref<string | null>(null)
   const lastErrorTraceId = ref<string | null>(null)
   /**
@@ -302,7 +223,6 @@ export const useTunnelsStore = defineStore('tunnels', () => {
   const forced = new Set<string>()
   /** Chaîne des écritures : un commit part après le précédent. */
   let commitChain: Promise<unknown> = Promise.resolve()
-  let progressBound = false
 
   // ─── Getters ───────────────────────────────────────────────────────
 
@@ -376,10 +296,6 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     )
   }
 
-  function progressFor(traceId: string): TunnelProgress | null {
-    return progress.value?.traceId === traceId ? progress.value : null
-  }
-
   /** Dataset dont la source est sortie à la dernière détection, ou `null`. */
   function outsideCoverageDataset(
     traceId: string,
@@ -388,7 +304,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     return outsideCoverage.value[jobKey(traceId, variant)] ?? null
   }
 
-  // ─── Chargement et support ─────────────────────────────────────────
+  // ─── Chargement ────────────────────────────────────────────────────
 
   async function loadOrCreate(
     traceId: string,
@@ -435,29 +351,6 @@ export const useTunnelsStore = defineStore('tunnels', () => {
       console.error(`[tunnels] Chargement impossible pour ${traceId} :`, error)
     } finally {
       loading.value = false
-    }
-  }
-
-  async function refreshSupport(): Promise<void> {
-    try {
-      support.value = await invoke<TunnelSupportStatus>('tunnels_support_status')
-    } catch (error) {
-      console.error('[tunnels] État du support OSM illisible :', error)
-      support.value = { ...DEFAULT_SUPPORT }
-    } finally {
-      supportLoaded.value = true
-    }
-  }
-
-  async function refreshRequirements(traceId: string): Promise<void> {
-    try {
-      const result = await invoke<TunnelRequirements>('tunnels_requirements', {
-        traceId,
-      })
-      if (viewTraceId.value === traceId) requirements.value = result
-    } catch (error) {
-      console.error(`[tunnels] Ressources OSM illisibles pour ${traceId} :`, error)
-      if (viewTraceId.value === traceId) requirements.value = null
     }
   }
 
@@ -796,7 +689,6 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     boundsDraft.value = null
     viewTraceId.value = null
     viewVariant.value = 'main'
-    requirements.value = null
     loadError.value = null
     lastError.value = null
     lastErrorTraceId.value = null
@@ -827,8 +719,13 @@ export const useTunnelsStore = defineStore('tunnels', () => {
    * commutateur du module, même si le moteur est désormais hermes.
    */
   async function featureEnabled(reason: RunReason): Promise<boolean> {
-    if (!supportLoaded.value) await refreshSupport()
-    if (support.value.active) return true
+    let active = true
+    try {
+      active = Boolean(await settings.getSettingValue('Tunnels.Support.actif'))
+    } catch (error) {
+      console.error('[tunnels] Activation du module illisible :', error)
+    }
+    if (active) return true
     if (reason === 'request') {
       ui.showWarning('La détection des tunnels est désactivée dans les paramètres.')
     }
@@ -901,7 +798,6 @@ export const useTunnelsStore = defineStore('tunnels', () => {
 
         currentTraceId.value = traceId
         currentVariant.value = item.variant
-        progress.value = null
         lastError.value = null
         lastErrorTraceId.value = null
 
@@ -963,15 +859,12 @@ export const useTunnelsStore = defineStore('tunnels', () => {
             `[tunnels] Détection impossible pour « ${label} » [${parsed.code}] : ${parsed.message}`,
           )
           await tracesStore.loadTraces()
-        } finally {
-          progress.value = null
         }
       }
     } finally {
       isRunning.value = false
       currentTraceId.value = null
       currentVariant.value = 'main'
-      progress.value = null
       report(done, failures, uncovered)
     }
   }
@@ -1026,8 +919,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
    * Appelée aussi au retour du service hermes.
    */
   async function startCatchUp(): Promise<void> {
-    await refreshSupport()
-    if (!support.value.active) return
+    if (!(await featureEnabled('catch-up'))) return
 
     const tracesStore = useTracesStore()
     await tracesStore.loadTraces()
@@ -1049,25 +941,6 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     void runQueue('catch-up')
   }
 
-  async function bindProgress(): Promise<void> {
-    if (progressBound) return
-    progressBound = true
-    try {
-      await listen<TunnelProgress>('tunnels-progress', event => {
-        const payload = event.payload
-        if (
-          payload.traceId === currentTraceId.value ||
-          payload.traceId === viewTraceId.value
-        ) {
-          progress.value = payload
-        }
-      })
-    } catch (error) {
-      progressBound = false
-      console.error('[tunnels] Écoute de la progression impossible :', error)
-    }
-  }
-
   return {
     // État de vue
     file,
@@ -1078,16 +951,12 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     dirty,
     selectedTunnelId,
     boundsDraft,
-    requirements,
     loadError,
-    // État de file et support
+    // État de file
     queue,
     currentTraceId,
     currentVariant,
     isRunning,
-    progress,
-    support,
-    supportLoaded,
     lastError,
     lastErrorTraceId,
     // Getters
@@ -1100,12 +969,9 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     selectedTunnelIds,
     isPending,
     isPreparing,
-    progressFor,
     outsideCoverageDataset,
-    // Chargement / support
+    // Chargement
     loadOrCreate,
-    refreshSupport,
-    refreshRequirements,
     // Édition
     selectTunnel,
     createTunnel,
@@ -1123,6 +989,5 @@ export const useTunnelsStore = defineStore('tunnels', () => {
     detect,
     request,
     startCatchUp,
-    bindProgress,
   }
 })

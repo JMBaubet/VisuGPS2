@@ -16,7 +16,7 @@
  * 3. erreur de détection des tunnels ;
  * 4. tunnels de la principale incomplets → orange foncé ;
  * 5. tunnels de l'alternative incomplets → orange clair ;
- * 6. trace hors de la couverture du dataset servi, ou support local absent ;
+ * 6. trace hors de la couverture du dataset servi ;
  * 7. aucune analyse altimétrique → jaune (analyse requise) ;
  * 8. montées de la principale incomplètes → orange foncé ;
  * 9. montées de l'alternative incomplètes → orange clair ;
@@ -32,8 +32,6 @@ export type TunnelStatusState =
   | 'error'
   | 'waiting_validate'
   | 'success'
-  | 'not_configured'
-  | 'missing_pbf'
   | 'outside_coverage'
 
 export type CircuitStatusAction =
@@ -207,33 +205,6 @@ export function computeCircuitStatusDisplay(
       visibility: 'hover',
       tooltip:
         'Trace hors de la couverture du dataset servi — aucun tunnel ne peut être détecté. Cliquez pour ouvrir l’onglet Tunnels.',
-      action: 'altimetrie-tunnels',
-      loading: false,
-    }
-  }
-
-  if (
-    candidate &&
-    !candidate.hasFile &&
-    (candidate.state === 'not_configured' || candidate.state === 'missing_pbf')
-  ) {
-    if (candidate.state === 'missing_pbf') {
-      return {
-        icon: 'mdi-tunnel',
-        color: 'grey',
-        visibility: 'hover',
-        tooltip:
-          "Données OSM manquantes ou en cours de téléchargement. Cliquez pour ouvrir l'onglet Tunnels.",
-        action: 'altimetrie-tunnels',
-        loading: false,
-      }
-    }
-    return {
-      icon: 'mdi-tunnel',
-      color: 'grey',
-      visibility: 'hover',
-      tooltip:
-        "Support OSM non configuré. Cliquez pour ouvrir l'onglet Tunnels et ses paramètres.",
       action: 'altimetrie-tunnels',
       loading: false,
     }
