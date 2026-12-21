@@ -170,7 +170,7 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
 
 **Complétude des passages multiples** (`multiride_complete`) : `true` quand **chaque segment** de la détection a reçu un verdict — approuvé ou écarté. Depuis la validation automatique, `validated` implique `complete` pour une détection non vide ; le champ reste stocké séparément car il est calculé sur les segments et sert au rattrapage. `null` sur un registre antérieur au champ ; `get_traces` le calcule depuis `multiride.json` et le persiste au premier chargement (rattrapage idempotent). La carte du circuit s'en sert pour l'icône `mdi-repeat` : **orange foncé** si la principale a des segments sans verdict, **orange clair** si la principale est complète mais l'alternative non, **verte** quand les deux sont complètes, blanche sans segment.
 
-**Détection des communes** (`communes_status`, `communes_completed`) : `communes_status` est le **tri-état** — `"none"` (aucune description), `"partial"` (description écrite, mais **plus de 5 %** de la trace hors de toute commune : trace hors couverture, ou artefact `communes.geojson` incomplet), `"complete"`. Le booléen hérité `communes_completed` n'est `true` que pour `"complete"` : une détection partielle n'est pas considérée terminée, et la carte du circuit affiche l'icône `mdi-city` en **jaune** (clic : fenêtre de consultation, pour relancer). `communes_status` absent d'un registre antérieur est dérivé de `communes_completed` **au chargement**, sans réécriture. Une trace `"none"` est éligible au rattrapage automatique du lancement ; une trace `"partial"` ne l'est pas — le recalcul est **manuel**. Posés par `communes_detect_hermes` (et le moteur Overpass historique), reposés à `"none"` et `false` par `audit_validate` — le GPX réécrit change la géométrie de la trace — et par `communes_reset`.
+**Détection des communes** (`communes_status`, `communes_completed`) : `communes_status` est le **tri-état** — `"none"` (aucune description), `"partial"` (description écrite, mais **plus de 5 %** de la trace hors de toute commune : trace hors couverture, ou artefact `communes.geojson` incomplet), `"complete"`. Le booléen hérité `communes_completed` n'est `true` que pour `"complete"` : une détection partielle n'est pas considérée terminée, et la carte du circuit affiche l'icône `mdi-city` en **jaune** (clic : fenêtre de consultation, pour relancer). `communes_status` absent d'un registre antérieur est dérivé de `communes_completed` **au chargement**, sans réécriture. Une trace `"none"` est éligible au rattrapage automatique du lancement ; une trace `"partial"` ne l'est pas — le recalcul est **manuel**. Posés par `communes_detect_hermes`, reposés à `"none"` et `false` par `audit_validate` — le GPX réécrit change la géométrie de la trace — et par `communes_reset`.
 
 **Validation de l'altimétrie** (`altimetrie_validated`) : `true` quand l'**opérateur** a sauvegardé l'analyse depuis la vue `/altimetrie` — la première sauvegarde vaut validation du profil et des montées. L'information **absente** vaut `false` : la génération automatique du fichier (import d'une trace propre, validation d'audit) n'est qu'une proposition, elle ne vaut pas validation. Posé par `altimetrie_save`, reposé à `false` par `altimetrie_detect` (recalcul explicite ou génération à l'ouverture) et par `audit_validate` (le GPX réécrit produit une nouvelle analyse). L'icône combinée du circuit ne s'appuie plus sur ce drapeau : elle suit les validations **individuelles** (voir les compteurs ci-dessous).
 
@@ -180,7 +180,7 @@ Tableau JSON de `TraceMetadata`, sérialisé en pretty-print (indentation 2 espa
 
 **D+ lissé** (`altimetrie_dplus_m`) : somme des écarts positifs du **profil lissé** d'`altimetrie.json`, en mètres. C'est le dénivelé que la carte du circuit affiche : les `stats.positive_elevation_m` d'import ne le sont **jamais**, car ils additionnent le bruit altimétrique point à point du GPX (à 13 m de pas médian, 1 m d'écart médian, ils doublent souvent le chiffre d'un outil de routage). Le D+ est indépendant du seuil de détection des montées — une route vallonnée sans montée détectée en a un. Posé par `altimetrie_detect` et `altimetrie_save` ; `null` quand aucune analyse n'existe (la carte n'affiche alors **aucun D+**) ou sur un registre antérieur, auquel cas `get_traces` le calcule depuis le fichier (rattrapage idempotent). Une régénération efface d'abord le champ : si elle échoue, aucun D+ périmé n'est affiché.
 
-**Tunnels** (`tunnels_status`, `tunnels_count`, `tunnels_validated_count`) : `tunnels_status` vaut `waiting_validate` (fichier présent avec au moins un tunnel, pas encore validé par l'opérateur), `success` (validation opérateur, ou détection sans tunnel), `error`, `not_configured` ou `missing_pbf`. `tunnels_count` est le nombre de tunnels **logiques** — un groupe fusionné compte une fois. `tunnels_validated_count` compte les groupes dont **tous** les tronçons portent le marqueur d'examen : l'icône combinée `mdi-tunnel` / `mdi-terrain` compare les deux compteurs — tunnels incomplets de la principale → orange foncé, tous validés côté principale mais incomplets côté alternative → orange clair, puis passage aux montées. Ces champs alimentent la carte sans relire `tunnels.json`. `null` sur un registre antérieur ; `get_traces` fait un rattrapage pour les fichiers déjà présents (`backfill_state`). `audit_validate` les repose à `null` et supprime le fichier, la géométrie ayant changé.
+**Tunnels** (`tunnels_status`, `tunnels_count`, `tunnels_validated_count`) : `tunnels_status` vaut `waiting_validate` (fichier présent avec au moins un tunnel, pas encore validé par l'opérateur), `success` (validation opérateur, ou détection sans tunnel), `outside_coverage` (trace hors du dataset servi, résultat vide non concluant) ou `error`. `tunnels_count` est le nombre de tunnels **logiques** — un groupe fusionné compte une fois. `tunnels_validated_count` compte les groupes dont **tous** les tronçons portent le marqueur d'examen : l'icône combinée `mdi-tunnel` / `mdi-terrain` compare les deux compteurs — tunnels incomplets de la principale → orange foncé, tous validés côté principale mais incomplets côté alternative → orange clair, puis passage aux montées. Ces champs alimentent la carte sans relire `tunnels.json`. `null` sur un registre antérieur ; `get_traces` fait un rattrapage pour les fichiers déjà présents (`backfill_state`). `audit_validate` les repose à `null` et supprime le fichier, la géométrie ayant changé.
 
 **Météo** (`weather_updated_at`) : date ISO 8601 UTC de la dernière
 récupération météo réussie pour ce circuit, toutes sources et dates confondues.
@@ -837,8 +837,7 @@ remontée à l'utilisateur.
 Description des **communes traversées** par la trace, produite par la commande
 `communes_detect_hermes` — le croisement avec les limites administratives
 d'OpenStreetMap est fait par le serveur **hermes** sur le dataset servi
-(`POST /communes/detect`). La commande historique `communes_detect` (Overpass)
-écrit le même format et reste disponible, dormante.
+(`POST /communes/detect`).
 
 ```json
 [
@@ -1033,12 +1032,8 @@ restaurable de la vue `/altimetrie`.
 ### `tunnels.json` — Tunnels détectés et édités
 
 Fichier **unique** du module Tunnels, dans `traces/{trace_id}/tunnels.json`. La
-détection **nominale** passe par le serveur hermes (`POST /tunnels/detect`) : la
-trace n'est jamais mise en ligne, seuls ses points et `minLengthM` sont
-transmis. Le moteur local historique (PBF Geofabrik de la clé USB,
-`Osm.Fichiers.dossierPbf`) reste **dormant** ; ses fichiers (`regions.json`,
-`regions-geometry.json`, `.osm.pbf`) ne sont **jamais** copiés dans le dossier
-de la trace et ne sont plus nécessaires à la détection nominale.
+détection passe par le serveur hermes (`POST /tunnels/detect`) : la trace n'est
+jamais mise en ligne, seuls ses points et `minLengthM` sont transmis.
 
 ```json
 {
@@ -1046,13 +1041,7 @@ de la trace et ne sont plus nécessaires à la détection nominale.
   "traceId": "cd9e49cb-…",
   "detectedAt": "2026-11-25T10:00:00Z",
   "updatedAt": "2026-11-25T10:00:00Z",
-  "pbfFiles": [],
   "params": {
-    "distanceToleranceM": 20,
-    "angleToleranceDeg": 25,
-    "bboxMarginM": 500,
-    "bearingWindowM": 30,
-    "minRunLength": 2,
     "minLengthM": 25
   },
   "tunnels": [
@@ -1088,10 +1077,8 @@ de la trace et ne sont plus nécessaires à la détection nominale.
 
 - `detectedAt` vient de la réponse hermes (`detectedAt`), ou de l'horloge locale
   s'il manque ; `null` pour un fichier créé uniquement par des ajouts manuels.
-  `pbfFiles` est **vide** en mode hermes : le dataset servi est la seule source.
 - `wayIds` liste les ways OSM du tunnel logique (union-find côté serveur) ;
-  `wayId` en conserve la première pour la compatibilité. Les deux champs sont
-  absents des fichiers produits par le moteur local.
+  `wayId` en conserve la première pour la compatibilité.
 - `lengthM` est **dérivé** : le backend le recalcule à partir des bornes, à la
   détection comme à la sauvegarde. Le frontend ne fait jamais foi.
 - `groupId` identifie une **fusion logique manuelle** : les tronçons restent
@@ -1156,102 +1143,6 @@ de la trace et ne sont plus nécessaires à la détection nominale.
   lissé puis supprime `tunnels.json` : la correction devient définitive.
 - **Suppression** : le fichier disparaît avec le dossier de la trace
   (`delete_trace`).
-
-**Support OSM (moteur local dormant)** :
-
-```
-{clé USB}/osm-data/
-├── regions.json                       # catalogue Geofabrik allégé, 554 régions
-├── regions-geometry.json              # géométries GeoJSON des régions (~2,8 Mo)
-├── provence-alpes-cote-d-azur-latest.osm.pbf
-├── monaco-latest.osm.pbf
-└── …                                   # PBF régionaux requis par les traces
-```
-
-Ces fichiers ne servent plus à la détection nominale : ils restent la source du
-moteur local dormant et de la fenêtre de gestion OSM de l'Accueil. Le catalogue
-est produit au premier besoin ; les PBF manquants requis par une trace étaient
-téléchargés en tâche de fond par le moteur local. Aucun fichier OSM n'est
-embarqué dans le binaire.
-
-**`regions.json`** — catalogue allégé produit depuis `index-v1.json` :
-
-```json
-{
-  "version": "2026-10-23T15:27:46Z",
-  "regions": [
-    {
-      "id": "provence-alpes-cote-d-azur",
-      "name": "Provence-Alpes-Côte d'Azur",
-      "country": "france",
-      "parent": "france",
-      "countryCode": "FR",
-      "countryName": "France",
-      "continent": "europe",
-      "continentName": "Europe",
-      "bbox": [4.65, 42.98, 7.72, 45.13],
-      "pbfFilename": "provence-alpes-cote-d-azur-latest.osm.pbf",
-      "pbfUrl": "https://download.geofabrik.de/…"
-    }
-  ]
-}
-```
-
-- `version` est la date de génération du catalogue (ISO 8601).
-- `countryCode` / `countryName` sont résolus via la chaîne `parent` et
-  `iso3166-1:alpha2` ; `continent` / `continentName` remontent la chaîne jusqu'au
-  slug de continent. Les anciens catalogues sans ces champs restent lisibles
-  (`null`), avec un aperçu approximatif et un bandeau de mise à jour.
-- `bbox` sert à la sélection des régions, au cadrage et au repli géométrique.
-
-**`regions-geometry.json`** — géométries GeoJSON de l'index, produites en même
-temps que `regions.json` :
-
-```json
-{
-  "version": "2026-10-23T15:27:46Z",
-  "regions": [
-    {
-      "id": "provence-alpes-cote-d-azur",
-      "geometry": { "type": "Polygon", "coordinates": [[[4.65, 42.98], "…"]] }
-    }
-  ]
-}
-```
-
-Les polygones de l'index Geofabrik (≤ 2 016 points par région) sont conservés en
-entier ; le fichier ne contient que l'identifiant et la géométrie. Il est lu à la
-sélection d'une région et pour l'aperçu des régions présentes. S'il est absent,
-la commande `osm_region_geometry` renvoie le rectangle de la bbox avec
-`approximate = true`.
-
-**Dates et fraîcheur** : l'âge d'un PBF est calculé à partir de
-`osmosis_replication_timestamp` lu dans le premier bloc `OSMHeader` du fichier
-(brut ou compressé zlib), avec repli sur la date de création puis de modification
-du système de fichiers. Le renouvellement est dû à
-`Osm.Validite.renouvellementSemaines` (8 semaines par défaut) ; la fin de vie est
-à `Osm.Validite.dureeMaxMois` (12 mois), l'orange étant atteint à 90 %. Les
-fichiers cachés (`._*.osm.pbf` AppleDouble, noms commençant par `.`) sont ignorés.
-
-**Gestion manuelle** : la fenêtre « Données OSM » de l'Accueil liste les PBF
-visibles triés par continent/pays, permet de renouveler ou supprimer un fichier
-et de télécharger une autre région. La taille distante est lue en HEAD ; le
-plafond `Osm.Fichiers.tailleMaxPbf` et l'espace libre de la clé sont vérifiés
-avant tout téléchargement. Les téléchargements écrivent un `.part` puis
-renomment atomiquement ; une réponse tronquée est rejetée et le `.part` supprimé.
-
-**Paramètres et migration** : `Osm.Fichiers.dossierPbf`,
-`Osm.Fichiers.tailleMaxPbf`, `Osm.Validite.dureeMaxMois` et
-`Osm.Validite.renouvellementSemaines` remplacent les anciennes clés
-`Tunnels.Support.dossierPbf` / `tailleMaxPbf`. Au démarrage,
-`init_settings_state` copie ces surcharges vers `Osm.Fichiers.*` et les retire de
-la configuration ; le lecteur conserve un repli pour les configurations non
-migrées. `Tunnels.Support.actif` reste le seul réglage du groupe
-`Tunnels.Support` et le commutateur du module, y compris pour la détection
-hermes.
-
-> Les paramètres et commandes sont décrits dans
-> [COMMANDS.md](./COMMANDS.md#tunnels-gpx_tunnelscommandsrs).
 
 ### `config.toml` / `config-dev.toml` — Surcharges de paramètres
 
@@ -1325,15 +1216,11 @@ Ce fichier contient également une **table spéciale `[_meta]`** (placée en tê
 
 > **Paramètres « cachés »** : un paramètre n'apparaît pas dans le drawer s'il n'est listé dans **aucun** groupe `_meta` (`system.groups` ou `views.<route>.groups`). C'est le cas du groupe `Carte.Vue.*` (centreLat / centreLng / zoom), écrit automatiquement par la carte Accueil à chaque déplacement/zoom et lu à son montage pour restaurer la dernière vue.
 
-Le schéma compte notamment **18** paramètres `Altimetrie.*`, **8** `Tunnels.*`
-(7 de détection + `Tunnels.Support.actif`), **4** `Osm.*`
-(`Osm.Fichiers.dossierPbf`, `Osm.Fichiers.tailleMaxPbf`,
-`Osm.Validite.dureeMaxMois`, `Osm.Validite.renouvellementSemaines`) et **9**
-`Communes.*`. Les groupes `Osm.Fichiers` / `Osm.Validite` ne sont exposés que
-dans `[_meta.views.accueil]` ; `Tunnels.Detection` / `Tunnels.Support` restent
-visibles dans Accueil **et** Altimétrie. Les anciennes surcharges
-`Tunnels.Support.dossierPbf` / `tailleMaxPbf` sont migrées vers `Osm.Fichiers.*`
-au démarrage (voir la section `regions.json` ci-dessus).
+Le schéma compte notamment **18** paramètres `Altimetrie.*`, **3** `Tunnels.*`
+(`minLength`, `mergeGap`, `Tunnels.Support.actif`) et **3** `Communes.*`
+(`adminLevel`, `minSegmentKm`, `minKeepKm`). `Communes.Detection` est exposé dans
+`[_meta.views.accueil]` ; `Tunnels.Detection` / `Tunnels.Support` restent
+visibles dans Accueil **et** Altimétrie.
 
 ## Résolution des chemins (backend)
 
@@ -1386,4 +1273,4 @@ Tout passe par les commandes Tauri, car **seul le backend connaît le mode d'ex�
 
 ---
 
-**Dernière mise à jour** : 2026-12-19
+**Dernière mise à jour** : 2026-12-21

@@ -143,10 +143,9 @@
       côté Rust — seule source de vérité). Seuls `adminLevel` et
       `minSegmentKm` lui sont transmis ; la trace n'est jamais mise en ligne,
       la commande relit `trace.geojson`.
-- [x] **Overpass dormant.** `communes_detect`, `useCommunesOverpass.ts`,
-      `osm.rs`/`pipeline.rs` et les cinq seuils de pipeline restent en place
-      mais ne sont plus appelés. Nettoyage prévu à l'étape 4, avec
-      `Communes.Overpass.delaiSec`.
+- [x] **Overpass supprimé.** Le nettoyage des moteurs locaux a retiré
+      `communes_detect`, `useCommunesOverpass.ts`, `osm.rs`/`pipeline.rs`, les
+      cinq seuils de pipeline et `Communes.Overpass.delaiSec`.
 - [x] **`communes.json` conservé** comme cache local : hermes n'est appelé
       qu'à la détection. Un recalcul hors couverture sur une trace déjà décrite
       est **refusé** — la description existante est conservée, jamais écrasée
@@ -165,7 +164,7 @@
 - [x] **Statut tri-état `communes_status`** (`none` / `partial` / `complete`),
       source de vérité de l'IHM. `partial` = plus de **5 %** de la trace
       (longueur 2D) hors de toute commune — `COVERAGE_TOLERANCE`, calculé par
-      le backend, partagé par les deux moteurs. `communes_completed` n'est
+      le backend. `communes_completed` n'est
       `true` que pour `complete`. Migration **en mémoire** au chargement
       (`normalize_communes_status`), sans réécriture du registre.
 - [x] **Une détection partielle n'est pas reprise d'office** : `isEligible`
@@ -222,14 +221,15 @@
       `minLengthM` sont transmis ; la trace n'est jamais mise en ligne. Timeout
       client de **150 s**, indépendant de `Hermes.Connexion.delaiSec` ; `POST`
       n'est jamais rejoué.
-- [x] **Moteur local dormant.** `pbf.rs`, `regions.rs`, `download.rs`,
-      `pipeline.rs`, les commandes `tunnels_prepare`/`tunnels_detect`/
-      `tunnels_requirements`/`tunnels_support_status` et les seuils
-      `Tunnels.Detection.*` restent en place, non appelés. Nettoyage prévu avec
-      `osm/`.
+- [x] **Moteur local supprimé.** Le nettoyage des moteurs locaux a retiré
+      `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, les commandes
+      `tunnels_prepare`/`tunnels_detect`/`tunnels_requirements`/
+      `tunnels_support_status`, les seuils `Tunnels.Detection.*` associés,
+      le module `osm/`, l'interface OSM et les dépendances PBF/USB.
 - [x] **Panneau « Données OSM » retiré** de l'onglet Tunnels, sans remplacement :
-      l'onglet ne dépend plus de la clé USB. Les erreurs et le hors-couverture
-      sont affichés en tête de liste, le reste est porté par le chip Hermes.
+      l'onglet ne dépend plus des données OSM locales. Les erreurs et le
+      hors-couverture sont affichés en tête de liste, le reste est porté par le
+      chip Hermes.
 - [x] **Contrôle de couverture sur résultat vide** : `tunnels: []` est
       indistinguable de « hors dataset ». Un vide hors couverture pose
       `outside_coverage` (fichier vide sur première détection) et n'écrase jamais
@@ -273,8 +273,8 @@
 - [ ] **Timeout 150 s** : constant côté client ; à paramétrer si le serveur
       dépasse sur de grands datasets.
 - [ ] **Dépendance temporaire** `gpx_tunnels` → `gpx_communes::commands` pour
-      `serving_dataset` / `outside_coverage` ; extraction vers `hermes/` prévue
-      au nettoyage.
+      `serving_dataset` / `outside_coverage` : conservée après le nettoyage des
+      moteurs locaux ; son extraction vers `hermes/` reste à faire.
 - [ ] **Tests de bout en bout** : la chaîne locale (conversion, commit, statuts,
       garde d'empreinte) est testée ; rejouer un appel réel après chaque
       évolution du contrat serveur.

@@ -277,8 +277,7 @@ Pour garder le code Rust maintenable, les fonctionnalités sont organisées en m
 - `gpx_multiride/` : Module Multiride (détection des portions parcourues plusieurs fois, ajustements, fichier de description) — voir § « Passage multiples » ci-dessous
 - `gpx_communes/` : Module Communes (croisement avec les limites administratives OSM par le serveur hermes, lissage client et description des passages) — voir § « Détection des communes » ci-dessous
 - `gpx_altimetrie/` : Module Altimétrie (profil lissé, segments de pente, détection et reconstruction des montées) — voir § « Altimétrie » ci-dessous
-- `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails, édition) — voir § « Tunnels et gestion des données OSM » ci-dessous
-- `osm/` : Gestion partagée des données OSM (inventaire des PBF, dates de génération, catalogue, géométries, commandes) — voir le même §
+- `gpx_tunnels/` : Module Tunnels (détection hermes, portails, édition, lissage d'altitude) — voir § « Tunnels » ci-dessous
 - `trace_info.rs` : Agrégation **en lecture seule** des artefacts d'une trace pour le volet Info de la carte (compteurs d'audit et de passages multiples, montées, profil sous-échantillonné, communes) — voir § « Informations de circuit » ci-dessous
 
 Chaque module peut être étendu sans surcharger `lib.rs`.
@@ -371,7 +370,6 @@ src/
 │   ├── altimetrieDiagnostics.ts # Diagnostic de cohérence des paramètres
 │   ├── altimetrieTunnels.ts    # Contraintes, groupes et libellés des tunnels
 │   ├── altimetrieMapPick.ts    # Sélection d'un passage proche de la carte
-│   ├── osmFiles.ts            # États, libellés et infobulle de l'icône OSM
 │   └── tailscale.ts           # Décodage des erreurs TAILSCALE_* du pilotage Tailscale
 ├── plugins/          # Plugins Vue (Vuetify, etc.)
 │   └── vuetify.ts
@@ -391,19 +389,12 @@ src/
 │   │   ├── CircuitsDrawer.vue   # Panneau latéral liste des circuits (triée par distance)
 │   │   ├── Circuit.vue          # Carte d'un circuit (2 lignes d'icônes d'action, extension Info, focus carte, édition caméra)
 │   │   ├── CircuitAltitudeProfile.vue # Sparkline du profil d'altitude avec les montées surlignées (volet Info)
-│   │   ├── Map.vue              # Carte Mapbox GL (clusters, favoris, traces affichées, focus, aperçu OSM)
-│   │   ├── OsmStatusButton.vue  # Icône d'état OSM de la toolbar (usb/map-legend, infobulle)
+│   │   ├── Map.vue              # Carte Mapbox GL (clusters, favoris, traces affichées, focus)
 │   │   ├── RemoteStatusButton.vue # Icône « Télécommande » de la toolbar (couleur = état de la liaison)
 │   │   ├── AppBar.vue
 │   │   ├── ModeExecutionCard.vue
 │   │   ├── SettingsDrawer.vue   # Drawer de paramètres (dynamique, piloté par [_meta])
 │   │   └── SettingsCategory.vue # Rendu d'une catégorie (accordéon / aplati / handler)
-│   ├── Osm/          # Fenêtre de gestion OSM
-│   │   ├── OsmFilesDialog.vue        # Dialogue translucide à deux zones
-│   │   ├── OsmFileRow.vue            # Ligne d'un PBF présent (date, état, actions)
-│   │   ├── OsmRegionDownloadPanel.vue# Arborescence Continent/pays/région et téléchargement
-│   │   ├── OsmDeleteDialog.vue       # Confirmation de suppression
-│   │   └── OsmFlag.vue               # Drapeau de pays (flag-icons) avec repli MDI
    │   ├── Edition/      # Composants de la vue d'édition caméra
    │   │   ├── EditionMap.vue       # Carte Mapbox GL satellite + terrain (trace, curseur GL CircleLayer, lecture rAF)
 	   │   │   ├── EditionToolbar.vue   # Barre d'outils supérieure (Home, toggle cadre ViewPort, sélecteur Algorithme, Gap min)
@@ -504,10 +495,9 @@ src-tauri/
 - `import_gpx.rs` : Parsing GPX, calcul de stats (Haversine), détection d'éditeur, registre de traces
 - `gpx_audit/` : Module Audit GPX (détection AR/RP, moteur de correction, archive d'audit, réécriture GPX) — 16 fichiers : `types.rs`, `geometry.rs`, `consolidation.rs`, `ar.rs`, `rp.rs`, `anchor.rs`, `corrections.rs`, `edit.rs`, `migration.rs`, `export.rs`, `archive.rs`, `overlay.rs`, `preview.rs`, `routing.rs`, `pipeline.rs`, `commands.rs`. Détails au § « Audit GPX » ci-dessous.
 - `gpx_multiride/` : Module Multiride (détection des portions répétées, ajustements, fichier de description) — 12 fichiers : `types.rs`, `projection.rs`, `resample.rs`, `runs.rs`, `direction.rs`, `segments.rs`, `adjustments.rs`, `editing.rs`, `file.rs`, `detection.rs`, `commands.rs`, plus `tests/`. Détails au § « Passage multiples » ci-dessous.
-- `gpx_communes/` : Module Communes (détection par hermes, lissage client, écriture de la description) — 8 fichiers : `types.rs`, `hermes.rs`, `geometry.rs`, `osm.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. `osm`/`pipeline` ne servent plus qu'au moteur Overpass historique, dormant. Détails au § « Détection des communes » ci-dessous.
+- `gpx_communes/` : Module Communes (détection par hermes, lissage client, écriture de la description) — 6 fichiers : `types.rs`, `hermes.rs`, `geometry.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Détection des communes » ci-dessous.
 - `gpx_altimetrie/` : Module Altimétrie (profil, segments de pente, montées) — 6 fichiers : `types.rs`, `params.rs`, `pipeline.rs`, `file.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Altimétrie » ci-dessous.
-- `gpx_tunnels/` : Module Tunnels (matching OSM, acquisition Geofabrik, portails, lissage d'altitude) — `types.rs`, `geometry.rs`, `elevation.rs`, `params.rs`, `file.rs`, `pbf.rs`, `regions.rs`, `download.rs`, `pipeline.rs`, `hermes.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels et gestion des données OSM ».
-- `osm/` : Gestion partagée des données OSM — `types.rs`, `params.rs`, `inventory.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au même §.
+- `gpx_tunnels/` : Module Tunnels (détection hermes, portails, lissage d'altitude) — `types.rs`, `geometry.rs`, `elevation.rs`, `params.rs`, `file.rs`, `identity.rs`, `hermes.rs`, `commands.rs`, `mod.rs`, plus `tests/`. Détails au § « Tunnels ».
 - `tailscale/` : Pilotage du client Tailscale local (statut, `up`, `down`) — `types.rs`, `cli.rs`, `commands.rs`, `mod.rs`, plus `tests.rs`. Le CLI est découvert aux emplacements d'installation connus (macOS : bundle, Homebrew, `PATH` ; Windows : `Program Files`, `PATH`) et exécuté côté Rust (`tokio::process`), sans plugin `shell` ni permission supplémentaire. La sonde lit `BackendState` dans `status --json`. `peers.rs` extrait l'IP du poste et les pairs du tailnet pour l'appairage de la télécommande.
 - `remote/` : Serveur HTTP/HTTPS de la télécommande (Axum + `axum-server`/rustls) — `types.rs`, `config.rs`, `qr.rs`, `tls.rs`, `server.rs`, `commands.rs`, `mod.rs`, plus `tests.rs`. Il sert la page device statique de `src-tauri/remote/` (embarquée via `rust-embed`), le flux SSE descendant, les messages montants et le QR d'appairage. Liste blanche de 5 adresses, heartbeat 2 s, `remote.json` dans le dossier du mode. En HTTPS, le certificat Let's Encrypt est émis par `tailscale cert` pour le nom MagicDNS et stocké dans `remote-tls/` (renouvellement à 60 jours) ; repli HTTP si l'émission échoue. Détails dans `docs/SPEC_TELECOMMANDE.md` et `docs/SPEC_HTTPS_TELECOMMANDE.md`.
 - `trace_info.rs` : Agrégation **en lecture seule** (`get_trace_info`) pour le volet Info de la carte — compteurs d'audit (AR, RP et modifications manuelles), segments Multiride, montées Altimétrie avec profil sous-échantillonné, communes distinctes. Aucun fichier n'est écrit ; chaque bloc est `None` si son artefact manque.
@@ -1500,19 +1490,17 @@ Le module `src-tauri/src/gpx_communes/` garde trois responsabilités :
 |---|---|
 | `hermes` | conversion de la réponse `camelCase` au format du fichier (arrondi au mètre, invariant `longueur = sortie − entrée`), **lissage** des passages courts (`minKeepKm`), **contrôle de couverture** (anneaux des secteurs ou contours de régions, test point-dans-polygone) |
 | `file` | chemin et écriture atomique de `communes.json` |
-| `commands` | `communes_detect_hermes` (nominal), `communes_load`, `communes_reset`, et le moteur Overpass historique `communes_detect` |
+| `commands` | `communes_detect_hermes`, `communes_load`, `communes_reset` |
 
-Le moteur **Overpass** historique reste enregistré mais n'est plus appelé par
-l'interface ; son portage du prototype validé (`osm`, `geometry`, `pipeline`) est
-dormant jusqu'au nettoyage prévu. `geometry` sert encore au calcul de surface des
-secteurs hermes.
+`geometry` fournit les primitives pures utilisées par le contrôle de couverture
+et le calcul de surface des secteurs hermes.
 
 ### Lissage des passages courts
 
 hermes rend la segmentation **brute** : chaque oscillation de la trace sur une
 frontière produit un passage de quelques dizaines de mètres (quatre passages
 Nice ↔ Villefranche en 285 m sur une trace réelle). `smooth_short_passages`
-applique la règle du moteur historique — un passage plus court que
+applique la règle d'absorption — un passage plus court que
 `Communes.Detection.minKeepKm` (0,5 km) est absorbé par son **voisin le plus
 long**, jusqu'à stabilité, puis les passages adjacents de même commune sont
 recollés et renumérotés. Les mètres absorbés sont réattribués au voisin : la
@@ -1575,7 +1563,7 @@ Le résumé de la fenêtre montre aussi le ratio `km couverts / longueur de trac
   supprime la description : le GPX réécrit a changé la géométrie de la trace.
 - Le statut est calculé par le backend à chaque détection :
   `coverage_is_partial(trace_length_km, passages)` — tolérance de **5 %**,
-  partagée par les deux moteurs. Une trace partielle n'est pas reprise
+  calculé par le backend. Une trace partielle n'est pas reprise
   automatiquement : elle reste à l'opérateur de relancer.
 - L'icône `mdi-city` de la carte du circuit matérialise cet état par sa couleur :
   **grise** (trace non nettoyée), **bleue** (**ce circuit** est en cours
@@ -1602,19 +1590,15 @@ Le résumé de la fenêtre montre aussi le ratio `km couverts / longueur de trac
 
 ### Paramètres (`Communes.*`)
 
-Le namespace expose deux catégories dans le drawer de la vue **Accueil** — la
+Le namespace expose une catégorie dans le drawer de la vue **Accueil** — la
 détection se déclenche depuis la carte d'un circuit, elle n'a pas de vue dédiée :
 
 | Catégorie | Paramètres |
 |---|---|
-| `Communes.Detection` | `adminLevel` (8), `bboxBufferDeg` (0.01°), `simplifyTolerance` (0.00005°), `targetSamples` (2000), `minSampleStepKm` (0.1 km), `maxAreaRatio` (10×), `minSegmentKm` (0.015 km), `minKeepKm` (0.5 km). |
-| `Communes.Overpass` | `delaiSec` (60 s, bornes 30 à 300). |
+| `Communes.Detection` | `adminLevel` (8), `minSegmentKm` (0.015 km), `minKeepKm` (0.5 km). |
 
-Les huit seuils de détection reprennent ceux du prototype validé : la
-`documentation` de chaque paramètre décrit son effet et les faux positifs qu'il
-expose. `delaiSec` règle le **délai d'attente par miroir** — le client patiente
-5 s de plus, pour que ce soit l'erreur du serveur qui clôt la tentative — une
-détection pouvant donc coûter jusqu'à quatre fois ce délai.
+`adminLevel` et `minSegmentKm` sont transmis à hermes ; `minKeepKm` s'applique
+côté client après la réponse.
 
 ## Altimétrie (`/altimetrie`)
 
@@ -2059,12 +2043,12 @@ Les cartes de montée, de tunnel, de segment Multiride et d'anomalie Audit
 partagent le même cadre : liseré clair par défaut, **violet `#9C27B0`** et fond
 teinté à la sélection.
 
-## Tunnels et gestion des données OSM
+## Tunnels
 
 ### Module Tunnels (`gpx_tunnels/`)
 
-Depuis l'intégration de hermes, la détection **nominale** ne lit plus les PBF :
-la commande `tunnels_detect_hermes` relit `trace.geojson`, résout le dataset
+La détection passe par le serveur **hermes** : la commande
+`tunnels_detect_hermes` relit `trace.geojson`, résout le dataset
 servi (`GET /serving`), puis appelle `POST /tunnels/detect` avec les points de
 la trace et `minLengthM` (timeout de 150 s, indépendant de
 `Hermes.Connexion.delaiSec`). Le serveur apparie les points au réseau
@@ -2082,8 +2066,7 @@ la trace et `minLengthM` (timeout de 150 s, indépendant de
 
 - **Statuts** : `waiting_validate` (tunnels détectés), `success` (validation
   opérateur ou résultat vide **dans** la couverture), `outside_coverage`
-  (résultat vide hors du dataset servi), `error`, `not_configured`,
-  `missing_pbf` (les deux derniers sont hérités du moteur local).
+  (résultat vide hors du dataset servi), `error`.
 - **Couverture** : contrôlée uniquement si la réponse est vide (un résultat non
   vide prouve la présence dans le dataset). Un vide hors couverture n'écrase
   jamais un fichier existant ; sur une première détection, il écrit un fichier
@@ -2127,9 +2110,9 @@ la trace et `minLengthM` (timeout de 150 s, indépendant de
   `gpx_altimetrie::commands::generate_status` régénère l'analyse altimétrique
   (`altimetrie_validated` reposé). `trace.geojson` est inchangé (coordonnées
   identiques) ; les keyframes sont conservés.
-  `tunnels_detect_hermes`, `tunnels_prepare` et `tunnels_detect` commencent par
-  rétablir un lissage appliqué (`discard_elevation_smoothing`) : une nouvelle
-  détection défait la correction, comme les fusions et les tunnels manuels.
+  `tunnels_detect_hermes` commence par rétablir un lissage appliqué
+  (`discard_elevation_smoothing`) : une nouvelle détection défait la correction,
+  comme les fusions et les tunnels manuels.
 - **Frontend** : `src/stores/tunnels.ts` porte le fichier, l'édition, la file
   d'attente hermes et le contrôle de disponibilité (`ensureReady('tunnels')` :
   artefacts `tunnels-logiques.json` et `mm/` à l'état `ready`). Il expose
@@ -2141,100 +2124,7 @@ la trace et `minLengthM` (timeout de 150 s, indépendant de
   portails (cercles blanc/noir, pins vert/rouge pour la sélection) et
   `AltimetrieProfileWidget` gère la sélection, la création en deux clics, le
   glissement des bornes — projection du curseur sur la trace — et la
-  fusion/séparation. Le panneau « Données OSM » a été retiré : l'onglet ne dépend
-  plus de la clé USB.
-
-#### Moteur local dormant
-
-Le pipeline historique reste compilé mais n'est plus appelé par l'IHM :
-
-1. lecture du GPX et distances cumulées (`pipeline::load_points`) ;
-2. R-tree des segments OSM (`rstar`) et cap de la trace sur fenêtre glissante ;
-3. appariement distance + écart de cap, runs contigus par `way_id` ;
-4. filtres `minRunLength` / `minLength` ;
-5. écriture de `tunnels.json` et du registre.
-
-- `pbf.rs` lit les PBF avec `osmpbfreader` ; `regions.rs` transforme l'index
-  Geofabrik ; `download.rs` télécharge les PBF manquants ; `merge_ways`
-  déduplique les ways entre PBF régionaux.
-- `tunnels_prepare` / `tunnels_detect` restent enregistrés, avec
-  `PREPARE_LOCK`, l'événement `tunnels-progress` et la garde d'empreinte. Les
-  seuils `Tunnels.Detection.*` autres que `minLength` ne pilotent que ce moteur.
-- Nettoyage prévu avec `osm/` et les composants `Osm/*` dans une étape dédiée.
-
-### Gestion OSM partagée (`osm/`)
-
-Le module `osm` est la couche de gestion des fichiers utilisée par la fenêtre
-« Données OSM » de l'Accueil et par les **moteurs locaux dormants** (Tunnels,
-Communes) :
-
-| Fichier | Rôle |
-|---|---|
-| `types.rs` | Contrats IPC (`OsmSupportOverview`, `OsmFileStatus`, `OsmRegionCatalog`, `OsmRegionGeometry`, `OsmPresentRegionGeometry`, `OsmProgress`…). |
-| `params.rs` | Lecture de `Osm.Fichiers.*` et `Osm.Validite.*`, avec repli historique. |
-| `inventory.rs` | Listing des PBF visibles, dates, états, espace disque, tri continent/pays, lecture de l'en-tête PBF. |
-| `commands.rs` | Commandes `osm_*`, verrous, téléchargements, suppression, catalogue, géométries. |
-
-- **Paramètres** : `Osm.Fichiers.dossierPbf` (dossier du support),
-  `Osm.Fichiers.tailleMaxPbf` (0 = illimité), `Osm.Validite.dureeMaxMois`
-  (6–36, défaut 12), `Osm.Validite.renouvellementSemaines` (4–52, défaut 8).
-  `Tunnels.Support.actif` reste propre aux tunnels.
-- **Migration** : au démarrage, `init_settings_state` déplace les surcharges
-  historiques `Tunnels.Support.dossierPbf` / `tailleMaxPbf` vers
-  `Osm.Fichiers.*` et élague les tables vides. Le lecteur
-  `gpx_tunnels::params::support_from_settings` conserve un repli pour les
-  configurations non encore migrées.
-- **Fichiers du support** : `regions.json` (catalogue allégé, 554 régions),
-  `regions-geometry.json` (géométries GeoJSON de l'index, ~2,8 Mo) et les
-  `.osm.pbf`. Les fichiers AppleDouble `._*.pbf` et tout nom commençant par `.`
-  sont ignorés. `regions.json` et `regions-geometry.json` sont générés ensemble
-  par `ensure_regions_json` lors d'une mise à jour du catalogue (index Geofabrik
-  ~3,6 Mo) ou d'un premier téléchargement manuel.
-- **Date de génération** : `inventory::pbf_generation_date` lit le premier bloc
-  `OSMHeader` (brut ou zlib) et extrait `osmosis_replication_timestamp` ; à
-  défaut, la date de création puis de modification du fichier est utilisée.
-  Cette date pilote l'âge, les jours restants/dépassés, les états
-  `green`/`yellow`/`orange` et la couleur de l'icône.
-- **États** : vert si l'âge est inférieur au renouvellement ; jaune dès qu'il
-  l'atteint ; orange à partir de 90 % de la durée de validité (ou date inconnue).
-  L'état global d'un fichier prime dans l'ordre orange > jaune > vert ; aucun
-  fichier donne `empty`.
-- **Téléchargements** : la taille distante est lue en HEAD ; elle est
-  obligatoire pour un téléchargement manuel. Le plafond
-  `Osm.Fichiers.tailleMaxPbf` peut être franchi avec « Télécharger quand même » ;
-  l'espace libre (`fs4::available_space`) est toujours vérifié et bloque le
-  téléchargement s'il est insuffisant. `download_to_file` écrit un `.part` puis
-  renomme atomiquement, vérifie la troncature (`done != total`) et est sérialisé
-  par `DOWNLOAD_LOCK` (partagé avec le moteur local dormant des tunnels).
-  `OSM_LOCK` sérialise les opérations manuelles (téléchargement, suppression,
-  rafraîchissement du catalogue).
-- **Catalogue et géométries** : `transform_all` parse l'index une seule fois,
-  écrit `regions.json` et `regions-geometry.json`. Les polygones de l'index
-  (≤ 2 016 points par région) sont conservés en entier ; à défaut de fichier de
-  géométries, `bbox_geometry` fournit un rectangle et la commande renvoie
-  `approximate = true`.
-- **Interface** : `OsmStatusButton.vue` affiche `mdi-usb` rouge (support absent
-  ou non configuré) ou `mdi-map-legend` vert/jaune/orange, avec une infobulle
-  détaillée. `OsmFilesDialog.vue` (translucide à 50 %, sans scrim) contient les
-  fichiers présents et le panneau de téléchargement. `OsmFileRow.vue` affiche la
-  date de génération, les jours restants et les actions ; `OsmRegionDownloadPanel`
-  propose une arborescence Continent / pays / région avec recherche, taille HEAD,
-  plafond et espace libre ; `OsmFlag.vue` affiche les drapeaux (`flag-icons`,
-  repli `mdi-flag`) ; `OsmDeleteDialog.vue` confirme la suppression.
-- **Carte** : `Accueil/Map.vue` ajoute deux sources/layers au-dessus des traces :
-  `osm-present-regions` (remplissage vert `#4CAF50`, jaune `#FFC107` ou orange
-  `#FF9800` à 50 %) et `osm-region-preview` (bleu `#2196F3` à 50 % pour la région
-  sélectionnée). La carte se cadre sur l'ensemble des régions présentes à
-  l'ouverture, puis sur la région sélectionnée ; la région sélectionnée est
-  retirée de la couche des présentes.
-- **Commandes** : `osm_support_overview`, `osm_region_catalog`,
-  `osm_region_size`, `osm_region_geometry`, `osm_present_region_geometries`,
-  `osm_download`, `osm_delete`, `osm_catalog_refresh`. L'événement
-  `osm-progress` (`stage`, `regionId`, `regionName`, `filename`, octets,
-  pourcentage) suit le catalogue et les téléchargements.
-- **Dépendances ajoutées** : `fs4` pour l'espace libre du support, `flate2` et
-  `protobuf` pour lire l'en-tête PBF (`osmosis_replication_timestamp`), et
-  `flag-icons` côté frontend pour les drapeaux (repli `mdi-flag`).
+  fusion/séparation.
 
 ## Météo (`/weather`)
 
@@ -2435,4 +2325,4 @@ La vue d'édition caméra (Phase 2 de la spec « Visualisation GPX sur MapBox »
 
 **Note** : Cette architecture est conçue pour être simple et extensible. Suivez ces patterns pour maintenir la cohérence du projet.
 
-**Dernière mise à jour** : 2026-12-19
+**Dernière mise à jour** : 2026-12-21
