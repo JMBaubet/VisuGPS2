@@ -1,0 +1,465 @@
+# Compte-rendu de conversation — Service de particules de vent Mapbox pour l'Andalousie
+
+**Date :** 2026-12-20
+**Objet :** Conception, développement et dépannage d'une application Rust (`gfs-wind-prep`) préparant des données de vent GFS (10 m) pour la couche `raster-particle` de Mapbox GL JS, à destination de la région Andalousie.
+
+---
+
+## 1. Objectif initial
+
+Créer un service de particules de vent affichant **direction et force** du vent sur une zone géographique donnée (Andalousie), pour une date et une plage horaire (07h00–20h00 par défaut), en s'appuyant sur la couche `raster-particle` de Mapbox.
+
+**Pipeline de référence :**
+```
+Données GFS/ECMWF (NetCDF/GRIB) → Raster MTS → raster-array tileset → raster-particle layer
+```
+
+**Principe d'encodage du vent :**
+La couche `raster-particle` n'interprète pas directement une « direction » ou une « force ». Elle lit un **champ vectoriel** stocké sous forme de deux composantes :
+- **u** : vitesse est-ouest (zonal)
+- **v** : vitesse nord-sud (méridien)
+
+La direction (`atan2(v, u)`) et la force (`sqrt(u²+v²)`) sont dérivées côté GPU. Les données GFS fournissent exactement ces variables : `u-component_of_wind_height_above_ground` et `v-component_of_wind_height_above_ground`.
+
+---
+
+## 2. Architecture retenue
+
+### 2.1 Répartition des responsabilités
+
+| Maillon | Outil | Mapbox nécessaire ? |
+| :--- | :--- | :--- |
+| Téléchargement GFS | NOMADS Grib Filter (NOAA) | **Non** |
+| Filtrage zone (bbox) et plage horaire | Paramètres URL NOMADS | **Non** |
+| Upload de la source | Mapbox Tilesets API | **Oui** |
+| Création recette + tileset | Raster MTS (Recipe JSON) | **Oui** |
+| Publication / génération tuiles | Mapbox Tiling Service | **Oui** |
+| Affichage particules | Mapbox GL JS (`raster-array` + `raster-particle`) | **Oui** |
+
+**Conclusion :** Mapbox est le moteur de transformation (tuiles) et de rendu (particules). Tout ce qui précède (acquisition, filtrage) se fait hors Mapbox.
+
+### 2.2 Filtrage géographique : bbox uniquement côté Mapbox
+
+- **NOMADS Grib Filter** : ne sait définir qu'une **bbox rectangulaire** (`leftlon`, `rightlon`, `toplat`, `bottomlat`).
+- **Raster MTS** : n'expose qu'un champ `bbox` (boîte englobante), pas de polygone.
+- **Polygone quelconque** : possible uniquement **en amont**, via GDAL (`gdalwarp -cutline`), `rioxarray.clip()`, `pyscissor`, `stgrid2area`, ou en Rust `terrio`/`OxiGeo`/`rstiff`.
+
+### 2.3 Équivalents Rust des bibliothèques Python
+
+| Python | Rust | Approche |
+| :--- | :--- | :--- |
+| xarray / rioxarray | `annoray`, `terrio` | Pure Rust |
+| GDAL (`gdalwarp`) | `OxiGeo`, `rstiff` | Pure Rust / bindings GDAL |
+| pyscissor / stgrid2area | `terrio` (`vector_clip`), `surtgis-core` | Pure Rust |
+
+---
+
+## 3. Application développée : `gfs-wind-prep`
+
+### 3.1 Stack technique
+
+- **Langage** : Rust (édition 2021)
+- **IHM** : `eframe 0.33`, `egui 0.33`
+- **Carte interactive** : `walkers 0.51` (source OpenStreetMap)
+- **HTTP** : `reqwest 0.12` (features `blocking`, `json`)
+- **Dates** : `chrono 0.4` (features `serde`)
+- **Sérialisation** : `serde 1`, `serde_json 1`
+- **Lecture NetCDF** : `netcdf 0.10` (feature `static` pour contourner HDF5)
+- **Outils externes requis** : `terrio` (lecture GRIB2), `ncgen` (écriture NetCDF-3)
+
+### 3.2 Fonctionnalités de l'IHM
+
+- **Sélection de date** : bornée à J → J+15 (date de **validité** de la météo souhaitée).
+- **Tranche horaire locale** : 07h–20h par défaut, éditable via `DragValue`.
+- **Sélection automatique du cycle GFS** : l'utilisateur ne choisit plus 00z/06z/12z/18z ; l'application déduit le cycle le plus récent publié qui couvre la plage demandée.
+- **Sélection de bbox par deux clics** sur la carte : premier coin, puis coin opposé, avec prévisualisation rectangulaire rouge. Édition manuelle possible via quatre `DragValue`.
+- **Boutons** : `⬇ Télécharger les données GRIB`, `🧬 Générer le NetCDF`.
+- **Zone de statut** : progression, erreurs, métadonnées du cycle choisi (date, heure, échéances, validité UTC).
+
+### 3.3 Arborescence de stockage
+
+```
+gfs_data/
+└── valid_2026-12-25/
+    └── cycle_2026-12-20_12z/
+        ├── wind_f138.grib2   … wind_f151.grib2    (14 fichiers GRIB2)
+        ├── metadata.json
+        └── gfs_wind_valid_2026-12-25_07h-20h_cycle_2026-12-20_12z.nc
+```
+
+**Note :** la date du dossier est la **date de validité** (météo souhaitée), le suffixe `cycle_…` identifie le **cycle GFS effectivement utilisé** (antérieur ou égal à la validité).
+
+### 3.4 Fonction de sélection automatique du cycle (`pick_best_cycle`)
+
+Algorithme :
+1. Calcule la validité UTC à partir de la date locale + heure locale + décalage horaire (UTC+1 en hiver, UTC+2 en été via `madrid_offset_hours`).
+2. Énumère les cycles GFS des 17 derniers jours, du plus récent au plus ancien (pas de 6 h).
+3. Écarte les cycles **non encore publiés** (cycle + 6 h > maintenant).
+4. Écarte les cycles **postérieurs** à la première validité (pas de prévision dans le passé).
+5. Écarte les cycles dont l'**échéance dépasse 384 h** (limite GFS 0.25°).
+6. Retourne le premier cycle restant, avec `first_fh`, `last_fh`, `published_at`, `first_valid_utc`, `last_valid_utc`.
+
+### 3.5 Pipeline de téléchargement
+
+- URL NOMADS :
+```
+https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl
+  ?file=gfs.t{HH}z.pgrb2.0p25.f{FFF}
+  &var_UGRD=on&var_VGRD=on
+  &lev_10_m_above_ground=on
+  &subregion=&leftlon={L}&rightlon={R}&toplat={T}&bottomlat={B}
+  &dir=/gfs.{YYYYMMDD}/{HH}/atmos
+```
+
+- **Une requête par échéance** (donc 14 requêtes pour 07h–20h inclus, soit 14 fichiers `wind_fXXX.grib2` contenant chacun 2 messages GRIB : UGRD + VGRD à 10 m).
+- **Rate limiting** : `sleep` de 2,5 s entre requêtes (recommandation NOMADS).
+- **Gestion des erreurs** :
+  - `403` : cycle non publié → arrêt après 3 occurrences consécutives.
+  - `404` : échéance pas encore publiée → retry (5 × 60 s) avant de déclarer échec.
+- **Métadonnées** : `metadata.json` contient date de validité, plage horaire, bbox, date/heure du cycle, échéances, variables, niveau.
+
+### 3.6 Pipeline de fusion GRIB → NetCDF CF
+
+**Étapes :**
+1. Lister les `wind_f*.grib2` triés.
+2. Pour chaque : `terrio convert` → NetCDF raster temporaire (dans `/tmp`, disque interne).
+3. Ouvrir le NetCDF temporaire (crate `netcdf` en lecture seule) : lire `band_data` (Float64 [band, y, x]), `lat` [y], `lon` [x].
+4. Extraire bande 1 = UGRD, bande 2 = VGRD (hypothèse : ordre des messages GRIB émis par NOMADS).
+5. Calculer le timestamp Unix : `cycle_date.and_hms(cycle_hour, 0, 0) + fh hours`.
+6. Générer un **CDL texte** (dimensions `time`, `height_above_ground2`, `lat`, `lon` ; variables `u-component_of_wind_height_above_ground`, `v-component_of_wind_height_above_ground` ; attributs CF `units`, `standard_name`).
+7. Appeler `ncgen -o out.nc out.cdl` pour produire le **NetCDF-3 classique**.
+8. Copier le fichier vers `gfs_data/valid_{date}/cycle_{cycle}/`.
+9. Nettoyer le dossier temporaire.
+
+**Structure NetCDF cible (attendue par la recette Raster MTS) :**
+```
+dimensions:
+    time = N_TIME ;
+    height_above_ground2 = 1 ;
+    lat = N_LAT ;
+    lon = N_LON ;
+variables:
+    double time(time) ;
+        time:units = "seconds since 1970-01-01T00:00:00Z" ;
+    double height_above_ground2(height_above_ground2) ;
+        height_above_ground2:units = "m" ;
+    double lat(lat) ;
+        lat:units = "degrees_north" ;
+    double lon(lon) ;
+        lon:units = "degrees_east" ;
+    double u-component_of_wind_height_above_ground(time, height_above_ground2, lat, lon) ;
+        :units = "m/s" ; :standard_name = "eastward_wind" ;
+    double v-component_of_wind_height_above_ground(time, height_above_ground2, lat, lon) ;
+        :units = "m/s" ; :standard_name = "northward_wind" ;
+```
+
+---
+
+## 4. Difficultés rencontrées et corrections
+
+### 4.1 Compilation Rust
+
+| Problème | Cause | Correction |
+| :--- | :--- | :--- |
+| `NaiveDate: Serialize not satisfied` | Feature `serde` de `chrono` non activée | `chrono = { version = "0.4", features = ["serde"] }` |
+| Conflit `egui` 0.31 vs 0.33 (E0308, E0277) | `walkers 0.51` exige `egui 0.33` | Aligner `eframe`/`egui`/`walkers` sur 0.33/0.51 |
+| `Map` n'implémente pas `Widget` | Même conflit | Résolu par alignement |
+| `Projector` non-trait, `Projected` inexistant | API `walkers` | `projector: &Projector`, `screen_pos.to_vec2()`, `project(...).to_pos2()` |
+| `Position.x` / `.y` champs vs méthodes | `Position` = `geo_types::Point` | `first.x()`, `first.y()` |
+| Warning `f32` sur `Stroke::new(2.0, …)` | Inférence | `2.0_f32` |
+| `cannot borrow out as mutable more than once` | `add_variable` emprunte `out` | Encadrer chaque variable dans un bloc `{ … }` |
+
+### 4.2 Téléchargement NOMADS
+
+| Problème | Cause | Correction |
+| :--- | :--- | :--- |
+| 404 sur toutes les échéances | `dir=/gfs.YYYYMMDD/CC` sans `/atmos` | Ajouter `/atmos` : `/gfs.{YYYYMMDD}/{CC}/atmos` |
+| 403 sur date future (25/12) | L'app demandait le cycle du 25/12 qui n'existe pas | `pick_best_cycle` choisit un cycle antérieur ou égal à la validité |
+| 9 fichiers OK, 5 en 404 (`f127`) | Publication progressive des échéances longues | Retry sur 404 (5 × 60 s) |
+| 403 répétés | Rate limit + cycle non publié | Sleep 2,5 s entre requêtes + arrêt après 3× 403 consécutifs |
+
+### 4.3 HDF5 / NetCDF
+
+| Problème | Cause | Correction |
+| :--- | :--- | :--- |
+| `hdf5-sys` / `hdf5-metno-sys` ne trouve pas HDF5 | `HDF5_DIR` non défini | `export HDF5_DIR=/opt/homebrew/opt/hdf5` |
+| `Invalid H5_VERSION: "2.3.0"` | Homebrew installe HDF5 2.3.0, non reconnu | Feature `static` de `netcdf` |
+| `no method named get_values` (netcdf 0.8) | API différente | Passer à `netcdf 0.10` |
+| `get_values(&mut vec, ..)` (2 arguments) | Signature changée | `let v: Vec<f64> = var.get_values::<f64, _>(..)?;` |
+| `put_attribute` absent (0.8) | Méthode ajoutée en 0.10 | Utiliser `0.10` |
+| `NetCDF: HDF error` (-101) | HDF5 statique défectueux sur macOS/volume externe | **Contournement complet** : CDL texte + `ncgen` (NetCDF-3 classique) |
+| `terrio convert` produit `band_data` + dimension `band` | Structure raster GDAL incompatible CF | Lire via `netcdf`, reconstruire en CDL CF, écrire via `ncgen` |
+
+### 4.4 Outils externes
+
+| Problème | Cause | Correction |
+| :--- | :--- | :--- |
+| `wgrib2` introuvable dans Homebrew | Formule retirée | Utiliser `terrio info`, ou `eccodes` (`grib_ls`, `grib_dump`), ou conda-forge |
+| Compilation `terrio-cli` 5 min | Normal (dépendances + binaire volumineux) | Aucune |
+| `# command not found: #` dans zsh | zsh ne traite pas `#` en commentaire interactif | Supprimer les `#`, ou `setopt interactive_comments` |
+
+### 4.5 Bug de date sur cycle 18z
+
+**Cause :** `local_hour_to_forecast_hour` ajoutait 24 aux échéances négatives, ce qui faisait pointer le cycle 18z du jour vers le lendemain, sans changer la date du dossier.
+
+**Correction :** `merge_gribs_to_netcdf` reçoit désormais `cycle_date` et `cycle_hour` (et non plus `date` de validité) ; le timestamp est calculé comme `cycle_date.and_hms(cycle_hour) + fh hours`. Le dossier porte la date du cycle (`cycle_2026-12-20_18z`), pas la date de validité.
+
+---
+
+## 5. Limites identifiées
+
+### 5.1 Résolution — **bloquant avant upload**
+
+Le fichier `.nc` produit lors des tests présentait une grille **`lat = 1`, `lon = 5`** :
+- **1 seule ligne de latitude** → l'interpolation bilinéaire de Mapbox n'a pas de voisin nord-sud → rendu plat ou artefacts.
+- **5 colonnes** pour ~1,25° de longitude → ~25 km par cellule → grossier.
+
+**Règle de dimensionnement minimal :** la bbox doit couvrir **au moins 1° dans chaque direction** pour garantir ≥ 4 pixels par axe à 0,25° de résolution.
+
+**Correction :** sélectionner une bbox Andalousie complète (`-7.5, 36.0, -1.5, 38.7`) → `lat = 11`, `lon = 24`.
+
+### 5.2 Autres limites
+
+| Limite | Description |
+| :--- | :--- |
+| **Filtrage bbox uniquement** | Pas de polygone administratif (limites exactes de l'Andalousie) |
+| **Source unique** | GFS/NOMADS seulement (pas d'AROME, HARMONIE, ECMWF dans le code actuel) |
+| **Dépendances externes** | `terrio` et `ncgen` requis dans le `PATH` |
+| **Formatage CDL** | Valeurs à `{:.6}` → perte négligeable pour m/s, à surveiller pour d'autres grandeurs |
+| **Pas de contrôle des valeurs** | Aucune validation (NaN, `_FillValue`, aberrations) |
+| **Décalage horaire** | UTC+1 en dur (approximation) → faux en été (CEST = UTC+2) ; `chrono-tz` recommandé |
+| **Traçabilité** | `metadata.json` ne contient pas les URLs appelées ni les timestamps de téléchargement |
+| **Téléchargement synchrone** | Bloque l'IHM pendant ~35 s (14 × 2,5 s) |
+| **Ordre des bandes** | Hypothèse `band 1 = UGRD`, `band 2 = VGRD` non vérifiée |
+
+---
+
+## 6. Ce qu'il reste à faire
+
+1. **Corriger la bbox** (Andalousie complète) et régénérer le NetCDF.
+2. **Upload vers Mapbox** : ajouter un bouton `☁ Publier vers Mapbox` qui enchaîne :
+   - `POST /tilesets/v1/sources/{account}/{source_name}` (multipart, `.nc`)
+   - `POST /tilesets/v1/{tileset_id}` (recette JSON `rasterarray`)
+   - `POST /tilesets/v1/{tileset_id}/publish`
+3. **Vérifier le TileJSON** : `GET /tilesets/v1/{tileset_id}.json` → `raster_layers[0].fields.bands` doit contenir les 14 timestamps.
+4. **Front Mapbox GL JS** : source `raster-array` + couche `raster-particle` + slider temporel sur `raster-particle-array-band`.
+5. **Automatisation** des mises à jour 4×/jour (cron/launchd).
+6. **Corrections mineures** : `chrono-tz`, téléchargement asynchrone, retry, vérification `GRIB_ELEMENT`.
+
+### 6.1 Recette Raster MTS de référence
+
+```json
+{
+  "version": 1,
+  "type": "rasterarray",
+  "sources": [{ "uri": "mapbox://tileset-source/{ACCOUNT}/{SOURCE_NAME}" }],
+  "minzoom": 0,
+  "maxzoom": 6,
+  "layers": {
+    "10winds": {
+      "tilesize": 256,
+      "resampling": "bilinear",
+      "buffer": 1,
+      "source_rules": {
+        "filter": [
+          ["all",
+            ["==", ["get", "NETCDF_VARNAME"], "u-component_of_wind_height_above_ground"],
+            ["==", ["get", "NETCDF_DIM_height_above_ground2"], "10"]],
+          ["all",
+            ["==", ["get", "NETCDF_VARNAME"], "v-component_of_wind_height_above_ground"],
+            ["==", ["get", "NETCDF_DIM_height_above_ground2"], "10"]]
+        ],
+        "name": ["to-number", ["get", "NETCDF_DIM_time"]],
+        "sort_key": ["to-number", ["get", "NETCDF_DIM_time"]],
+        "order": "asc"
+      }
+    }
+  }
+}
+```
+
+### 6.2 Vérification des scopes du token Mapbox
+
+- **Dashboard** : `console.mapbox.com/account/access-tokens/` → éditer le token → vérifier `tilesets:write`, `tilesets:list`, `tilesets:read`.
+- **API** : `GET https://api.mapbox.com/tokens/v2/{username}?access_token={token}` → filtrer `.scopes` (nécessite le scope `tokens:list`).
+
+---
+
+## 7. Notions clarifiées
+
+### 7.1 Cycle GFS (00z, 06z, 12z, 18z)
+
+- **« z » = Zulu Time = UTC**.
+- Ce sont les **heures synoptiques de lancement du modèle** (analyse + calcul), pas les heures de disponibilité.
+- **Délai de publication** : ~5–6 h après l'heure nominale (cycle 06z publié vers 10h UTC, 18z vers minuit UTC).
+- **Une même heure de validité** peut être obtenue depuis 6 à 8 cycles différents (avec des échéances différentes).
+- **Pourquoi le cycle n'est pas une saisie utilisateur** : l'application doit choisir automatiquement le cycle le plus récent publié couvrant la plage demandée (mode « Auto » implémenté via `pick_best_cycle`).
+
+### 7.2 Niveau « 10 m above ground »
+
+- **Relatif à la surface terrestre locale**, pas au niveau de la mer.
+- Suit la topographie : 10 m au-dessus de la plaine du Guadalquivir ≠ 10 m au-dessus de la Sierra Nevada.
+- GFS 0,25° **lisse fortement le relief** (chaque point de grille a une altitude moyenne).
+- **Conséquence Mapbox** : les particules ne sont pas corrigées pour l'altitude réelle du terrain affiché.
+
+### 7.3 Taille des fichiers GFS
+
+| Ce que vous téléchargez | Taille par échéance |
+| :--- | :--- |
+| Fichier GFS complet (tous paramètres, monde) | **~500 Mo** |
+| UGRD + VGRD, monde entier (filtre NOMADS) | **~1–2 Mo** |
+| UGRD + VGRD, bbox Espagne (filtre NOMADS) | **~quelques centaines de Ko à ~1 Mo** |
+| UGRD + VGRD, bbox Andalousie | **quelques centaines de Ko** |
+
+**Le code actuel ne récupère que le vent (UGRD+VGRD) à 10 m, sur la bbox, pour les heures de la plage** — soit exactement 2 messages GRIB par fichier.
+
+---
+
+## 8. Alternatives et fournisseurs de données
+
+### 8.1 Le problème des 404 est universel
+
+La **publication progressive** des échéances est structurelle chez tous les fournisseurs de modèles météorologiques (GFS, AROME, HARMONIE, ICON, ECMWF). Un 404 sur `f127` signifie « pas encore écrit », pas « cassé ». La stratégie (retry + vérification préalable) est transposable à tout fournisseur.
+
+### 8.2 Comparatif des sources pour la France, l'Espagne, l'Italie, la Suisse
+
+| Modèle | Pays | Résolution | Mise à jour | Horizon | Accès | Avantages | Inconvénients |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **GFS** | Global (NOAA) | 0,25° (~25 km) | 4×/jour | 16 j | Gratuit, sans compte (NOMADS) | Mondial, longue portée, simple | Grossier, pas de convection explicite |
+| **AROME** | France (Météo-France) | 0,025° (2,5 km) et 0,01° (1,3 km) | 8×/jour | 36–42 h | **Gratuit** (Licence Ouverte Etalab depuis 2024) | Très haute résolution, convection explicite | France métropolitaine uniquement |
+| **HARMONIE-AROME** | Espagne (AEMET) | 2,5 km | Quotidien | 48 h | Gratuit (open data AEMET) | Haute résolution, non hydrostatique | Horizon 48 h, couverture Péninsule + Baléares + Canaries |
+| **ICON-2I** | Italie (ItaliaMeteo) | ~2,2 km | **2×/jour** (00 et 12 UTC) | 72 h | **Gratuit** (CC BY 4.0), sans clé ni compte (MeteoHub) | Résolution kilométrique, accès simple | Mise à jour seulement 2×/jour |
+| **ICON-CH1/CH2** | Suisse (MétéoSuisse) | 1,0 km (CH1) / 2,1 km (CH2) | 8×/jour (CH1) / 4×/jour (CH2) | 33 h / 5 j | Accès à préciser | Résolution exceptionnelle en zone alpine | Couverture Suisse uniquement, open data moins documenté |
+| **ECMWF Open Data (IFS)** | Global | 0,25° et **0,1° (~9 km)** depuis oct. 2026 | 4×/jour | 360 h (00/12z), 144 h (06/18z) | **Gratuit** (CC BY 4.0), `data.ecmwf.int` | Meilleure qualité globale, 0,1° = 2,5× plus fin que GFS | Archive glissante 4 jours, fichiers surface/pression séparés |
+
+### 8.3 ECMWF Open Data 0,1° — analyse détaillée
+
+- **Résolution** : 0,1° (~9 km), 2,5× plus fin que GFS (6,25× plus de points de grille).
+- **Cycles** : 00, 06, 12, 18 UTC.
+- **Horizon** : 360 h (15 j) pour 00/12z ; 144 h (6 j) pour 06/18z.
+- **Pas de temps** : 3 h jusqu'à 144 h, puis 6 h.
+- **Variables vent** : `10u` et `10v` (m/s), dans un fichier `-sfc` séparé pour le 0,1°.
+- **Publication** : ~2 h après les données 0,25°.
+- **Archive glissante** : 4 derniers jours seulement.
+- **Licence** : CC BY 4.0, gratuit, sans compte.
+- **Avantage pour votre pipeline** : GRIB2 → `terrio` → CDL → `ncgen` directement transposable. Seuls les noms de variables GRIB changent (`10u`/`10v` au lieu de `UGRD`/`VGRD`).
+- **Impact grille Andalousie** : ~60 × 27 = 1 620 pixels (vs 24 × 11 = 264 pour GFS 0,25°).
+
+**C'est le meilleur compromis pour l'Andalousie** : couverture mondiale, résolution 9 km, gratuit, sans compte, horizon 15 jours.
+
+### 8.4 Open-Meteo — analyse
+
+**Principe** : API JSON (pas de GRIB/NetCDF), agrège 30+ modèles, gère la disponibilité pour vous.
+
+**Ce qu'elle fournit** :
+- Composantes U et V à 10 m (`wind_u_component_10m`, `wind_v_component_10m`).
+- Modèles disponibles : ECMWF IFS (9 km), GFS (13 km), ICON (2,1–13 km), AROME (1–25 km), etc.
+- Jusqu'à **16 jours de prévisions horaires** (`forecast_days=16` ou `forecast_hours=360`) en une seule requête.
+- **Max 1000 localisations par requête**.
+
+**Limites de débit (usage non commercial)** :
+- 10 000 appels/jour, 5 000/heure, 600/minute.
+- Système de « weighted API calls » (une requête multi-points peut compter pour plusieurs appels).
+
+**Pour une surface 100 km × 100 km** :
+
+| Modèle | Résolution | Points | Requêtes (max 1000 pts/req) | Horizon 360 h |
+| :--- | :--- | :--- | :--- | :--- |
+| ECMWF IFS | 9 km | ~121 | **1** | ✅ Oui (15 j) |
+| ICON-D2 | 2,1 km | ~2209 | **3** | ❌ Non (48 h max) |
+| AROME | 1 km | ~10 000 | **10** | ❌ Non (4 j max) |
+| ICON-CH1 | 1 km | ~10 000 | **10** | ❌ Non (5 j max) |
+
+**Point critique sur ICON-D2 (2,1 km)** :
+- **Horizon : 48 h seulement** (pas 7 jours).
+- **Couverture : Europe centrale** (Allemagne + pays voisins). **L'Andalousie est probablement hors couverture** — l'API peut refuser la requête ou retourner vide.
+- Mise à jour : toutes les 3 h.
+
+**Alternatives pour l'Andalousie sur 7 jours via Open-Meteo** :
+- **ECMWF IFS (9 km)** : couvre l'Andalousie, horizon 15 j → **meilleur compromis**.
+- **ICON Global (13 km)** : horizon 7,5 j.
+- **ICON-EU (6,5 km)** : horizon 5 j, couverture européenne large (à vérifier pour l'Andalousie).
+
+**Auto-hébergement** : Open-Meteo est open source et peut être auto-hébergé (Docker, outils `download-*` pour récupérer les GRIB bruts). Alternative si les limites d'API gênent.
+
+---
+
+## 9. Commandes utiles
+
+### 9.1 Compilation et lancement
+
+```bash
+# Prérequis
+brew install netcdf
+brew install cmake  # si feature static de netcdf
+export HDF5_DIR=/opt/homebrew/opt/hdf5  # si build système
+
+# Build
+cargo build --release
+cargo run --release
+```
+
+### 9.2 Inspection des fichiers
+
+```bash
+# GRIB2
+terrio info gfs_data/.../wind_f000.grib2
+# ou
+grib_ls gfs_data/.../wind_f000.grib2
+grib_dump -O gfs_data/.../wind_f000.grib2
+
+# NetCDF produit
+ncdump -h gfs_data/.../gfs_wind_....nc
+ncdump -v time gfs_data/.../gfs_wind_....nc | tail -10
+ncdump -v u-component_of_wind_height_above_ground gfs_data/.../gfs_wind_....nc | head -40
+```
+
+### 9.3 Test manuel NOMADS
+
+```bash
+curl -v -A "gfs-wind-prep/0.1" \
+  "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?file=gfs.t00z.pgrb2.0p25.f000&var_UGRD=on&var_VGRD=on&lev_10_m_above_ground=on&subregion=&leftlon=-7.5&rightlon=-1.5&toplat=38.7&bottomlat=36.0&dir=/gfs.20261219/00/atmos/" \
+  -o test.grib2
+```
+
+### 9.4 Test ncgen minimal (diagnostic HDF5)
+
+```zsh
+printf 'netcdf minimal {\ndimensions:\n  x = 2 ;\nvariables:\n  double var(x) ;\n}\n' > /tmp/minimal.cdl
+ncgen -o /tmp/minimal.nc /tmp/minimal.cdl
+ncdump -h /tmp/minimal.nc
+```
+
+### 9.5 Nettoyage Homebrew
+
+```bash
+brew list --formula
+brew uninstall eccodes
+brew autoremove --dry-run
+brew autoremove
+brew cleanup --prune=all -s
+```
+
+---
+
+## 10. Synthèse finale
+
+| Domaine | État |
+| :--- | :--- |
+| Téléchargement GRIB (NOMADS) | ✅ Fonctionnel (avec retry 404 + rate limit) |
+| Sélection automatique du cycle | ✅ Fonctionnel (`pick_best_cycle`) |
+| Sélection bbox par 2 clics | ✅ Fonctionnel (`BboxSelectorPlugin`) |
+| Stockage local | ✅ Fonctionnel (`gfs_data/valid_…/cycle_…/`) |
+| Génération NetCDF CF | ✅ Fonctionnel (CDL + `ncgen`, contournement HDF5) |
+| Résolution exploitable | ⚠️ **À corriger** (bbox actuelle trop petite : `lat = 1`) |
+| Upload Mapbox | ❌ À faire |
+| Recette MTS + publication | ❌ À faire |
+| Front Mapbox GL JS | ❌ À faire |
+| Automatisation 4×/jour | ❌ À faire |
+| Alternatives haute résolution | 📋 ECMWF Open Data 0,1° recommandé (9 km, gratuit, Andalousie couverte) |
+
+**Prochaines étapes immédiates :**
+1. Sélectionner une bbox Andalousie complète et régénérer le NetCDF (vérifier `lat ≈ 11`, `lon ≈ 24`).
+2. Ajouter le bouton `☁ Publier vers Mapbox` (upload source + recette + publish).
+3. Créer une page Mapbox GL JS minimale avec `raster-array` + `raster-particle` + slider temporel.
+4. Envisager le passage à **ECMWF Open Data 0,1°** pour une résolution 2,5× supérieure (9 km vs 25 km).
